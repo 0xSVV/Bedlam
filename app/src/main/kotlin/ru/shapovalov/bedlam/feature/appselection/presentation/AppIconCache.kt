@@ -11,7 +11,7 @@ class AppIconCache(
     private val loader: AppIconLoader,
 ) : InstanceKeeper.Instance {
 
-    private val cache = object : LruCache<IconKey, Bitmap>(IconCacheMaxBytes) {
+    private val cache = object : LruCache<IconKey, Bitmap>(computeCacheBytes()) {
         override fun sizeOf(key: IconKey, value: Bitmap): Int = value.allocationByteCount
     }
 
@@ -33,4 +33,13 @@ class AppIconCache(
     private data class IconKey(val packageName: String, val sizePx: Int)
 }
 
-private const val IconCacheMaxBytes = 16 * 1024 * 1024
+private fun computeCacheBytes(): Int {
+    val heapShare = (Runtime.getRuntime().maxMemory() / 16L).coerceIn(
+        MinIconCacheBytes.toLong(),
+        MaxIconCacheBytes.toLong(),
+    )
+    return heapShare.toInt()
+}
+
+private const val MinIconCacheBytes = 2 * 1024 * 1024
+private const val MaxIconCacheBytes = 8 * 1024 * 1024

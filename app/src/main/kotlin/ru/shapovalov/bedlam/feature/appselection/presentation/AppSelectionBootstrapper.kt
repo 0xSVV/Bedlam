@@ -18,13 +18,17 @@ internal class AppSelectionBootstrapper(
 ) : CoroutineBootstrapper<Action>() {
 
     override fun invoke() {
+        var appsLoadStarted = false
         scope.launch {
             observeAppFilter().collect { filter ->
                 dispatch(Action.FilterLoaded(filter.mode, filter.packages))
+                if (filter.mode != AppFilterMode.All && !appsLoadStarted) {
+                    appsLoadStarted = true
+                    scope.launch {
+                        dispatch(Action.AppsLoaded(getInstalledApps()))
+                    }
+                }
             }
-        }
-        scope.launch {
-            dispatch(Action.AppsLoaded(getInstalledApps()))
         }
     }
 }
