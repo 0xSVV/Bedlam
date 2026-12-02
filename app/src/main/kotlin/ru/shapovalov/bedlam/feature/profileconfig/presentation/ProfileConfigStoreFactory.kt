@@ -32,6 +32,7 @@ class ProfileConfigStoreFactory(
                         client,
                         reconnectProfile::isTunnelUsing,
                         reconnectProfile::invoke,
+                        reconnectProfile::stopIfUsing,
                     )
                 },
                 reducer = ProfileConfigReducer,

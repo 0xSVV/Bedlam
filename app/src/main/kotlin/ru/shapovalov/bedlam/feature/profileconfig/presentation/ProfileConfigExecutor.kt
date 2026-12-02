@@ -5,6 +5,7 @@ import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.launch
 import ru.shapovalov.bedlam.core.profile.domain.usecase.DeleteProfileUseCase
 import ru.shapovalov.bedlam.core.profile.domain.usecase.SaveProfileUseCase
+import ru.shapovalov.bedlam.core.util.suspendRunCatching
 import ru.shapovalov.hysteria.api.HysteriaClient
 
 internal class ProfileConfigExecutor(
@@ -13,6 +14,7 @@ internal class ProfileConfigExecutor(
     private val client: HysteriaClient,
     private val tunnelUsesProfile: suspend (String) -> Boolean,
     private val reconnectProfile: suspend (String) -> Unit,
+    private val stopIfUsingProfile: suspend (String) -> Unit = {},
 ) : CoroutineExecutor<ProfileConfigStore.Intent, Action, ProfileConfigStore.State, Msg, Nothing>() {
 
     override fun executeAction(action: Action) {
@@ -59,27 +61,28 @@ internal class ProfileConfigExecutor(
             return
         }
 
-        client.validateConfig(draft).fold(
-            onSuccess = {
-                dispatch(Msg.SaveStarted)
-                scope.launch {
-                    runCatching { saveProfile(original.copy(name = name, config = draft)) }
-                        .onSuccess { saved ->
-                            val offerReconnect = draft != original.config &&
-                                runCatching { tunnelUsesProfile(saved.id) }.getOrDefault(false)
-                            dispatch(Msg.SaveSucceeded(saved, offerReconnect))
-                        }
-                        .onFailure { dispatch(Msg.SaveFailed(it.message ?: "unknown error")) }
+        val validation = client.validateConfig(draft)
+        if (validation.isFailure) {
+            dispatch(Msg.SaveFailed(validation.exceptionOrNull()?.message ?: "invalid configuration"))
+            return
+        }
+        dispatch(Msg.SaveStarted)
+        scope.launch {
+            suspendRunCatching { saveProfile(original.copy(name = name, config = draft)) }
+                .onSuccess { saved ->
+                    val offerReconnect = draft != original.config &&
+                        suspendRunCatching { tunnelUsesProfile(saved.id) }.getOrDefault(false)
+                    dispatch(Msg.SaveSucceeded(saved, offerReconnect))
                 }
-            },
-            onFailure = { dispatch(Msg.SaveFailed(it.message ?: "invalid configuration")) },
-        )
+                .onFailure { dispatch(Msg.SaveFailed(it.message ?: "unknown error")) }
+        }
     }
 
     private fun reconnect() {
         val id = state().original?.id ?: return
         scope.launch(start = CoroutineStart.UNDISPATCHED) {
-            runCatching { reconnectProfile(id) }
+            suspendRunCatching { reconnectProfile(id) }
+                .onFailure { /* reconnect failure is surfaced by VPN runtime state */ }
         }
     }
 
@@ -89,8 +92,14 @@ internal class ProfileConfigExecutor(
         if (s.isDeleting) return
         dispatch(Msg.DeleteStarted)
         scope.launch {
-            runCatching { deleteProfile(original.id) }
-                .onFailure { dispatch(Msg.DeleteFailed(it.message ?: "delete failed")) }
+            suspendRunCatching {
+                val usingTunnel = suspendRunCatching { tunnelUsesProfile(original.id) }.getOrDefault(false)
+                deleteProfile(original.id)
+                if (usingTunnel) {
+                    suspendRunCatching { stopIfUsingProfile(original.id) }
+                        .onFailure { /* best-effort stop after delete */ }
+                }
+            }.onFailure { dispatch(Msg.DeleteFailed(it.message ?: "delete failed")) }
         }
     }
 }

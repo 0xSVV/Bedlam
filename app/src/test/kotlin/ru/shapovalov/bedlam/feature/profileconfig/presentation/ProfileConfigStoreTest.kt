@@ -90,4 +90,38 @@ class ProfileConfigStoreTest {
             assertEquals(listOf("p2"), repository.profiles.value.map { it.id })
         }
     }
+
+    @Test
+    fun `deleting the connected profile stops the active tunnel`() = runTest {
+        val profile = testProfile("p1", name = "Home")
+        val repository = FakeProfileRepository(listOf(profile))
+        val client = FakeHysteriaClient()
+        var stoppedProfileId: String? = null
+        val store = object : ProfileConfigStore,
+            com.arkivanov.mvikotlin.core.store.Store<ProfileConfigStore.Intent, ProfileConfigStore.State, Nothing>
+            by DefaultStoreFactory().create(
+                name = "ProfileConfigStore",
+                initialState = ProfileConfigStore.State(profileId = "p1"),
+                bootstrapper = ProfileConfigBootstrapper("p1", ObserveProfileUseCase(repository)),
+                executorFactory = {
+                    ProfileConfigExecutor(
+                        SaveProfileUseCase(repository),
+                        DeleteProfileUseCase(repository),
+                        client,
+                        tunnelUsesProfile = { it == "p1" },
+                        reconnectProfile = {},
+                        stopIfUsingProfile = { stoppedProfileId = it },
+                    )
+                },
+                reducer = ProfileConfigReducer,
+            ) {}
+
+        store.disposeAfter { s ->
+            s.accept(ProfileConfigStore.Intent.RequestDelete)
+            s.accept(ProfileConfigStore.Intent.ConfirmDelete)
+
+            assertEquals("p1", stoppedProfileId)
+            assertTrue(s.state.notFound)
+        }
+    }
 }

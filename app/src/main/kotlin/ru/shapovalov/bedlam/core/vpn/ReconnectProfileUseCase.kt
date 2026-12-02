@@ -43,6 +43,14 @@ class ReconnectProfileUseCase internal constructor(
     suspend fun isTunnelUsing(profileId: String): Boolean =
         clientState.value.isActiveTunnel && runtimeState.first().profileId == profileId
 
+    suspend fun stopIfUsing(profileId: String) {
+        withContext(NonCancellable) {
+            if (isTunnelUsing(profileId)) {
+                stopTunnel(UUID.randomUUID().toString())
+            }
+        }
+    }
+
     suspend operator fun invoke(profileId: String) {
         withContext(NonCancellable) {
             if (isTunnelUsing(profileId)) restartWith(profileId)
