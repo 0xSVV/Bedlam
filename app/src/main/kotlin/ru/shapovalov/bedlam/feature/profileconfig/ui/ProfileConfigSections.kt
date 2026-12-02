@@ -5,10 +5,16 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.res.stringResource
 import ru.shapovalov.bedlam.R
-import ru.shapovalov.hysteria.config.HysteriaConfig
+import ru.shapovalov.hysteria.config.BandwidthOptions
+import ru.shapovalov.hysteria.config.BehaviorOptions
+import ru.shapovalov.hysteria.config.CongestionOptions
 import ru.shapovalov.hysteria.config.ObfuscationOptions
+import ru.shapovalov.hysteria.config.QuicOptions
 import ru.shapovalov.hysteria.config.QuicTimerDefaults
 import ru.shapovalov.hysteria.config.RealmOptions
+import ru.shapovalov.hysteria.config.ServerCredentials
+import ru.shapovalov.hysteria.config.TlsOptions
+import ru.shapovalov.hysteria.config.TransportOptions
 import ru.shapovalov.hysteria.config.defaultBandwidthOptions
 import ru.shapovalov.hysteria.config.defaultBehaviorOptions
 import ru.shapovalov.hysteria.config.defaultCongestionOptions
@@ -34,56 +40,55 @@ internal fun ProfileSection(
 
 @Composable
 internal fun ServerSection(
-    draft: HysteriaConfig,
+    server: ServerCredentials,
     editMode: Boolean,
-    onDraftChanged: (HysteriaConfig) -> Unit,
+    onServerChanged: (ServerCredentials) -> Unit,
 ) {
     SectionCard(title = stringResource(R.string.profile_config_section_server)) {
         TextFieldRow(
             label = "address",
-            value = draft.server.address,
+            value = server.address,
             editMode = editMode,
-            onChange = { onDraftChanged(draft.copy(server = draft.server.copy(address = it))) },
+            onChange = { onServerChanged(server.copy(address = it)) },
         )
         TextFieldRow(
             label = "auth",
-            value = draft.server.auth,
+            value = server.auth,
             editMode = editMode,
             caution = stringResource(R.string.profile_config_caution_auth),
             showDivider = false,
             secret = true,
-            onChange = { onDraftChanged(draft.copy(server = draft.server.copy(auth = it))) },
+            onChange = { onServerChanged(server.copy(auth = it)) },
         )
     }
 }
 
 @Composable
 internal fun TlsSection(
-    draft: HysteriaConfig,
+    tls: TlsOptions,
     editMode: Boolean,
-    onDraftChanged: (HysteriaConfig) -> Unit,
+    onTlsChanged: (TlsOptions) -> Unit,
 ) {
-    val tls = draft.tls
     SectionCard(title = stringResource(R.string.profile_config_section_tls)) {
         TextFieldRow(
             label = "tlsSni",
             value = tls.tlsSni,
             editMode = editMode,
-            onChange = { onDraftChanged(draft.copy(tls = tls.copy(tlsSni = it))) },
+            onChange = { onTlsChanged(tls.copy(tlsSni = it)) },
         )
         SwitchRow(
             label = "tlsInsecure",
             value = tls.tlsInsecure,
             editMode = editMode,
             caution = stringResource(R.string.profile_config_caution_tls_insecure),
-            onChange = { onDraftChanged(draft.copy(tls = tls.copy(tlsInsecure = it))) },
+            onChange = { onTlsChanged(tls.copy(tlsInsecure = it)) },
         )
         TextFieldRow(
             label = "tlsPinSHA256",
             value = tls.tlsPinSHA256,
             editMode = editMode,
             caution = stringResource(R.string.profile_config_caution_tls_pin),
-            onChange = { onDraftChanged(draft.copy(tls = tls.copy(tlsPinSHA256 = it))) },
+            onChange = { onTlsChanged(tls.copy(tlsPinSHA256 = it)) },
         )
         TextFieldRow(
             label = "tlsCa",
@@ -91,7 +96,7 @@ internal fun TlsSection(
             editMode = editMode,
             singleLine = false,
             caution = stringResource(R.string.profile_config_caution_tls_ca),
-            onChange = { onDraftChanged(draft.copy(tls = tls.copy(tlsCa = it))) },
+            onChange = { onTlsChanged(tls.copy(tlsCa = it)) },
         )
         TextFieldRow(
             label = "tlsClientCert",
@@ -99,7 +104,7 @@ internal fun TlsSection(
             editMode = editMode,
             singleLine = false,
             caution = stringResource(R.string.profile_config_caution_tls_client),
-            onChange = { onDraftChanged(draft.copy(tls = tls.copy(tlsClientCert = it))) },
+            onChange = { onTlsChanged(tls.copy(tlsClientCert = it)) },
         )
         TextFieldRow(
             label = "tlsClientKey",
@@ -108,7 +113,7 @@ internal fun TlsSection(
             singleLine = false,
             caution = stringResource(R.string.profile_config_caution_tls_client),
             secret = true,
-            onChange = { onDraftChanged(draft.copy(tls = tls.copy(tlsClientKey = it))) },
+            onChange = { onTlsChanged(tls.copy(tlsClientKey = it)) },
         )
         TextFieldRow(
             label = "ech",
@@ -117,19 +122,19 @@ internal fun TlsSection(
             singleLine = false,
             caution = stringResource(R.string.profile_config_caution_tls_ech),
             showDivider = false,
-            onChange = { onDraftChanged(draft.copy(tls = tls.copy(ech = it))) },
+            onChange = { onTlsChanged(tls.copy(ech = it)) },
         )
     }
 }
 
 @Composable
 internal fun ObfuscationSection(
-    draft: HysteriaConfig,
+    obfuscation: ObfuscationOptions?,
     editMode: Boolean,
-    onDraftChanged: (HysteriaConfig) -> Unit,
+    onObfuscationChanged: (ObfuscationOptions) -> Unit,
     onNumericValidityChanged: (String, Boolean) -> Unit = { _, _ -> },
 ) {
-    val obfs = draft.obfuscation ?: ObfuscationOptions("", "")
+    val obfs = obfuscation ?: ObfuscationOptions("", "")
     val caution = stringResource(R.string.profile_config_caution_obfs)
     val isGecko = obfs.obfuscationType.equals("gecko", ignoreCase = true)
     SectionCard(
@@ -140,7 +145,7 @@ internal fun ObfuscationSection(
             label = "obfuscationType",
             value = obfs.obfuscationType,
             editMode = editMode,
-            onChange = { onDraftChanged(draft.copy(obfuscation = obfs.copy(obfuscationType = it))) },
+            onChange = { onObfuscationChanged(obfs.copy(obfuscationType = it)) },
         )
         TextFieldRow(
             label = "obfuscationPassword",
@@ -148,7 +153,7 @@ internal fun ObfuscationSection(
             editMode = editMode,
             showDivider = isGecko,
             secret = true,
-            onChange = { onDraftChanged(draft.copy(obfuscation = obfs.copy(obfuscationPassword = it))) },
+            onChange = { onObfuscationChanged(obfs.copy(obfuscationPassword = it)) },
         )
         AnimatedVisibility(visible = isGecko) {
             Column {
@@ -156,9 +161,7 @@ internal fun ObfuscationSection(
                     label = "geckoMinPacketSize",
                     value = obfs.geckoMinPacketSize,
                     editMode = editMode,
-                    onChange = {
-                        onDraftChanged(draft.copy(obfuscation = obfs.copy(geckoMinPacketSize = it)))
-                    },
+                    onChange = { onObfuscationChanged(obfs.copy(geckoMinPacketSize = it)) },
                     onValidityChanged = onNumericValidityChanged,
                 )
                 IntFieldRow(
@@ -166,9 +169,7 @@ internal fun ObfuscationSection(
                     value = obfs.geckoMaxPacketSize,
                     editMode = editMode,
                     showDivider = false,
-                    onChange = {
-                        onDraftChanged(draft.copy(obfuscation = obfs.copy(geckoMaxPacketSize = it)))
-                    },
+                    onChange = { onObfuscationChanged(obfs.copy(geckoMaxPacketSize = it)) },
                     onValidityChanged = onNumericValidityChanged,
                 )
             }
@@ -178,12 +179,12 @@ internal fun ObfuscationSection(
 
 @Composable
 internal fun RealmSection(
-    draft: HysteriaConfig,
+    realmOptions: RealmOptions?,
     editMode: Boolean,
-    onDraftChanged: (HysteriaConfig) -> Unit,
+    onRealmChanged: (RealmOptions) -> Unit,
     onNumericValidityChanged: (String, Boolean) -> Unit = { _, _ -> },
 ) {
-    val realm = draft.realm ?: RealmOptions()
+    val realm = realmOptions ?: RealmOptions()
     val caution = stringResource(R.string.profile_config_caution_realm)
     SectionCard(
         title = stringResource(R.string.profile_config_section_realm),
@@ -193,22 +194,20 @@ internal fun RealmSection(
             label = "stunServers",
             values = realm.stunServers,
             editMode = editMode,
-            onChange = { servers ->
-                onDraftChanged(draft.copy(realm = realm.copy(stunServers = servers)))
-            },
+            onChange = { servers -> onRealmChanged(realm.copy(stunServers = servers)) },
         )
         IntFieldRow(
             label = "stunTimeoutMs",
             value = realm.stunTimeoutMs,
             editMode = editMode,
-            onChange = { onDraftChanged(draft.copy(realm = realm.copy(stunTimeoutMs = it))) },
+            onChange = { onRealmChanged(realm.copy(stunTimeoutMs = it)) },
             onValidityChanged = onNumericValidityChanged,
         )
         IntFieldRow(
             label = "punchTimeoutMs",
             value = realm.punchTimeoutMs,
             editMode = editMode,
-            onChange = { onDraftChanged(draft.copy(realm = realm.copy(punchTimeoutMs = it))) },
+            onChange = { onRealmChanged(realm.copy(punchTimeoutMs = it)) },
             onValidityChanged = onNumericValidityChanged,
         )
         SwitchRow(
@@ -216,19 +215,19 @@ internal fun RealmSection(
             value = realm.insecure,
             editMode = editMode,
             showDivider = false,
-            onChange = { onDraftChanged(draft.copy(realm = realm.copy(insecure = it))) },
+            onChange = { onRealmChanged(realm.copy(insecure = it)) },
         )
     }
 }
 
 @Composable
 internal fun QuicSection(
-    draft: HysteriaConfig,
+    quicOptions: QuicOptions?,
     editMode: Boolean,
-    onDraftChanged: (HysteriaConfig) -> Unit,
+    onQuicChanged: (QuicOptions) -> Unit,
     onNumericValidityChanged: (String, Boolean) -> Unit = { _, _ -> },
 ) {
-    val quic = draft.quic ?: defaultQuicOptions
+    val quic = quicOptions ?: defaultQuicOptions
     val caution = stringResource(R.string.profile_config_caution_quic)
     SectionCard(
         title = stringResource(R.string.profile_config_section_quic),
@@ -238,28 +237,28 @@ internal fun QuicSection(
             label = "initStreamReceiveWindow",
             value = quic.initStreamReceiveWindow,
             editMode = editMode,
-            onChange = { onDraftChanged(draft.copy(quic = quic.copy(initStreamReceiveWindow = it))) },
+            onChange = { onQuicChanged(quic.copy(initStreamReceiveWindow = it)) },
             onValidityChanged = onNumericValidityChanged,
         )
         LongFieldRow(
             label = "maxStreamReceiveWindow",
             value = quic.maxStreamReceiveWindow,
             editMode = editMode,
-            onChange = { onDraftChanged(draft.copy(quic = quic.copy(maxStreamReceiveWindow = it))) },
+            onChange = { onQuicChanged(quic.copy(maxStreamReceiveWindow = it)) },
             onValidityChanged = onNumericValidityChanged,
         )
         LongFieldRow(
             label = "initConnReceiveWindow",
             value = quic.initConnReceiveWindow,
             editMode = editMode,
-            onChange = { onDraftChanged(draft.copy(quic = quic.copy(initConnReceiveWindow = it))) },
+            onChange = { onQuicChanged(quic.copy(initConnReceiveWindow = it)) },
             onValidityChanged = onNumericValidityChanged,
         )
         LongFieldRow(
             label = "maxConnReceiveWindow",
             value = quic.maxConnReceiveWindow,
             editMode = editMode,
-            onChange = { onDraftChanged(draft.copy(quic = quic.copy(maxConnReceiveWindow = it))) },
+            onChange = { onQuicChanged(quic.copy(maxConnReceiveWindow = it)) },
             onValidityChanged = onNumericValidityChanged,
         )
         IntFieldRow(
@@ -274,7 +273,7 @@ internal fun QuicSection(
                 R.string.profile_config_value_default_seconds,
                 QuicTimerDefaults.MAX_IDLE_TIMEOUT_SEC,
             ),
-            onChange = { onDraftChanged(draft.copy(quic = quic.copy(maxIdleTimeoutSec = it))) },
+            onChange = { onQuicChanged(quic.copy(maxIdleTimeoutSec = it)) },
             onValidityChanged = onNumericValidityChanged,
         )
         IntFieldRow(
@@ -289,38 +288,38 @@ internal fun QuicSection(
                 R.string.profile_config_value_default_seconds,
                 QuicTimerDefaults.KEEP_ALIVE_PERIOD_SEC,
             ),
-            onChange = { onDraftChanged(draft.copy(quic = quic.copy(keepAlivePeriodSec = it))) },
+            onChange = { onQuicChanged(quic.copy(keepAlivePeriodSec = it)) },
             onValidityChanged = onNumericValidityChanged,
         )
         SwitchRow(
             label = "disablePathMTUDiscovery",
             value = quic.disablePathMTUDiscovery,
             editMode = editMode,
-            onChange = { onDraftChanged(draft.copy(quic = quic.copy(disablePathMTUDiscovery = it))) },
+            onChange = { onQuicChanged(quic.copy(disablePathMTUDiscovery = it)) },
         )
         SwitchRow(
             label = "disableChromeParrot",
             value = quic.disableChromeParrot,
             editMode = editMode,
-            onChange = { onDraftChanged(draft.copy(quic = quic.copy(disableChromeParrot = it))) },
+            onChange = { onQuicChanged(quic.copy(disableChromeParrot = it)) },
         )
         SwitchRow(
             label = "disableGso",
             value = quic.disableGso,
             editMode = editMode,
             showDivider = false,
-            onChange = { onDraftChanged(draft.copy(quic = quic.copy(disableGso = it))) },
+            onChange = { onQuicChanged(quic.copy(disableGso = it)) },
         )
     }
 }
 
 @Composable
 internal fun CongestionSection(
-    draft: HysteriaConfig,
+    congestionOptions: CongestionOptions?,
     editMode: Boolean,
-    onDraftChanged: (HysteriaConfig) -> Unit,
+    onCongestionChanged: (CongestionOptions) -> Unit,
 ) {
-    val congestion = draft.congestion ?: defaultCongestionOptions
+    val congestion = congestionOptions ?: defaultCongestionOptions
     val caution = stringResource(R.string.profile_config_caution_congestion)
     SectionCard(
         title = stringResource(R.string.profile_config_section_congestion),
@@ -330,26 +329,26 @@ internal fun CongestionSection(
             label = "congestionType",
             value = congestion.congestionType,
             editMode = editMode,
-            onChange = { onDraftChanged(draft.copy(congestion = congestion.copy(congestionType = it))) },
+            onChange = { onCongestionChanged(congestion.copy(congestionType = it)) },
         )
         TextFieldRow(
             label = "bbrProfile",
             value = congestion.bbrProfile,
             editMode = editMode,
             showDivider = false,
-            onChange = { onDraftChanged(draft.copy(congestion = congestion.copy(bbrProfile = it))) },
+            onChange = { onCongestionChanged(congestion.copy(bbrProfile = it)) },
         )
     }
 }
 
 @Composable
 internal fun BandwidthSection(
-    draft: HysteriaConfig,
+    bandwidthOptions: BandwidthOptions?,
     editMode: Boolean,
-    onDraftChanged: (HysteriaConfig) -> Unit,
+    onBandwidthChanged: (BandwidthOptions) -> Unit,
     onNumericValidityChanged: (String, Boolean) -> Unit = { _, _ -> },
 ) {
-    val bandwidth = draft.bandwidth ?: defaultBandwidthOptions
+    val bandwidth = bandwidthOptions ?: defaultBandwidthOptions
     val caution = stringResource(R.string.profile_config_caution_bandwidth)
     SectionCard(
         title = stringResource(R.string.profile_config_section_bandwidth),
@@ -359,14 +358,14 @@ internal fun BandwidthSection(
             label = "maxTxMbps",
             value = bandwidth.maxTxMbps,
             editMode = editMode,
-            onChange = { onDraftChanged(draft.copy(bandwidth = bandwidth.copy(maxTxMbps = it))) },
+            onChange = { onBandwidthChanged(bandwidth.copy(maxTxMbps = it)) },
             onValidityChanged = onNumericValidityChanged,
         )
         IntFieldRow(
             label = "maxRxMbps",
             value = bandwidth.maxRxMbps,
             editMode = editMode,
-            onChange = { onDraftChanged(draft.copy(bandwidth = bandwidth.copy(maxRxMbps = it))) },
+            onChange = { onBandwidthChanged(bandwidth.copy(maxRxMbps = it)) },
             onValidityChanged = onNumericValidityChanged,
         )
         SwitchRow(
@@ -374,21 +373,19 @@ internal fun BandwidthSection(
             value = bandwidth.disableLossCompensation,
             editMode = editMode,
             showDivider = false,
-            onChange = {
-                onDraftChanged(draft.copy(bandwidth = bandwidth.copy(disableLossCompensation = it)))
-            },
+            onChange = { onBandwidthChanged(bandwidth.copy(disableLossCompensation = it)) },
         )
     }
 }
 
 @Composable
 internal fun TransportSection(
-    draft: HysteriaConfig,
+    transportOptions: TransportOptions?,
     editMode: Boolean,
-    onDraftChanged: (HysteriaConfig) -> Unit,
+    onTransportChanged: (TransportOptions) -> Unit,
     onNumericValidityChanged: (String, Boolean) -> Unit = { _, _ -> },
 ) {
-    val transport = draft.transport ?: defaultTransportOptions
+    val transport = transportOptions ?: defaultTransportOptions
     val caution = stringResource(R.string.profile_config_caution_hop)
     SectionCard(
         title = stringResource(R.string.profile_config_section_transport),
@@ -398,14 +395,14 @@ internal fun TransportSection(
             label = "hopIntervalSec",
             value = transport.hopIntervalSec,
             editMode = editMode,
-            onChange = { onDraftChanged(draft.copy(transport = transport.copy(hopIntervalSec = it))) },
+            onChange = { onTransportChanged(transport.copy(hopIntervalSec = it)) },
             onValidityChanged = onNumericValidityChanged,
         )
         IntFieldRow(
             label = "minHopIntervalSec",
             value = transport.minHopIntervalSec,
             editMode = editMode,
-            onChange = { onDraftChanged(draft.copy(transport = transport.copy(minHopIntervalSec = it))) },
+            onChange = { onTransportChanged(transport.copy(minHopIntervalSec = it)) },
             onValidityChanged = onNumericValidityChanged,
         )
         IntFieldRow(
@@ -413,7 +410,7 @@ internal fun TransportSection(
             value = transport.maxHopIntervalSec,
             editMode = editMode,
             showDivider = false,
-            onChange = { onDraftChanged(draft.copy(transport = transport.copy(maxHopIntervalSec = it))) },
+            onChange = { onTransportChanged(transport.copy(maxHopIntervalSec = it)) },
             onValidityChanged = onNumericValidityChanged,
         )
     }
@@ -421,24 +418,24 @@ internal fun TransportSection(
 
 @Composable
 internal fun BehaviorSection(
-    draft: HysteriaConfig,
+    behaviorOptions: BehaviorOptions?,
     editMode: Boolean,
-    onDraftChanged: (HysteriaConfig) -> Unit,
+    onBehaviorChanged: (BehaviorOptions) -> Unit,
 ) {
-    val behavior = draft.behavior ?: defaultBehaviorOptions
+    val behavior = behaviorOptions ?: defaultBehaviorOptions
     SectionCard(title = stringResource(R.string.profile_config_section_behavior)) {
         SwitchRow(
             label = "fastOpen",
             value = behavior.fastOpen,
             editMode = editMode,
-            onChange = { onDraftChanged(draft.copy(behavior = behavior.copy(fastOpen = it))) },
+            onChange = { onBehaviorChanged(behavior.copy(fastOpen = it)) },
         )
         SwitchRow(
             label = "lazy",
             value = behavior.lazy,
             editMode = editMode,
             showDivider = false,
-            onChange = { onDraftChanged(draft.copy(behavior = behavior.copy(lazy = it))) },
+            onChange = { onBehaviorChanged(behavior.copy(lazy = it)) },
         )
     }
 }

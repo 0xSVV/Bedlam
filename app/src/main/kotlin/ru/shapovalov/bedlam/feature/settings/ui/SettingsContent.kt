@@ -32,9 +32,9 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
@@ -61,8 +61,6 @@ import ru.shapovalov.bedlam.ui.theme.spacing
 @OptIn(ExperimentalDecomposeApi::class, ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 fun SettingsContent(component: SettingsComponent, modifier: Modifier = Modifier) {
-    val state by component.state.collectAsState()
-
     Children(
         stack = component.childStack,
         modifier = modifier.fillMaxSize(),
@@ -73,28 +71,34 @@ fun SettingsContent(component: SettingsComponent, modifier: Modifier = Modifier)
         ),
     ) { created ->
         when (val child = created.instance) {
-            Child.Root -> SettingsRoot(
-                onOpenAppSelection = component::onOpenAppSelection,
-                onOpenRouting = component::onOpenRouting,
-                onOpenBatteryReliability = component::onOpenBatteryReliability,
-                onOpenAbout = component::onOpenAbout,
-                quickSettingsTileAdded = state.quickSettingsTileAdded,
-                onQuickSettingsTileAdded = component::onSetQuickSettingsTileAdded,
-                reliabilitySnapshot = state.reliabilitySnapshot,
-                confirmedReliabilityFingerprint = state.confirmedReliabilityFingerprint,
-                availableVersion = state.availableVersion,
-                updateCheck = state.updateCheck,
-                onCheckForUpdates = component::onCheckForUpdates,
-            )
+            Child.Root -> {
+                val state by component.state.collectAsStateWithLifecycle()
+                SettingsRoot(
+                    onOpenAppSelection = component::onOpenAppSelection,
+                    onOpenRouting = component::onOpenRouting,
+                    onOpenBatteryReliability = component::onOpenBatteryReliability,
+                    onOpenAbout = component::onOpenAbout,
+                    quickSettingsTileAdded = state.quickSettingsTileAdded,
+                    onQuickSettingsTileAdded = component::onSetQuickSettingsTileAdded,
+                    reliabilitySnapshot = state.reliabilitySnapshot,
+                    confirmedReliabilityFingerprint = state.confirmedReliabilityFingerprint,
+                    availableVersion = state.availableVersion,
+                    updateCheck = state.updateCheck,
+                    onCheckForUpdates = component::onCheckForUpdates,
+                )
+            }
 
             is Child.AppSelection -> AppSelectionContent(child.component)
             is Child.Routing -> RoutingContent(child.component)
-            Child.BatteryReliability -> BatteryReliabilityContent(
-                snapshot = state.reliabilitySnapshot,
-                confirmedFingerprint = state.confirmedReliabilityFingerprint,
-                onMarkConfirmed = component::onMarkReliabilityConfirmed,
-                onBack = component::onBack,
-            )
+            Child.BatteryReliability -> {
+                val state by component.state.collectAsStateWithLifecycle()
+                BatteryReliabilityContent(
+                    snapshot = state.reliabilitySnapshot,
+                    confirmedFingerprint = state.confirmedReliabilityFingerprint,
+                    onMarkConfirmed = component::onMarkReliabilityConfirmed,
+                    onBack = component::onBack,
+                )
+            }
 
             Child.About -> AboutContent(onBack = component::onBack)
         }

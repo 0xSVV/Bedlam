@@ -29,7 +29,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.toShape
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.collectAsState
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
@@ -53,7 +53,7 @@ import ru.shapovalov.bedlam.ui.theme.spacing
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 fun UpdateContent(component: UpdateComponent, modifier: Modifier = Modifier) {
-    val state by component.state.collectAsState()
+    val state by component.state.collectAsStateWithLifecycle()
     val spacing = MaterialTheme.spacing
     val context = LocalContext.current
 

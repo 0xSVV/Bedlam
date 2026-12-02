@@ -44,7 +44,7 @@ import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
-import androidx.compose.runtime.collectAsState
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
@@ -75,7 +75,7 @@ import ru.shapovalov.bedlam.ui.theme.spacing
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 fun AppSelectionContent(component: AppSelectionComponent, modifier: Modifier = Modifier) {
-    val state by component.state.collectAsState()
+    val state by component.state.collectAsStateWithLifecycle()
     var searchVisible by rememberSaveable { mutableStateOf(false) }
     val focusRequester = remember { FocusRequester() }
     val isAllMode = state.mode == AppFilterMode.All

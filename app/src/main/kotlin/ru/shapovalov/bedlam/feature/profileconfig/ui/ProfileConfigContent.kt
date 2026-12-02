@@ -54,11 +54,12 @@ import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
-import androidx.compose.runtime.collectAsState
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -96,7 +97,7 @@ private val ClipboardJson = Json {
 @Suppress("UsePropertyAccessSyntax")
 @Composable
 fun ProfileConfigContent(component: ProfileConfigComponent, modifier: Modifier = Modifier) {
-    val state by component.state.collectAsState()
+    val state by component.state.collectAsStateWithLifecycle()
     val snackbarHostState = remember { SnackbarHostState() }
     val scope = rememberCoroutineScope()
     val context = LocalContext.current
@@ -117,13 +118,17 @@ fun ProfileConfigContent(component: ProfileConfigComponent, modifier: Modifier =
                 val send = Intent(Intent.ACTION_SEND)
                     .setType("text/plain")
                     .putExtra(Intent.EXTRA_TEXT, uri)
-                context.startActivity(Intent.createChooser(send, linkShareTitle))
+                try {
+                    context.startActivity(Intent.createChooser(send, linkShareTitle))
+                } catch (_: Exception) {
+                    // No share target available on device.
+                }
             }
 
             LinkAction.Copy -> {
                 val clip = ClipData.newPlainText(linkClipLabel, uri)
                 clip.description.extras = sensitiveClipExtras()
-                clipboardManager.setPrimaryClip(clip)
+                clipboardManager?.setPrimaryClip(clip)
                 scope.launch { snackbarHostState.showSnackbar(linkCopiedMessage) }
             }
         }
@@ -215,7 +220,7 @@ fun ProfileConfigContent(component: ProfileConfigComponent, modifier: Modifier =
                             current.toClipboardText(state.original?.name.orEmpty()),
                         )
                         clip.description.extras = sensitiveClipExtras()
-                        clipboardManager.setPrimaryClip(clip)
+                        clipboardManager?.setPrimaryClip(clip)
                         scope.launch { snackbarHostState.showSnackbar(copiedMessage) }
                     },
                     onEdit = component::onEnterEditMode,
@@ -522,6 +527,52 @@ internal fun ConfigBody(
     hasNumericErrors: Boolean = false,
 ) {
     var advancedExpanded by rememberSaveable { mutableStateOf(value = false) }
+    val latestDraft by rememberUpdatedState(draft)
+    val onServerChanged = remember(onDraftChanged) {
+        { value: ru.shapovalov.hysteria.config.ServerCredentials ->
+            onDraftChanged(latestDraft.copy(server = value))
+        }
+    }
+    val onRealmChanged = remember(onDraftChanged) {
+        { value: ru.shapovalov.hysteria.config.RealmOptions ->
+            onDraftChanged(latestDraft.copy(realm = value))
+        }
+    }
+    val onTlsChanged = remember(onDraftChanged) {
+        { value: ru.shapovalov.hysteria.config.TlsOptions ->
+            onDraftChanged(latestDraft.copy(tls = value))
+        }
+    }
+    val onObfuscationChanged = remember(onDraftChanged) {
+        { value: ru.shapovalov.hysteria.config.ObfuscationOptions ->
+            onDraftChanged(latestDraft.copy(obfuscation = value))
+        }
+    }
+    val onQuicChanged = remember(onDraftChanged) {
+        { value: ru.shapovalov.hysteria.config.QuicOptions ->
+            onDraftChanged(latestDraft.copy(quic = value))
+        }
+    }
+    val onCongestionChanged = remember(onDraftChanged) {
+        { value: ru.shapovalov.hysteria.config.CongestionOptions ->
+            onDraftChanged(latestDraft.copy(congestion = value))
+        }
+    }
+    val onBandwidthChanged = remember(onDraftChanged) {
+        { value: ru.shapovalov.hysteria.config.BandwidthOptions ->
+            onDraftChanged(latestDraft.copy(bandwidth = value))
+        }
+    }
+    val onTransportChanged = remember(onDraftChanged) {
+        { value: ru.shapovalov.hysteria.config.TransportOptions ->
+            onDraftChanged(latestDraft.copy(transport = value))
+        }
+    }
+    val onBehaviorChanged = remember(onDraftChanged) {
+        { value: ru.shapovalov.hysteria.config.BehaviorOptions ->
+            onDraftChanged(latestDraft.copy(behavior = value))
+        }
+    }
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
         contentPadding = PaddingValues(
@@ -533,13 +584,13 @@ internal fun ConfigBody(
         verticalArrangement = Arrangement.spacedBy(MaterialTheme.spacing.medium),
     ) {
         item(key = "profile", contentType = "profile") { ProfileSection(name, editMode, onNameChanged) }
-        item(key = "server", contentType = "server") { ServerSection(draft, editMode, onDraftChanged) }
+        item(key = "server", contentType = "server") { ServerSection(draft.server, editMode, onServerChanged) }
         if (isRealmAddress(draft.server.address) || (draft.realm != null)) {
             item(key = "realm", contentType = "realm") {
-                RealmSection(draft, editMode, onDraftChanged, onNumericValidityChanged)
+                RealmSection(draft.realm, editMode, onRealmChanged, onNumericValidityChanged)
             }
         }
-        item(key = "tls", contentType = "tls") { TlsSection(draft, editMode, onDraftChanged) }
+        item(key = "tls", contentType = "tls") { TlsSection(draft.tls, editMode, onTlsChanged) }
         val showAdvanced = advancedExpanded || hasNumericErrors
         item(key = "advanced-toggle", contentType = "advanced-toggle") {
             TextButton(
@@ -560,22 +611,22 @@ internal fun ConfigBody(
         }
         if (showAdvanced) {
             item(key = "obfuscation", contentType = "obfuscation") {
-                ObfuscationSection(draft, editMode, onDraftChanged, onNumericValidityChanged)
+                ObfuscationSection(draft.obfuscation, editMode, onObfuscationChanged, onNumericValidityChanged)
             }
             item(key = "quic", contentType = "quic") {
-                QuicSection(draft, editMode, onDraftChanged, onNumericValidityChanged)
+                QuicSection(draft.quic, editMode, onQuicChanged, onNumericValidityChanged)
             }
             item(key = "congestion", contentType = "congestion") {
-                CongestionSection(draft, editMode, onDraftChanged)
+                CongestionSection(draft.congestion, editMode, onCongestionChanged)
             }
             item(key = "bandwidth", contentType = "bandwidth") {
-                BandwidthSection(draft, editMode, onDraftChanged, onNumericValidityChanged)
+                BandwidthSection(draft.bandwidth, editMode, onBandwidthChanged, onNumericValidityChanged)
             }
             item(key = "transport", contentType = "transport") {
-                TransportSection(draft, editMode, onDraftChanged, onNumericValidityChanged)
+                TransportSection(draft.transport, editMode, onTransportChanged, onNumericValidityChanged)
             }
             item(key = "behavior", contentType = "behavior") {
-                BehaviorSection(draft, editMode, onDraftChanged)
+                BehaviorSection(draft.behavior, editMode, onBehaviorChanged)
             }
         }
         item(key = "docs", contentType = "docs") { DocsFooter() }
@@ -587,7 +638,13 @@ private fun DocsFooter() {
     val uriHandler = LocalUriHandler.current
     val url = stringResource(R.string.profile_config_docs_url)
     ElevatedButton(
-        onClick = { uriHandler.openUri(url) },
+        onClick = {
+            try {
+                uriHandler.openUri(url)
+            } catch (_: Exception) {
+                // No browser available on device.
+            }
+        },
         modifier = Modifier.fillMaxWidth(),
         shape = MaterialTheme.shapes.extraLarge,
         colors = ButtonDefaults.elevatedButtonColors(

@@ -156,6 +156,12 @@ room {
     schemaDirectory("$projectDir/schemas")
 }
 
+composeCompiler {
+    stabilityConfigurationFiles.add(layout.projectDirectory.file("compose_stability.conf"))
+    reportsDestination = layout.buildDirectory.dir("compose_compiler")
+    metricsDestination = layout.buildDirectory.dir("compose_compiler")
+}
+
 afterEvaluate {
     tasks.matching { it.name.contains("Dependencies") }.configureEach {
         dependsOn(":hysteria:buildGolib")

@@ -110,9 +110,9 @@ private fun ConfigBodyEditPreview() {
 private fun ServerSectionEmptyEditPreview() {
     ProfileConfigPreview {
         ServerSection(
-            draft = HysteriaConfig(server = ServerCredentials(), tls = TlsOptions()),
+            server = ServerCredentials(),
             editMode = true,
-            onDraftChanged = {},
+            onServerChanged = {},
         )
     }
 }
@@ -121,7 +121,7 @@ private fun ServerSectionEmptyEditPreview() {
 @Composable
 private fun ObfuscationSectionGeckoViewPreview() {
     ProfileConfigPreview {
-        ObfuscationSection(draft = geckoConfig, editMode = false, onDraftChanged = {})
+        ObfuscationSection(obfuscation = geckoConfig.obfuscation, editMode = false, onObfuscationChanged = {})
     }
 }
 
@@ -129,7 +129,7 @@ private fun ObfuscationSectionGeckoViewPreview() {
 @Composable
 private fun ObfuscationSectionGeckoEditPreview() {
     ProfileConfigPreview {
-        ObfuscationSection(draft = geckoConfig, editMode = true, onDraftChanged = {})
+        ObfuscationSection(obfuscation = geckoConfig.obfuscation, editMode = true, onObfuscationChanged = {})
     }
 }
 
@@ -137,7 +137,7 @@ private fun ObfuscationSectionGeckoEditPreview() {
 @Composable
 private fun RealmSectionViewPreview() {
     ProfileConfigPreview {
-        RealmSection(draft = realmConfig, editMode = false, onDraftChanged = {})
+        RealmSection(realmOptions = realmConfig.realm, editMode = false, onRealmChanged = {})
     }
 }
 
