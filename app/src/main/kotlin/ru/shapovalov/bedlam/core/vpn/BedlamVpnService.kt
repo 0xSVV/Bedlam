@@ -818,10 +818,18 @@ class BedlamVpnService : VpnService() {
     }
 
     private fun scheduleAlwaysOnVpnStateUpdate() {
-        scope.launch { updateAlwaysOnVpnState() }
+        scope.launch { updateAlwaysOnVpnState(force = true) }
     }
 
-    private suspend fun updateAlwaysOnVpnState() {
+    private suspend fun updateAlwaysOnVpnState(force: Boolean = false) {
+        val now = System.currentTimeMillis()
+        if (
+            !force &&
+            lastAlwaysOnVpnState != null &&
+            now - lastAlwaysOnVpnStateWriteMillis < ALWAYS_ON_STATE_REFRESH_MS
+        ) {
+            return
+        }
         val state = withContext(Dispatchers.Main.immediate) {
             when {
                 !isAlwaysOn -> AlwaysOnVpnState.Disabled
@@ -829,7 +837,6 @@ class BedlamVpnService : VpnService() {
                 else -> AlwaysOnVpnState.Enabled
             }
         }
-        val now = System.currentTimeMillis()
         if (
             state == lastAlwaysOnVpnState &&
             now - lastAlwaysOnVpnStateWriteMillis < ALWAYS_ON_STATE_REFRESH_MS

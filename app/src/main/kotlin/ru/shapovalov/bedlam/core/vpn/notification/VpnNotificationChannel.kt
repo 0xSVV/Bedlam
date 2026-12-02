@@ -31,6 +31,10 @@ enum class VpnNotificationChannel(
         val channel = NotificationChannel(id, context.getString(nameRes), importance).apply {
             description = context.getString(descriptionRes)
             setShowBadge(showBadge)
+            if (this@VpnNotificationChannel == Status) {
+                setSound(null, null)
+                enableVibration(false)
+            }
         }
         manager.createNotificationChannel(channel)
     }

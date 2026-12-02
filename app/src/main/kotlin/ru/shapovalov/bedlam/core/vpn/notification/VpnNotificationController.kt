@@ -7,6 +7,7 @@ import android.content.Context
 import android.content.Intent
 import android.content.res.Configuration
 import android.graphics.drawable.Icon
+import android.os.Build
 import android.os.SystemClock
 import ru.shapovalov.bedlam.MainActivity
 import ru.shapovalov.bedlam.R
@@ -26,11 +27,9 @@ class VpnNotificationController(private val context: Context) {
     private val sparklineRenderer = SparklineRenderer(context)
     private val postLock = Any()
 
-    @Volatile
     private var closed = false
-
-    @Volatile
     private var lastSparkline: Icon? = null
+    private var lastPostedSignature: PostSignature? = null
 
     private val notificationManager: NotificationManager =
         requireNotNull(context.getSystemService(NotificationManager::class.java)) {
@@ -42,10 +41,23 @@ class VpnNotificationController(private val context: Context) {
         alerts.createChannel()
     }
 
-    fun foregroundNotification(): Notification {
-        synchronized(postLock) { closed = false }
+    fun foregroundNotification(): Notification = synchronized(postLock) {
+        closed = false
         alerts.cancelRevoked()
-        return build(ConnectionState.Connecting, HysteriaClient.TrafficStats(0, 0), 0, 0)
+        val state = ConnectionState.Connecting
+        val notification = buildLocked(state, HysteriaClient.TrafficStats(0, 0), 0, 0, sparklineValues = null)
+        lastPostedSignature = PostSignature(
+            state = state,
+            title = title(),
+            nightMode = context.isNightMode(),
+            localeTag = currentLocaleTag(),
+            txBytes = 0L,
+            rxBytes = 0L,
+            txRate = 0L,
+            rxRate = 0L,
+            sparklineActive = false,
+        )
+        notification
     }
 
     fun post(
@@ -54,9 +66,40 @@ class VpnNotificationController(private val context: Context) {
         txRate: Long,
         rxRate: Long,
     ) {
-        val notification = build(state, stats, txRate, rxRate)
         synchronized(postLock) {
             if (closed) return
+            if (!notificationManager.areNotificationsEnabled()) return
+
+            val nightMode = context.isNightMode()
+            val currentTitle = title()
+            val localeTag = currentLocaleTag()
+
+            val sparklineValues: List<Long>? = if (state is ConnectionState.Connected) {
+                val now = SystemClock.elapsedRealtime()
+                rateHistory.record(txRate + rxRate, now)
+                rateHistory.snapshot(now)
+            } else {
+                null
+            }
+            val sparklineActive = sparklineValues?.any { it > 0L } == true
+
+            val signature = PostSignature(
+                state = state,
+                title = currentTitle,
+                nightMode = nightMode,
+                localeTag = localeTag,
+                txBytes = if (state is ConnectionState.Connected) stats.txBytes else 0L,
+                rxBytes = if (state is ConnectionState.Connected) stats.rxBytes else 0L,
+                txRate = if (state is ConnectionState.Connected) txRate else 0L,
+                rxRate = if (state is ConnectionState.Connected) rxRate else 0L,
+                sparklineActive = sparklineActive,
+            )
+            // Skip redundant Binder IPC + bitmap serialization when neither state, stats,
+            // locale, theme, nor sparkline changed (e.g. Connecting/Reconnecting ticks or flat idle).
+            if (!sparklineActive && signature == lastPostedSignature) return
+
+            val notification = buildLocked(state, stats, txRate, rxRate, sparklineValues)
+            lastPostedSignature = signature
             notificationManager.notify(NOTIFICATION_ID, notification)
         }
     }
@@ -64,7 +107,8 @@ class VpnNotificationController(private val context: Context) {
     fun cancel() {
         synchronized(postLock) {
             closed = true
-            clearSparkline()
+            clearSparklineLocked()
+            lastPostedSignature = null
             notificationManager.cancel(NOTIFICATION_ID)
         }
     }
@@ -89,43 +133,53 @@ class VpnNotificationController(private val context: Context) {
         alerts.cancelStopped()
     }
 
-    private fun build(
+    private fun buildLocked(
         state: ConnectionState,
         stats: HysteriaClient.TrafficStats,
         txRate: Long,
         rxRate: Long,
+        sparklineValues: List<Long>?,
     ): Notification {
         val builder = Notification.Builder(context, VpnNotificationChannel.Status.id)
             .setContentTitle(title())
             .setSmallIcon(R.drawable.ic_stat_bedlam)
+            .setCategory(Notification.CATEGORY_SERVICE)
             .setOngoing(true)
             .setOnlyAlertOnce(true)
             .setShowWhen(false)
             .setContentIntent(openAppIntent)
 
-        applyState(builder, state, stats, txRate, rxRate)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            builder.setForegroundServiceBehavior(Notification.FOREGROUND_SERVICE_IMMEDIATE)
+        }
+
+        applyStateLocked(builder, state, stats, txRate, rxRate, sparklineValues)
         return builder.build()
     }
 
-    private fun applyState(
+    private fun applyStateLocked(
         builder: Notification.Builder,
         state: ConnectionState,
         stats: HysteriaClient.TrafficStats,
         txRate: Long,
         rxRate: Long,
+        sparklineValues: List<Long>?,
     ) {
         when (state) {
             is ConnectionState.Connecting -> {
-                clearSparkline()
+                clearSparklineLocked()
                 builder.setContentText(context.getString(R.string.notification_state_connecting))
-                builder.addAction(stopAction)
+                builder.addAction(stopAction())
             }
 
             is ConnectionState.Connected -> {
-                val now = SystemClock.elapsedRealtime()
-                rateHistory.record(txRate + rxRate, now)
+                val values = sparklineValues ?: run {
+                    val now = SystemClock.elapsedRealtime()
+                    rateHistory.record(txRate + rxRate, now)
+                    rateHistory.snapshot(now)
+                }
                 runCatching {
-                    sparklineRenderer.render(rateHistory.snapshot(now), context.isNightMode())
+                    sparklineRenderer.render(values, context.isNightMode())
                 }.getOrNull()?.let { bitmap ->
                     val icon = Icon.createWithBitmap(bitmap)
                     lastSparkline = icon
@@ -152,50 +206,55 @@ class VpnNotificationController(private val context: Context) {
                 builder.setContentText(rateLine)
                 builder.setStyle(
                     Notification.BigTextStyle()
-                        .bigText(listOf(rateLine, sessionLine, serverLine).joinToString("\n"))
+                        .bigText(listOf(rateLine, sessionLine, serverLine).joinToString("\n")),
                 )
-                builder.setWhen(state.connectedSinceMillis)
+                val elapsedConnectedMs =
+                    (SystemClock.elapsedRealtime() - state.connectedSinceElapsedRealtime).coerceAtLeast(0L)
+                builder.setWhen(System.currentTimeMillis() - elapsedConnectedMs)
                 builder.setShowWhen(true)
                 builder.setUsesChronometer(true)
-                builder.addAction(reconnectAction)
-                builder.addAction(stopAction)
+                builder.addAction(reconnectAction())
+                builder.addAction(stopAction())
             }
 
             is ConnectionState.Reconnecting -> {
                 lastSparkline?.let { builder.setLargeIcon(it) }
                 builder.setContentText(
-                    context.getString(R.string.notification_state_reconnecting, state.attempt)
+                    context.getString(R.string.notification_state_reconnecting, state.attempt),
                 )
                 builder.setSubText(state.reason)
-                builder.addAction(reconnectAction)
-                builder.addAction(stopAction)
+                builder.addAction(reconnectAction())
+                builder.addAction(stopAction())
             }
 
             is ConnectionState.Error -> {
-                clearSparkline()
+                clearSparklineLocked()
                 builder.setContentText(
-                    context.getString(R.string.notification_state_error, state.message)
+                    context.getString(R.string.notification_state_error, state.message),
                 )
-                builder.addAction(reconnectAction)
-                builder.addAction(stopAction)
+                builder.addAction(reconnectAction())
+                builder.addAction(stopAction())
             }
 
             is ConnectionState.Disconnected -> {
-                clearSparkline()
+                clearSparklineLocked()
                 builder.setContentText(context.getString(R.string.notification_state_disconnected))
-                builder.addAction(stopAction)
+                builder.addAction(stopAction())
             }
         }
     }
 
-    private fun clearSparkline() {
+    private fun clearSparklineLocked() {
         rateHistory.clear()
         lastSparkline = null
     }
 
     private fun Context.isNightMode(): Boolean =
         (resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK) ==
-                Configuration.UI_MODE_NIGHT_YES
+            Configuration.UI_MODE_NIGHT_YES
+
+    private fun currentLocaleTag(): String =
+        context.resources.configuration.locales.toLanguageTags()
 
     private fun title(): String =
         if (connectionName.isNotEmpty()) {
@@ -213,38 +272,42 @@ class VpnNotificationController(private val context: Context) {
         PendingIntent.FLAG_IMMUTABLE,
     )
 
-    private val stopAction: Notification.Action = actionFor(
-        requestCode = REQ_STOP,
-        action = BedlamVpnService.ACTION_STOP,
-        iconRes = R.drawable.ic_stop,
-        labelRes = R.string.action_disconnect,
-    )
+    private val stopPendingIntent: PendingIntent = servicePendingIntent(REQ_STOP, BedlamVpnService.ACTION_STOP)
 
-    private val reconnectAction: Notification.Action = actionFor(
-        requestCode = REQ_RECONNECT,
-        action = BedlamVpnService.ACTION_RECONNECT,
-        iconRes = R.drawable.ic_refresh,
-        labelRes = R.string.action_reconnect,
-    )
+    private val reconnectPendingIntent: PendingIntent =
+        servicePendingIntent(REQ_RECONNECT, BedlamVpnService.ACTION_RECONNECT)
 
-    private fun actionFor(
-        requestCode: Int,
-        action: String,
-        iconRes: Int,
-        labelRes: Int,
-    ): Notification.Action {
-        val pi = PendingIntent.getService(
+    private fun stopAction(): Notification.Action = Notification.Action.Builder(
+        Icon.createWithResource(context, R.drawable.ic_stop),
+        context.getString(R.string.action_disconnect),
+        stopPendingIntent,
+    ).build()
+
+    private fun reconnectAction(): Notification.Action = Notification.Action.Builder(
+        Icon.createWithResource(context, R.drawable.ic_refresh),
+        context.getString(R.string.action_reconnect),
+        reconnectPendingIntent,
+    ).build()
+
+    private fun servicePendingIntent(requestCode: Int, action: String): PendingIntent =
+        PendingIntent.getService(
             context,
             requestCode,
             Intent(context, BedlamVpnService::class.java).apply { this.action = action },
             PendingIntent.FLAG_IMMUTABLE,
         )
-        return Notification.Action.Builder(
-            Icon.createWithResource(context, iconRes),
-            context.getString(labelRes),
-            pi,
-        ).build()
-    }
+
+    private data class PostSignature(
+        val state: ConnectionState,
+        val title: String,
+        val nightMode: Boolean,
+        val localeTag: String,
+        val txBytes: Long,
+        val rxBytes: Long,
+        val txRate: Long,
+        val rxRate: Long,
+        val sparklineActive: Boolean,
+    )
 
     companion object {
         const val NOTIFICATION_ID = 1

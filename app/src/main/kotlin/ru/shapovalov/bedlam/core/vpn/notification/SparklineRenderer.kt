@@ -15,38 +15,54 @@ import ru.shapovalov.bedlam.ui.theme.surfaceContainerHighDark
 import ru.shapovalov.bedlam.ui.theme.surfaceContainerHighLight
 import kotlin.math.roundToInt
 
-class SparklineRenderer(context: Context) {
+class SparklineRenderer(private val context: Context) {
 
-    private val density = context.resources.displayMetrics.density
-    private val sizePx = (largeIconDp() * density).roundToInt()
-    private val padding = PADDING_DP * density
-    private val corner = CORNER_DP * density
+    private var density = -1f
+    private var sizePx = 0
+    private var padding = 0f
+    private var corner = 0f
+    private var bitmap: Bitmap? = null
+    private var canvas: Canvas? = null
 
-    private val bitmap = createBitmap(sizePx, sizePx, Bitmap.Config.ARGB_8888)
-    private val canvas = Canvas(bitmap)
     private val cardPaint = Paint(Paint.ANTI_ALIAS_FLAG)
     private val fillPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL }
     private val linePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         style = Paint.Style.STROKE
-        strokeWidth = LINE_DP * density
         strokeCap = Paint.Cap.ROUND
         strokeJoin = Paint.Join.ROUND
     }
     private val line = Path()
     private val area = Path()
 
+    private fun ensureMetrics() {
+        val currentDensity = context.resources.displayMetrics.density
+        if (currentDensity == density && bitmap != null) return
+        density = currentDensity
+        sizePx = (largeIconDp() * currentDensity).roundToInt().coerceAtLeast(1)
+        padding = PADDING_DP * currentDensity
+        corner = CORNER_DP * currentDensity
+        linePaint.strokeWidth = LINE_DP * currentDensity
+        val nextBitmap = createBitmap(sizePx, sizePx, Bitmap.Config.ARGB_8888)
+        bitmap = nextBitmap
+        canvas = Canvas(nextBitmap)
+    }
+
     fun render(values: List<Long>, night: Boolean): Bitmap {
+        ensureMetrics()
+        val targetBitmap = requireNotNull(bitmap)
+        val targetCanvas = requireNotNull(canvas)
+
         val palette = if (night) NightPalette else DayPalette
         cardPaint.color = palette.card
         fillPaint.color = palette.fill
         linePaint.color = palette.line
 
-        bitmap.eraseColor(0)
+        targetBitmap.eraseColor(0)
         val size = sizePx.toFloat()
-        canvas.drawRoundRect(0f, 0f, size, size, corner, corner, cardPaint)
+        targetCanvas.drawRoundRect(0f, 0f, size, size, corner, corner, cardPaint)
 
         val fractions = Sparkline.fractions(values, Sparkline.peak(values))
-        if (fractions.isEmpty()) return bitmap
+        if (fractions.isEmpty()) return targetBitmap
 
         val left = padding
         val plotW = size - padding * 2
@@ -72,9 +88,9 @@ class SparklineRenderer(context: Context) {
         area.lineTo(left, baseline)
         area.close()
 
-        canvas.drawPath(area, fillPaint)
-        canvas.drawPath(line, linePaint)
-        return bitmap
+        targetCanvas.drawPath(area, fillPaint)
+        targetCanvas.drawPath(line, linePaint)
+        return targetBitmap
     }
 
     private class Palette(val card: Int, val line: Int) {

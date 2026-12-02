@@ -47,17 +47,19 @@ class BedlamTileService : TileService() {
 
     override fun onTileAdded() {
         super.onTileAdded()
-        scope.launch { quickSettingsTileRepository.setAdded(true) }
+        persistenceScope.launch { quickSettingsTileRepository.setAdded(true) }
     }
 
     override fun onTileRemoved() {
-        scope.launch { quickSettingsTileRepository.setAdded(false) }
+        // Persist on an application-lifetime scope because TileService.onDestroy()
+        // runs immediately after onTileRemoved() and cancels the service scope.
+        persistenceScope.launch { quickSettingsTileRepository.setAdded(false) }
         super.onTileRemoved()
     }
 
     override fun onStartListening() {
         super.onStartListening()
-        scope.launch { quickSettingsTileRepository.setAdded(true) }
+        persistenceScope.launch { quickSettingsTileRepository.setAdded(true) }
         if (nativeUnavailable) return
         stateJob?.cancel()
         stateJob = scope.launch {
@@ -200,5 +202,6 @@ class BedlamTileService : TileService() {
     private companion object {
         const val REQ_OPEN_APP = 40
         const val REQ_VPN_PERMISSION = 41
+        val persistenceScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     }
 }
