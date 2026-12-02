@@ -47,5 +47,5 @@ internal class MorphingShape(initialShape: RoundedPolygon) {
 private val MorphAnimationSpec = spring<Float>(
     dampingRatio = Spring.DampingRatioMediumBouncy,
     stiffness = Spring.StiffnessLow,
-    visibilityThreshold = 0.1f,
+    visibilityThreshold = 0.001f,
 )

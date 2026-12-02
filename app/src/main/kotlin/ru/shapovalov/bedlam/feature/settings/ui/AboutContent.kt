@@ -276,7 +276,7 @@ private fun AboutTopBar(headerScrolledAway: Boolean, onBack: () -> Unit) {
         targetValue = if (headerScrolledAway) colors.onSurface else AboutHeaderContentColor,
         label = "about-top-bar-icon",
     )
-    val titleAlpha by animateFloatAsState(
+    val titleAlpha = animateFloatAsState(
         targetValue = if (headerScrolledAway) 1f else 0f,
         label = "about-top-bar-title",
     )
@@ -284,7 +284,7 @@ private fun AboutTopBar(headerScrolledAway: Boolean, onBack: () -> Unit) {
         title = {
             Text(
                 text = stringResource(R.string.settings_about_title),
-                modifier = Modifier.graphicsLayer { alpha = titleAlpha },
+                modifier = Modifier.graphicsLayer { alpha = titleAlpha.value },
                 style = MaterialTheme.typography.titleLargeEmphasized,
             )
         },

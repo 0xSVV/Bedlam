@@ -215,7 +215,7 @@ internal fun SourceRowContent(
     val deleteActionLabel = stringResource(R.string.routing_sources_delete_cd)
     val disabledStateText = stringResource(R.string.routing_source_state_disabled)
     val baseColor = MaterialTheme.colorScheme.surfaceContainerLow
-    val chevronRotation by animateFloatAsState(
+    val chevronRotation = animateFloatAsState(
         targetValue = if (expanded) 180f else 0f,
         animationSpec = tween(220),
         label = "chevron-rotation",
@@ -315,7 +315,7 @@ internal fun SourceRowContent(
                     else R.string.routing_source_details_expand_cd
                 ),
                 tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.graphicsLayer { rotationZ = chevronRotation },
+                modifier = Modifier.graphicsLayer { rotationZ = chevronRotation.value },
             )
         }
         AnimatedVisibility(

@@ -1,6 +1,6 @@
 package ru.shapovalov.bedlam.feature.session.ui
 
-import androidx.compose.foundation.background
+import android.graphics.Matrix
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -11,7 +11,6 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CardDefaults
@@ -21,11 +20,19 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.Stable
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.LinearGradientShader
+import androidx.compose.ui.graphics.ShaderBrush
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.positionInRoot
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
@@ -34,11 +41,9 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import ru.shapovalov.bedlam.R
 import ru.shapovalov.bedlam.feature.session.domain.model.SessionInfo
-import ru.shapovalov.bedlam.ui.shimmer.Shimmer
-import ru.shapovalov.bedlam.ui.shimmer.ShimmerBounds
+import ru.shapovalov.bedlam.ui.shimmer.ShimmerEffect
 import ru.shapovalov.bedlam.ui.shimmer.defaultShimmerTheme
-import ru.shapovalov.bedlam.ui.shimmer.rememberShimmer
-import ru.shapovalov.bedlam.ui.shimmer.shimmer
+import ru.shapovalov.bedlam.ui.shimmer.rememberShimmerEffect
 import ru.shapovalov.bedlam.ui.theme.spacing
 
 internal sealed interface CardState {
@@ -58,14 +63,28 @@ private val SkeletonValueWidths = listOf(
     88.dp, 196.dp, 52.dp, 140.dp, 100.dp, 88.dp, 80.dp, 64.dp, 72.dp,
 )
 
-private val SkeletonGray = Color.Gray.copy(alpha = 0.45f)
+private val SkeletonShimmerColors = listOf(
+    Color.Gray.copy(alpha = 0.14f),
+    Color.Gray.copy(alpha = 0.34f),
+    Color.Gray.copy(alpha = 0.14f),
+)
 
 @Composable
 internal fun SkeletonInfoCard() {
     val spacing = MaterialTheme.spacing
-    val shimmer = rememberGrayShimmer()
+    val effect = rememberShimmerEffect(defaultShimmerTheme)
+    val shimmerWidthPx = with(LocalDensity.current) { defaultShimmerTheme.shimmerWidth.toPx() }
+    val cardState = remember(shimmerWidthPx) { SkeletonShimmerState(shimmerWidthPx) }
+
     ElevatedCard(
-        modifier = Modifier.fillMaxWidth(),
+        modifier = Modifier
+            .fillMaxWidth()
+            .onGloballyPositioned { coords ->
+                val pos = coords.positionInRoot()
+                cardState.cardLeft = pos.x
+                cardState.cardTop = pos.y
+                cardState.cardWidth = coords.size.width.toFloat()
+            },
         shape = MaterialTheme.shapes.extraLarge,
         colors = CardDefaults.elevatedCardColors(
             containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
@@ -74,29 +93,45 @@ internal fun SkeletonInfoCard() {
         Column(modifier = Modifier.padding(vertical = spacing.small)) {
             SkeletonLabelWidths.zip(SkeletonValueWidths)
                 .forEachIndexed { index, (labelWidth, valueWidth) ->
-                    SkeletonRow(labelWidth = labelWidth, valueWidth = valueWidth, shimmer = shimmer)
+                    SkeletonRow(
+                        labelWidth = labelWidth,
+                        valueWidth = valueWidth,
+                        effect = effect,
+                        cardState = cardState,
+                    )
                     if (index != SkeletonLabelWidths.lastIndex) DividerRow()
                 }
         }
     }
 }
 
-@Composable
-private fun rememberGrayShimmer(): Shimmer {
-    val theme = remember {
-        defaultShimmerTheme.copy(
-            shaderColors = listOf(
-                Color.Gray.copy(alpha = 0.28f),
-                Color.Gray.copy(alpha = 0.72f),
-                Color.Gray.copy(alpha = 0.28f),
-            ),
-        )
+/**
+ * Direct-fill shimmer state that renders all 18 skeleton pills with a single shared
+ * [LinearGradientShader] and zero offscreen GPU `saveLayer` allocations per frame.
+ */
+@Stable
+private class SkeletonShimmerState(val bandWidth: Float) {
+    var cardLeft: Float = 0f
+    var cardTop: Float = 0f
+    var cardWidth: Float = 0f
+    val shader = LinearGradientShader(
+        from = Offset(-bandWidth / 2f, 0f),
+        to = Offset(bandWidth / 2f, 0f),
+        colors = SkeletonShimmerColors,
+    )
+    val matrix = Matrix()
+    val brush = object : ShaderBrush() {
+        override fun createShader(size: androidx.compose.ui.geometry.Size) = shader
     }
-    return rememberShimmer(ShimmerBounds.Window, theme)
 }
 
 @Composable
-private fun SkeletonRow(labelWidth: Dp, valueWidth: Dp, shimmer: Shimmer) {
+private fun SkeletonRow(
+    labelWidth: Dp,
+    valueWidth: Dp,
+    effect: ShimmerEffect,
+    cardState: SkeletonShimmerState,
+) {
     val spacing = MaterialTheme.spacing
     Row(
         modifier = Modifier
@@ -105,20 +140,42 @@ private fun SkeletonRow(labelWidth: Dp, valueWidth: Dp, shimmer: Shimmer) {
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.SpaceBetween,
     ) {
-        ShimmerBlock(width = labelWidth, height = SkeletonBlockHeight, shimmer = shimmer)
-        ShimmerBlock(width = valueWidth, height = SkeletonBlockHeight, shimmer = shimmer)
+        ShimmerBlock(width = labelWidth, height = SkeletonBlockHeight, effect = effect, cardState = cardState)
+        ShimmerBlock(width = valueWidth, height = SkeletonBlockHeight, effect = effect, cardState = cardState)
     }
 }
 
 @Composable
-private fun ShimmerBlock(width: Dp, height: Dp, shimmer: Shimmer) {
+private fun ShimmerBlock(
+    width: Dp,
+    height: Dp,
+    effect: ShimmerEffect,
+    cardState: SkeletonShimmerState,
+) {
+    val offset = remember { FloatArray(2) }
     Box(
         modifier = Modifier
             .width(width)
             .height(height)
-            .shimmer(shimmer)
-            .clip(CircleShape)
-            .background(SkeletonGray),
+            .onGloballyPositioned { coords ->
+                val pos = coords.positionInRoot()
+                offset[0] = pos.x - cardState.cardLeft
+                offset[1] = pos.y - cardState.cardTop
+            }
+            .drawBehind {
+                val span = cardState.cardWidth + cardState.bandWidth
+                val traversal = -cardState.bandWidth / 2f + span * effect.progress
+                val dx = traversal - offset[0]
+                val dy = -offset[1]
+                cardState.matrix.setTranslate(dx, dy)
+                cardState.matrix.postRotate(defaultShimmerTheme.rotation, dx, dy)
+                cardState.shader.setLocalMatrix(cardState.matrix)
+                val radius = size.height / 2f
+                drawRoundRect(
+                    brush = cardState.brush,
+                    cornerRadius = CornerRadius(radius, radius),
+                )
+            },
     )
 }
 

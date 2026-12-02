@@ -4,6 +4,7 @@ import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
@@ -16,6 +17,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
@@ -32,7 +34,6 @@ import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -46,6 +47,7 @@ import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 import ru.shapovalov.bedlam.R
@@ -58,8 +60,8 @@ import ru.shapovalov.hysteria.ConnectionState
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun DashboardContent(component: DashboardComponent, modifier: Modifier = Modifier) {
-    val state by component.state.collectAsState()
-    val resumed by component.isResumed.collectAsState()
+    val state by component.state.collectAsStateWithLifecycle()
+    val resumed by component.isResumed.collectAsStateWithLifecycle()
     val clipboard = LocalClipboard.current
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -114,17 +116,6 @@ fun DashboardContent(component: DashboardComponent, modifier: Modifier = Modifie
             onOpenSession = component::onOpenSession,
         )
     }
-    val profiles: @Composable (Modifier) -> Unit = { cardModifier ->
-        ProfilesCard(
-            profiles = state.profiles,
-            activeProfileId = state.activeProfileId,
-            latencies = state.latencies,
-            onSelect = component::onSelectProfile,
-            onOpenConfig = component::onOpenProfileConfig,
-            onPingAll = component::onPingAllProfiles,
-            modifier = cardModifier,
-        )
-    }
     Box(
         modifier = modifier
             .fillMaxSize()
@@ -132,37 +123,79 @@ fun DashboardContent(component: DashboardComponent, modifier: Modifier = Modifie
                 WindowInsets.safeDrawing.only(WindowInsetsSides.Top + WindowInsetsSides.Horizontal)
             ),
     ) {
-        Column(
-            modifier = Modifier
-                .fillMaxSize()
-                .verticalScroll(rememberScrollState())
-                .padding(bottom = spacing.large),
-            horizontalAlignment = Alignment.CenterHorizontally,
-        ) {
-            DashboardTopBar(onImport = onImport, isImporting = state.isImporting)
-            when {
-                !state.profilesLoaded -> Unit
-                state.profiles.isEmpty() -> DashboardEmptyState(
-                    isImporting = state.isImporting,
-                    onImport = onImport,
-                )
-                expanded -> Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(spacing.large),
-                    horizontalArrangement = Arrangement.spacedBy(spacing.xLarge),
-                ) {
-                    Column(Modifier.weight(1f)) { hero() }
-                    profiles(Modifier.weight(1f))
-                }
-                else -> {
-                    hero()
-                    Spacer(Modifier.height(spacing.xLarge))
-                    profiles(
-                        Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = spacing.large)
+        if (expanded) {
+            Column(modifier = Modifier.fillMaxSize()) {
+                DashboardTopBar(onImport = onImport, isImporting = state.isImporting)
+                when {
+                    !state.profilesLoaded -> Unit
+                    state.profiles.isEmpty() -> DashboardEmptyState(
+                        isImporting = state.isImporting,
+                        onImport = onImport,
                     )
+
+                    else -> Row(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .padding(horizontal = spacing.large),
+                        horizontalArrangement = Arrangement.spacedBy(spacing.xLarge),
+                    ) {
+                        Column(
+                            modifier = Modifier
+                                .weight(1f)
+                                .verticalScroll(rememberScrollState())
+                                .padding(vertical = spacing.large),
+                        ) { hero() }
+                        LazyColumn(
+                            modifier = Modifier.weight(1f),
+                            contentPadding = PaddingValues(vertical = spacing.large),
+                        ) {
+                            profilesCardItems(
+                                profiles = state.profiles,
+                                activeProfileId = state.activeProfileId,
+                                latencies = state.latencies,
+                                onSelect = component::onSelectProfile,
+                                onOpenConfig = component::onOpenProfileConfig,
+                                onPingAll = component::onPingAllProfiles,
+                            )
+                        }
+                    }
+                }
+            }
+        } else {
+            LazyColumn(
+                modifier = Modifier.fillMaxSize(),
+                contentPadding = PaddingValues(bottom = spacing.large),
+                horizontalAlignment = Alignment.CenterHorizontally,
+            ) {
+                item(key = "dashboard-top-bar", contentType = "top-bar") {
+                    DashboardTopBar(onImport = onImport, isImporting = state.isImporting)
+                }
+                when {
+                    !state.profilesLoaded -> Unit
+                    state.profiles.isEmpty() -> item(key = "dashboard-empty", contentType = "empty") {
+                        DashboardEmptyState(
+                            isImporting = state.isImporting,
+                            onImport = onImport,
+                        )
+                    }
+
+                    else -> {
+                        item(key = "dashboard-hero", contentType = "hero") {
+                            Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                                hero()
+                                Spacer(Modifier.height(spacing.xLarge))
+                            }
+                        }
+                        profilesCardItems(
+                            profiles = state.profiles,
+                            activeProfileId = state.activeProfileId,
+                            latencies = state.latencies,
+                            onSelect = component::onSelectProfile,
+                            onOpenConfig = component::onOpenProfileConfig,
+                            onPingAll = component::onPingAllProfiles,
+                            horizontalPadding = spacing.large,
+                        )
+                    }
                 }
             }
         }

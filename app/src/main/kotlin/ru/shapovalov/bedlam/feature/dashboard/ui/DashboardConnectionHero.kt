@@ -1,6 +1,5 @@
 package ru.shapovalov.bedlam.feature.dashboard.ui
 
-import android.graphics.BlurMaskFilter
 import android.os.SystemClock
 import androidx.annotation.DrawableRes
 import androidx.compose.animation.AnimatedContent
@@ -24,7 +23,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.shape.GenericShape
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.AssistChipDefaults
 import androidx.compose.material3.ElevatedAssistChip
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
@@ -38,23 +37,23 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.ripple
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.toRect
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ColorProducer
 import androidx.compose.ui.graphics.Paint
+import androidx.compose.ui.graphics.drawscope.clipPath
 import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
-import androidx.compose.ui.graphics.drawscope.translate
 import androidx.compose.ui.graphics.lerp
-import androidx.compose.ui.graphics.nativePaint
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.withSaveLayer
-import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.LiveRegionMode
@@ -127,7 +126,7 @@ internal fun ConnectionHero(
         }
     }
 
-    val connectionButtonColor by animateColorAsState(
+    val connectionButtonColorState = animateColorAsState(
         targetValue = when {
             isConfirming || isConnecting -> colorScheme.primary
             isError -> colorScheme.errorContainer
@@ -136,7 +135,7 @@ internal fun ConnectionHero(
         },
         label = "connection-button-color",
     )
-    val connectionButtonContentColor by animateColorAsState(
+    val connectionButtonContentColorState = animateColorAsState(
         targetValue = when {
             isConfirming -> colorScheme.onPrimary
             isError -> colorScheme.onErrorContainer
@@ -146,19 +145,6 @@ internal fun ConnectionHero(
     )
     val cancelButtonColor = colorScheme.surfaceContainerHigh
 
-    val lifecycleOwner = LocalLifecycleOwner.current
-    val elapsedSeconds = remember(connectedSinceMillis) {
-        mutableLongStateOf(connectedSinceMillis?.let(::secondsSince) ?: 0L)
-    }
-    LaunchedEffect(connectedSinceMillis, lifecycleOwner) {
-        if (connectedSinceMillis == null) return@LaunchedEffect
-        lifecycleOwner.repeatOnLifecycle(Lifecycle.State.STARTED) {
-            while (true) {
-                elapsedSeconds.longValue = secondsSince(connectedSinceMillis)
-                delay(1000)
-            }
-        }
-    }
     val stateText = connectionState.displayText()
     Column(
         modifier = Modifier
@@ -199,9 +185,8 @@ internal fun ConnectionHero(
         }
         if (isConnected && !isConfirming) {
             Spacer(Modifier.height(spacing.small))
-            Text(
-                stringResource(R.string.dashboard_connected_for, formatDuration(elapsedSeconds.longValue)),
-                style = MaterialTheme.typography.bodyLarge,
+            ConnectedDurationText(
+                connectedSinceMillis = connectedSinceMillis,
                 color = colorScheme.onSurfaceVariant,
             )
         }
@@ -232,7 +217,7 @@ internal fun ConnectionHero(
                 ConnectionFab(
                     shape = buttonMorph.cancelButton,
                     containerColor = {
-                        lerp(connectionButtonColor, cancelButtonColor, buttonMorph.split.coerceIn(0f, 1f))
+                        lerp(connectionButtonColorState.value, cancelButtonColor, buttonMorph.split.coerceIn(0f, 1f))
                     },
                     alpha = { (buttonMorph.split * CancelButtonFadeSpeed).coerceIn(0f, 1f) },
                     onClick = onCancelSwitch,
@@ -251,7 +236,7 @@ internal fun ConnectionHero(
             }
             ConnectionFab(
                 shape = buttonMorph.button,
-                containerColor = { connectionButtonColor },
+                containerColor = { connectionButtonColorState.value },
                 alpha = { 1f },
                 onClick = if (isConfirming) onConfirmSwitch else onToggle,
                 modifier = Modifier
@@ -266,7 +251,7 @@ internal fun ConnectionHero(
                 ConnectionButtonIcon(
                     visible = buttonMorph.showIcon,
                     iconRes = iconRes,
-                    tint = { connectionButtonContentColor },
+                    tint = { connectionButtonContentColorState.value },
                     motionScheme = motionScheme,
                 )
             }
@@ -376,6 +361,31 @@ private fun heroTextTransition(
 
 private data class HeroHeadline(val text: String, val confirming: Boolean)
 
+@Composable
+private fun ConnectedDurationText(
+    connectedSinceMillis: Long?,
+    color: Color,
+) {
+    val lifecycleOwner = LocalLifecycleOwner.current
+    val elapsedSeconds = remember(connectedSinceMillis) {
+        mutableLongStateOf(connectedSinceMillis?.let(::secondsSince) ?: 0L)
+    }
+    LaunchedEffect(connectedSinceMillis, lifecycleOwner) {
+        if (connectedSinceMillis == null) return@LaunchedEffect
+        lifecycleOwner.repeatOnLifecycle(Lifecycle.State.STARTED) {
+            while (true) {
+                elapsedSeconds.longValue = secondsSince(connectedSinceMillis)
+                delay(1000)
+            }
+        }
+    }
+    Text(
+        text = stringResource(R.string.dashboard_connected_for, formatDuration(elapsedSeconds.longValue)),
+        style = MaterialTheme.typography.bodyLarge,
+        color = color,
+    )
+}
+
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 private fun ConnectionFab(
@@ -388,40 +398,50 @@ private fun ConnectionFab(
 ) {
     val morph = remember(shape.fromShape, shape.toShape) { Morph(shape.fromShape, shape.toShape) }
     val geometry = remember { MorphGeometry() }
-    val morphClip = remember(morph, shape, geometry) {
-        GenericShape { size, _ -> addPath(geometry.path(morph, shape.progress, size)) }
-    }
-    val density = LocalDensity.current
-    val shadowPaint = remember(density) {
-        Paint().apply {
-            color = ConnectionFabShadowColor
-            nativePaint.maskFilter = BlurMaskFilter(
-                with(density) { ConnectionFabShadowBlur.toPx() },
-                BlurMaskFilter.Blur.NORMAL,
-            )
-        }
-    }
+    val drawShadow = MaterialTheme.colorScheme.surface.luminance() >= 0.5f
     val contentPaint = remember { Paint() }
     Box(
         modifier = modifier
             .drawWithContent {
                 val opacity = alpha()
                 val path = geometry.path(morph, shape.progress, size)
-                shadowPaint.alpha = ConnectionFabShadowColor.alpha * opacity
-                translate(top = ConnectionFabShadowOffset.toPx()) {
-                    drawIntoCanvas { it.drawPath(path, shadowPaint) }
+                // Fast GPU radial shadow halo in light theme; avoids per-frame CPU/GPU BlurMaskFilter
+                // rasterization and skips shadow entirely in dark theme where it is invisible.
+                if (drawShadow && opacity > 0f) {
+                    val shadowRadius = size.minDimension * 0.62f
+                    val shadowCenter = Offset(
+                        x = size.width / 2f,
+                        y = size.height / 2f + ConnectionFabShadowOffset.toPx(),
+                    )
+                    drawCircle(
+                        brush = Brush.radialGradient(
+                            colorStops = arrayOf(
+                                0.0f to ConnectionFabShadowColor.copy(alpha = ConnectionFabShadowColor.alpha * opacity),
+                                0.65f to ConnectionFabShadowColor.copy(alpha = ConnectionFabShadowColor.alpha * 0.45f * opacity),
+                                1.0f to Color.Transparent,
+                            ),
+                            center = shadowCenter,
+                            radius = shadowRadius,
+                        ),
+                        radius = shadowRadius,
+                        center = shadowCenter,
+                    )
                 }
                 drawPath(path, color = containerColor(), alpha = opacity)
-                if (opacity < 1f) {
-                    contentPaint.alpha = opacity
-                    drawIntoCanvas { canvas ->
-                        canvas.withSaveLayer(size.toRect(), contentPaint) { drawContent() }
+                clipPath(path) {
+                    if (opacity < 1f) {
+                        contentPaint.alpha = opacity
+                        drawIntoCanvas { canvas ->
+                            canvas.withSaveLayer(size.toRect(), contentPaint) {
+                                this@drawWithContent.drawContent()
+                            }
+                        }
+                    } else {
+                        this@drawWithContent.drawContent()
                     }
-                } else {
-                    drawContent()
                 }
             }
-            .clip(morphClip)
+            .clip(CircleShape)
             .clickable(
                 interactionSource = remember { MutableInteractionSource() },
                 indication = ripple(),
@@ -454,7 +474,6 @@ private const val CancelButtonFadeSpeed = 3f
 private val ConnectionFabContainerSize = 96.dp
 private val ConnectionFabSplitGap = 16.dp
 private val ConnectionFabSplitOffset = (ConnectionFabContainerSize + ConnectionFabSplitGap) / 2
-private val ConnectionFabShadowBlur = 10.dp
 private val ConnectionFabShadowOffset = 3.dp
-private val ConnectionFabShadowColor = Color.Black.copy(alpha = 0.3f)
+private val ConnectionFabShadowColor = Color.Black.copy(alpha = 0.22f)
 private val ChipTrailingIconSize = 18.dp
