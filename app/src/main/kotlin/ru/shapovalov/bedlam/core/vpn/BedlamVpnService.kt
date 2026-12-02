@@ -416,10 +416,14 @@ class BedlamVpnService : VpnService() {
     }
 
     private fun establishTun(plan: RoutePlan, tunConfig: TunConfig): ParcelFileDescriptor {
+        val underlying = selectedUnderlyingNetwork?.let { arrayOf(it) } ?: emptyArray()
         val builder = Builder()
             .setSession(connectionName.ifEmpty { getString(R.string.vpn_session_default) })
             .setMtu(tunConfig.mtu)
+            // On Android 10+, setMetered(false) causes the VPN to inherit meteredness
+            // from its underlyingNetworks rather than forcing metered on Wi-Fi.
             .setMetered(false)
+            .setUnderlyingNetworks(underlying)
             .addAddress(TunConfig.IPV4_ADDRESS, TunConfig.IPV4_PREFIX_LENGTH)
             .addAddress(TunConfig.IPV6_ADDRESS, TunConfig.IPV6_PREFIX_LENGTH)
         routePlanApplier.apply(plan, builder)
@@ -518,8 +522,10 @@ class BedlamVpnService : VpnService() {
             scope = scope,
             onAvailable = { network ->
                 selectedUnderlyingNetwork = network
-                initialNetworkSelection.complete(Unit)
-                setUnderlyingNetworks(network?.let { arrayOf(it) })
+                if (network != null) {
+                    initialNetworkSelection.complete(Unit)
+                }
+                setUnderlyingNetworks(network?.let { arrayOf(it) } ?: emptyArray())
             },
             onSettledChange = {
                 scope.launch { handleUnderlyingNetworkChange() }

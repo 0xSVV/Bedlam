@@ -2,9 +2,9 @@ package ru.shapovalov.bedlam.core.vpn
 
 import android.content.Context
 import android.net.ConnectivityManager
+import android.net.LinkProperties
 import android.net.Network
 import android.net.NetworkCapabilities
-import android.net.LinkProperties
 import android.net.NetworkRequest
 import android.os.Build
 import android.os.Handler
@@ -29,18 +29,28 @@ class DefaultNetworkListener(
 
     private data class Candidate(val caps: NetworkCapabilities, val links: LinkProperties?)
     private val candidates = linkedMapOf<Network, Candidate>()
+    private val bestTracker = BestNetworkTracker<Network>()
     @Volatile private var selected: Network? = null
     private var selectedDns: List<String> = emptyList()
 
     private val callback = object : ConnectivityManager.NetworkCallback() {
         override fun onAvailable(network: Network) {
             val caps = runCatching { connectivityManager.getNetworkCapabilities(network) }.getOrNull()
-            if (caps != null) candidates[network] = Candidate(caps, connectivityManager.getLinkProperties(network))
+            val links = runCatching { connectivityManager.getLinkProperties(network) }.getOrNull()
+            if (caps != null) {
+                candidates[network] = Candidate(caps, links)
+            }
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                bestTracker.onAvailable(network)
+            }
             selectAndPublish()
         }
 
         override fun onLost(network: Network) {
             candidates.remove(network)
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                bestTracker.onLost(network)
+            }
             selectAndPublish()
         }
 
@@ -69,8 +79,9 @@ class DefaultNetworkListener(
             candidates[network]?.caps?.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_VPN) == true
         }
         val chosen = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-            // This callback is registered with registerBestMatchingNetworkCallback.
-            candidates.keys.firstOrNull()
+            // registerBestMatchingNetworkCallback delivers onAvailable(newBest) without
+            // calling onLost(oldBest) while the old transport stays up in standby.
+            bestTracker.select(candidates.keys)
         } else {
             val selectorCandidates = candidates.map { (network, value) ->
                 UnderlyingNetworkSelector.Candidate(
@@ -115,5 +126,39 @@ class DefaultNetworkListener(
         } catch (_: IllegalArgumentException) {
             // already unregistered
         }
+        candidates.clear()
+        bestTracker.clear()
+        selected = null
+        selectedDns = emptyList()
+    }
+}
+
+/**
+ * Tracks the most recently promoted network from `registerBestMatchingNetworkCallback`.
+ * Android promotes a better network via `onAvailable(newBest)` without always calling
+ * `onLost(oldBest)`, so head-of-map selection would stay pinned to the stale transport.
+ */
+internal class BestNetworkTracker<T : Any> {
+    private val history = ArrayDeque<T>()
+
+    fun onAvailable(network: T) {
+        history.remove(network)
+        history.addLast(network)
+    }
+
+    fun onLost(network: T) {
+        history.remove(network)
+    }
+
+    fun select(eligible: Set<T>): T? {
+        for (index in history.lastIndex downTo 0) {
+            val candidate = history[index]
+            if (candidate in eligible) return candidate
+        }
+        return eligible.lastOrNull()
+    }
+
+    fun clear() {
+        history.clear()
     }
 }
