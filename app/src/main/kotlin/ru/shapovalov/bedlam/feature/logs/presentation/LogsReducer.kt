@@ -41,7 +41,10 @@ private fun LogsStore.State.visibleAfter(
         minLevel == HysteriaClient.LogLevel.DEBUG -> entries
         !onlyAppended -> entries.atLeast(minLevel)
         entries.size == liveEntries.size -> visibleEntries
-        else -> visibleEntries + entries.subList(liveEntries.size, entries.size).atLeast(minLevel)
+        else -> {
+            val added = entries.subList(liveEntries.size, entries.size).atLeast(minLevel)
+            if (added.isEmpty()) visibleEntries else visibleEntries + added
+        }
     }
 }
 

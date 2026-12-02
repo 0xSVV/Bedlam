@@ -75,8 +75,9 @@ import ru.shapovalov.bedlam.feature.logs.presentation.LogsComponent
 import ru.shapovalov.bedlam.ui.theme.spacing
 import ru.shapovalov.hysteria.api.HysteriaClient.LogEntry
 import ru.shapovalov.hysteria.api.HysteriaClient.LogLevel
-import java.text.SimpleDateFormat
-import java.util.Date
+import java.time.Instant
+import java.time.ZoneId
+import java.time.format.DateTimeFormatter
 import java.util.Locale
 
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)
@@ -369,7 +370,9 @@ private fun LogRow(entry: LogEntry) {
     val spacing = MaterialTheme.spacing
     val accent = entry.level.accentColor()
     val timestamp = remember(entry.timestampMillis) {
-        TIMESTAMP_FORMAT.format(Date(entry.timestampMillis))
+        TIMESTAMP_FORMATTER.format(
+            Instant.ofEpochMilli(entry.timestampMillis).atZone(ZoneId.systemDefault()),
+        )
     }
     val monoSmall = MaterialTheme.typography.bodySmall.copy(
         fontFamily = FontFamily.Monospace,
@@ -455,7 +458,8 @@ private fun LogLevel.label(): String = stringResource(
     }
 )
 
-private val TIMESTAMP_FORMAT = SimpleDateFormat("HH:mm:ss.SSS", Locale.US)
+private val TIMESTAMP_FORMATTER: DateTimeFormatter =
+    DateTimeFormatter.ofPattern("HH:mm:ss.SSS", Locale.US)
 
 private val LogListBottomPadding = 88.dp
 private val LogRowSpacing = 2.dp
