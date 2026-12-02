@@ -1,23 +1,46 @@
 package ru.shapovalov.bedlam.core.routing.engine
 
 import ru.shapovalov.bedlam.core.routing.domain.model.Cidr
-import ru.shapovalov.bedlam.core.routing.domain.model.normalize
 
 object CidrMath {
 
     fun coalesce(cidrs: List<Cidr>): List<Cidr> {
-        val v4: List<Cidr> = cidrs.filterIsInstance<Cidr.V4>()
-        val v6: List<Cidr> = cidrs.filterIsInstance<Cidr.V6>()
-        return coalesceSameFamily(v4) + coalesceSameFamily(v6)
+        var v4 = PrefixSet.EMPTY_V4
+        var v6 = PrefixSet.EMPTY_V6
+        for (c in cidrs) {
+            when (c) {
+                is Cidr.V4 -> v4 = v4.add(c)
+                is Cidr.V6 -> v6 = v6.add(c)
+            }
+        }
+        if (v4.isEmpty && v6.isEmpty) return emptyList()
+        val out = ArrayList<Cidr>(v4.size + v6.size)
+        v4.collectInto(out)
+        v6.collectInto(out)
+        return out
     }
 
     fun subtract(base: List<Cidr>, exclude: List<Cidr>): List<Cidr> {
-        val baseV4: List<Cidr> = base.filterIsInstance<Cidr.V4>()
-        val baseV6: List<Cidr> = base.filterIsInstance<Cidr.V6>()
-        val excV4: List<Cidr> = exclude.filterIsInstance<Cidr.V4>()
-        val excV6: List<Cidr> = exclude.filterIsInstance<Cidr.V6>()
-        return subtractSameFamily(baseV4, excV4) +
-                subtractSameFamily(baseV6, excV6)
+        var v4 = PrefixSet.EMPTY_V4
+        var v6 = PrefixSet.EMPTY_V6
+        for (c in base) {
+            when (c) {
+                is Cidr.V4 -> v4 = v4.add(c)
+                is Cidr.V6 -> v6 = v6.add(c)
+            }
+        }
+        if (v4.isEmpty && v6.isEmpty) return emptyList()
+        for (e in exclude) {
+            when (e) {
+                is Cidr.V4 -> if (!v4.isEmpty) v4 = v4.remove(e)
+                is Cidr.V6 -> if (!v6.isEmpty) v6 = v6.remove(e)
+            }
+        }
+        if (v4.isEmpty && v6.isEmpty) return emptyList()
+        val out = ArrayList<Cidr>(v4.size + v6.size)
+        v4.collectInto(out)
+        v6.collectInto(out)
+        return out
     }
 
     fun contains(outer: Cidr, inner: Cidr): Boolean {
@@ -32,116 +55,155 @@ object CidrMath {
         return commonPrefixBits(a.networkBytes, b.networkBytes) >= shorter
     }
 
-    private fun coalesceSameFamily(input: List<Cidr>): List<Cidr> {
-        if (input.isEmpty()) return emptyList()
-        val deduped = removeContained(input)
+    /**
+     * Persistent binary prefix trie maintaining exact coalesced CIDR counts in O(1)
+     * and supporting O(W) per-prefix union/subtraction (W = 32 for IPv4, 128 for IPv6).
+     */
+    internal class PrefixSet private constructor(
+        private val byteCount: Int,
+        private val root: Node?,
+    ) {
+        val size: Int get() = root?.leafCount ?: 0
+        val isEmpty: Boolean get() = root == null
 
-        val working = deduped.toMutableList()
-        var changed = true
-        while (changed) {
-            changed = false
-            working.sortWith(networkThenPrefix())
-            var i = 0
-            while (i < working.size - 1) {
-                val a = working[i]
-                val b = working[i + 1]
-                if (a.prefixLength > 0 &&
-                    a.prefixLength == b.prefixLength &&
-                    areBuddies(a, b)
-                ) {
-                    working[i] = parentOf(a)
-                    working.removeAt(i + 1)
-                    changed = true
-                } else {
-                    i++
+        fun add(cidr: Cidr): PrefixSet {
+            require(cidr.byteCount == byteCount) { "Family mismatch: expected $byteCount bytes" }
+            val next = insert(root, cidr.networkBytes, cidr.prefixLength, 0)
+            return if (next === root) this else PrefixSet(byteCount, next)
+        }
+
+        fun addAll(cidrs: Iterable<Cidr>): PrefixSet {
+            var cur = root
+            for (c in cidrs) {
+                require(c.byteCount == byteCount) { "Family mismatch: expected $byteCount bytes" }
+                cur = insert(cur, c.networkBytes, c.prefixLength, 0)
+            }
+            return if (cur === root) this else PrefixSet(byteCount, cur)
+        }
+
+        fun remove(cidr: Cidr): PrefixSet {
+            require(cidr.byteCount == byteCount) { "Family mismatch: expected $byteCount bytes" }
+            if (root == null) return this
+            val next = delete(root, cidr.networkBytes, cidr.prefixLength, 0)
+            return if (next === root) this else PrefixSet(byteCount, next)
+        }
+
+        fun removeAll(cidrs: Iterable<Cidr>): PrefixSet {
+            var cur = root ?: return this
+            for (c in cidrs) {
+                require(c.byteCount == byteCount) { "Family mismatch: expected $byteCount bytes" }
+                cur = delete(cur, c.networkBytes, c.prefixLength, 0) ?: return PrefixSet(byteCount, null)
+            }
+            return if (cur === root) this else PrefixSet(byteCount, cur)
+        }
+
+        fun toListV4(): List<Cidr.V4> {
+            require(byteCount == 4) { "Not an IPv4 PrefixSet" }
+            if (root == null) return emptyList()
+            val out = ArrayList<Cidr.V4>(size)
+            collectV4(root, ByteArray(4), 0, out)
+            return out
+        }
+
+        fun toListV6(): List<Cidr.V6> {
+            require(byteCount == 16) { "Not an IPv6 PrefixSet" }
+            if (root == null) return emptyList()
+            val out = ArrayList<Cidr.V6>(size)
+            collectV6(root, ByteArray(16), 0, out)
+            return out
+        }
+
+        fun collectInto(out: MutableList<Cidr>) {
+            val node = root ?: return
+            if (byteCount == 4) {
+                collectV4(node, ByteArray(4), 0, out)
+            } else {
+                collectV6(node, ByteArray(16), 0, out)
+            }
+        }
+
+        companion object {
+            val EMPTY_V4 = PrefixSet(4, null)
+            val EMPTY_V6 = PrefixSet(16, null)
+
+            private val FULL = Node(left = null, right = null, full = true, leafCount = 1)
+
+            private fun insert(node: Node?, bytes: ByteArray, prefixLength: Int, depth: Int): Node {
+                if (node != null && node.full) return FULL
+                if (depth == prefixLength) return FULL
+                val bit = bitAt(bytes, depth)
+                val nextLeft = if (bit == 0) insert(node?.left, bytes, prefixLength, depth + 1) else node?.left
+                val nextRight = if (bit == 1) insert(node?.right, bytes, prefixLength, depth + 1) else node?.right
+                if (nextLeft?.full == true && nextRight?.full == true) return FULL
+                if (node != null && nextLeft === node.left && nextRight === node.right) return node
+                return Node(nextLeft, nextRight, full = false)
+            }
+
+            private fun delete(node: Node?, bytes: ByteArray, prefixLength: Int, depth: Int): Node? {
+                if (node == null) return null
+                if (depth == prefixLength) return null
+                val curLeft = if (node.full) FULL else node.left
+                val curRight = if (node.full) FULL else node.right
+                val bit = bitAt(bytes, depth)
+                val nextLeft = if (bit == 0) delete(curLeft, bytes, prefixLength, depth + 1) else curLeft
+                val nextRight = if (bit == 1) delete(curRight, bytes, prefixLength, depth + 1) else curRight
+                if (nextLeft == null && nextRight == null) return null
+                if (!node.full && nextLeft === node.left && nextRight === node.right) return node
+                return Node(nextLeft, nextRight, full = false)
+            }
+
+            private fun bitAt(bytes: ByteArray, bitIndex: Int): Int =
+                (bytes[bitIndex ushr 3].toInt() ushr (7 - (bitIndex and 7))) and 1
+
+            private fun collectV4(
+                node: Node?,
+                path: ByteArray,
+                depth: Int,
+                out: MutableList<in Cidr.V4>,
+            ) {
+                if (node == null) return
+                if (node.full) {
+                    out.add(Cidr.V4(path.copyOf(), depth))
+                    return
+                }
+                collectV4(node.left, path, depth + 1, out)
+                if (node.right != null) {
+                    val byteIdx = depth ushr 3
+                    val bitMask = 1 shl (7 - (depth and 7))
+                    path[byteIdx] = (path[byteIdx].toInt() or bitMask).toByte()
+                    collectV4(node.right, path, depth + 1, out)
+                    path[byteIdx] = (path[byteIdx].toInt() and bitMask.inv()).toByte()
+                }
+            }
+
+            private fun collectV6(
+                node: Node?,
+                path: ByteArray,
+                depth: Int,
+                out: MutableList<in Cidr.V6>,
+            ) {
+                if (node == null) return
+                if (node.full) {
+                    out.add(Cidr.V6(path.copyOf(), depth))
+                    return
+                }
+                collectV6(node.left, path, depth + 1, out)
+                if (node.right != null) {
+                    val byteIdx = depth ushr 3
+                    val bitMask = 1 shl (7 - (depth and 7))
+                    path[byteIdx] = (path[byteIdx].toInt() or bitMask).toByte()
+                    collectV6(node.right, path, depth + 1, out)
+                    path[byteIdx] = (path[byteIdx].toInt() and bitMask.inv()).toByte()
                 }
             }
         }
 
-        val finalList = removeContained(working).toMutableList()
-        finalList.sortWith(networkThenPrefix())
-        return finalList
-    }
-
-    private fun removeContained(input: List<Cidr>): List<Cidr> {
-        val sorted = input.sortedWith(
-            compareBy<Cidr> { it.prefixLength }.then(networkThenPrefix())
+        private class Node(
+            val left: Node?,
+            val right: Node?,
+            val full: Boolean,
+            val leafCount: Int = if (full) 1 else (left?.leafCount ?: 0) + (right?.leafCount ?: 0),
         )
-        val out = mutableListOf<Cidr>()
-        for (c in sorted) {
-            if (out.any { contains(it, c) }) continue
-            out.add(c)
-        }
-        return out
-    }
-
-    private fun subtractSameFamily(base: List<Cidr>, exclude: List<Cidr>): List<Cidr> {
-        if (base.isEmpty()) return emptyList()
-        if (exclude.isEmpty()) return coalesceSameFamily(base)
-        var current = base.toMutableList()
-        for (e in exclude) {
-            val next = mutableListOf<Cidr>()
-            for (c in current) {
-                next += subtractOne(c, e)
-            }
-            current = next
-            if (current.isEmpty()) return emptyList()
-        }
-        return coalesceSameFamily(current)
-    }
-
-    private fun subtractOne(c: Cidr, e: Cidr): List<Cidr> {
-        if (c::class != e::class) return listOf(c)
-        if (contains(e, c)) return emptyList()
-        if (!overlaps(c, e)) return listOf(c)
-        val pieces = mutableListOf<Cidr>()
-        val stack = ArrayDeque<Cidr>()
-        stack.addLast(c)
-        while (stack.isNotEmpty()) {
-            val piece = stack.removeLast()
-            when {
-                contains(e, piece) -> Unit
-                !overlaps(piece, e) -> pieces += piece
-                else -> {
-                    val (lo, hi) = split(piece)
-                    stack.addLast(hi)
-                    stack.addLast(lo)
-                }
-            }
-        }
-        return pieces
-    }
-
-    private fun split(c: Cidr): Pair<Cidr, Cidr> {
-        require(c.prefixLength < c.bitCount) { "Cannot split a /max CIDR" }
-        val childPrefix = c.prefixLength + 1
-        val loBytes = normalize(c.networkBytes, childPrefix)
-        val hiBytes = c.networkBytes.copyOf()
-        val bit = c.prefixLength
-        val byteIdx = bit / 8
-        val bitInByte = 7 - (bit % 8)
-        hiBytes[byteIdx] = (hiBytes[byteIdx].toInt() or (1 shl bitInByte)).toByte()
-        val hiNorm = normalize(hiBytes, childPrefix)
-        return when (c) {
-            is Cidr.V4 -> Cidr.V4(loBytes, childPrefix) to Cidr.V4(hiNorm, childPrefix)
-            is Cidr.V6 -> Cidr.V6(loBytes, childPrefix) to Cidr.V6(hiNorm, childPrefix)
-        }
-    }
-
-    private fun parentOf(c: Cidr): Cidr {
-        val parentPrefix = c.prefixLength - 1
-        val bytes = normalize(c.networkBytes, parentPrefix)
-        return when (c) {
-            is Cidr.V4 -> Cidr.V4(bytes, parentPrefix)
-            is Cidr.V6 -> Cidr.V6(bytes, parentPrefix)
-        }
-    }
-
-    private fun areBuddies(a: Cidr, b: Cidr): Boolean {
-        val parentPrefix = a.prefixLength - 1
-        if (parentPrefix < 0) return false
-        return normalize(a.networkBytes, parentPrefix)
-            .contentEquals(normalize(b.networkBytes, parentPrefix))
     }
 
     private fun commonPrefixBits(a: ByteArray, b: ByteArray): Int {
@@ -155,32 +217,9 @@ object CidrMath {
                 continue
             }
             val xor = ai xor bi
-            var lz = 0
-            var mask = 0x80
-            while (mask > 0 && xor and mask == 0) {
-                lz++
-                mask = mask ushr 1
-            }
-            bits += lz
+            bits += Integer.numberOfLeadingZeros(xor) - 24
             return bits
         }
         return bits
-    }
-
-    private fun networkThenPrefix(): Comparator<Cidr> =
-        compareBy(BytewiseAscendingComparator) { c: Cidr -> c.networkBytes }
-            .thenBy { it.prefixLength }
-
-    private object BytewiseAscendingComparator : Comparator<ByteArray> {
-        override fun compare(a: ByteArray, b: ByteArray): Int {
-            val n = minOf(a.size, b.size)
-            for (i in 0 until n) {
-                val ai = a[i].toInt() and 0xFF
-                val bi = b[i].toInt() and 0xFF
-                val c = ai.compareTo(bi)
-                if (c != 0) return c
-            }
-            return a.size.compareTo(b.size)
-        }
     }
 }

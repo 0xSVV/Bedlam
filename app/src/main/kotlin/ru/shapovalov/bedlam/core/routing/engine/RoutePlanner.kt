@@ -45,35 +45,6 @@ class RoutePlanner(
             emptyList()
         }
 
-        val budget = maxTotalRoutes - baseV4.size - baseV6.size -
-                systemExclusionsV4.size - systemExclusionsV6.size -
-                lanExclusionsV4.size - lanExclusionsV6.size
-
-        val enabledSources = config.sources
-            .filter { it.source.enabled && it.source !is ru.shapovalov.bedlam.core.routing.domain.model.DirectRouteSource.Domain && it.cidrs.isNotEmpty() }
-            .sortedBy { it.cidrs.size }
-        val kept = mutableListOf<Cidr>()
-        var used = 0
-        for (resolved in enabledSources) {
-            if (used + resolved.cidrs.size > budget) {
-                android.util.Log.w(
-                    TAG,
-                    "Source dropped (over budget): ${resolved.source.label()} " +
-                            "(${resolved.cidrs.size} CIDRs, budget remaining ${budget - used})"
-                )
-                continue
-            }
-            kept += resolved.cidrs
-            used += resolved.cidrs.size
-        }
-        val keptSourceV4 = kept.filterIsInstance<Cidr.V4>()
-        val keptSourceV6 = if (config.ipv6Mode == Ipv6Mode.Disabled) emptyList() else kept.filterIsInstance<Cidr.V6>()
-
-        val excludedV4Raw: List<Cidr> = systemExclusionsV4 + lanExclusionsV4 + keptSourceV4
-        val excludedV6Raw: List<Cidr> = systemExclusionsV6 + lanExclusionsV6 + keptSourceV6
-        val excludedV4 = CidrMath.coalesce(excludedV4Raw).filterIsInstance<Cidr.V4>()
-        val excludedV6 = CidrMath.coalesce(excludedV6Raw).filterIsInstance<Cidr.V6>()
-
         val transport = DnsPresets.effectiveTransport(config.dnsMode, config.dnsTransport)
         // A resolver on the user's own network is unreachable from the Hysteria
         // server, so it stays a direct resolver: advertised to Android as-is
@@ -99,12 +70,48 @@ class RoutePlanner(
             emptyList()
         }
 
+        val enabledSources = config.sources
+            .filter {
+                it.source.enabled &&
+                    it.source !is ru.shapovalov.bedlam.core.routing.domain.model.DirectRouteSource.Domain &&
+                    it.cidrs.isNotEmpty()
+            }
+            .sortedBy { it.cidrs.size }
+
         return if (supportsExcludeRoute) {
+            val fixedClaimed = baseV4.size + baseV6.size + resolverRoutesV4.size + resolverRoutesV6.size
+            var excludedV4 = CidrMath.PrefixSet.EMPTY_V4
+                .addAll(systemExclusionsV4)
+                .addAll(lanExclusionsV4)
+            var excludedV6 = CidrMath.PrefixSet.EMPTY_V6
+                .addAll(systemExclusionsV6)
+                .addAll(lanExclusionsV6)
+            for (resolved in enabledSources) {
+                val sourceV4 = resolved.cidrs.filterIsInstance<Cidr.V4>()
+                val sourceV6 = if (config.ipv6Mode == Ipv6Mode.Disabled) {
+                    emptyList()
+                } else {
+                    resolved.cidrs.filterIsInstance<Cidr.V6>()
+                }
+                val candidateV4 = excludedV4.addAll(sourceV4)
+                val candidateV6 = excludedV6.addAll(sourceV6)
+                val projectedTotal = fixedClaimed + candidateV4.size + candidateV6.size
+                if (projectedTotal > maxTotalRoutes) {
+                    android.util.Log.w(
+                        TAG,
+                        "Source dropped (over budget): ${resolved.source.label()} " +
+                            "(would require $projectedTotal routes, limit $maxTotalRoutes)",
+                    )
+                    continue
+                }
+                excludedV4 = candidateV4
+                excludedV6 = candidateV6
+            }
             RoutePlan(
                 claimedV4 = baseV4 + resolverRoutesV4,
                 claimedV6 = baseV6 + resolverRoutesV6,
-                excludedV4 = excludedV4,
-                excludedV6 = excludedV6,
+                excludedV4 = excludedV4.toListV4(),
+                excludedV6 = excludedV6.toListV6(),
                 dnsServers = dnsServers,
                 dnsUpstream = upstream.dnsUpstream,
                 appFilter = appFilter,
@@ -115,15 +122,42 @@ class RoutePlanner(
                 mtu = RoutingConfig.resolveMtu(config.mtu),
             )
         } else {
-            val claimedV4 = CidrMath
-                .coalesce(CidrMath.subtract(baseV4, excludedV4) + resolverRoutesV4)
-                .filterIsInstance<Cidr.V4>()
-            val claimedV6 = CidrMath
-                .coalesce(CidrMath.subtract(baseV6, excludedV6) + resolverRoutesV6)
-                .filterIsInstance<Cidr.V6>()
+            // Pre-API 33 lacks VpnService.Builder.excludeRoute(), so exclusions expand into
+            // claimed route fragments. Enforce maxTotalRoutes against the exact post-subtraction
+            // claimed route count so Binder establish() and netd never overflow.
+            var claimedV4 = CidrMath.PrefixSet.EMPTY_V4
+                .addAll(baseV4)
+                .removeAll(systemExclusionsV4)
+                .removeAll(lanExclusionsV4)
+            var claimedV6 = CidrMath.PrefixSet.EMPTY_V6
+                .addAll(baseV6)
+                .removeAll(systemExclusionsV6)
+                .removeAll(lanExclusionsV6)
+            for (resolved in enabledSources) {
+                val sourceV4 = resolved.cidrs.filterIsInstance<Cidr.V4>()
+                val sourceV6 = if (config.ipv6Mode == Ipv6Mode.Disabled) {
+                    emptyList()
+                } else {
+                    resolved.cidrs.filterIsInstance<Cidr.V6>()
+                }
+                val candidateV4 = claimedV4.removeAll(sourceV4)
+                val candidateV6 = claimedV6.removeAll(sourceV6)
+                val projectedTotal =
+                    candidateV4.addAll(resolverRoutesV4).size + candidateV6.addAll(resolverRoutesV6).size
+                if (projectedTotal > maxTotalRoutes) {
+                    android.util.Log.w(
+                        TAG,
+                        "Source dropped (post-subtraction over budget): ${resolved.source.label()} " +
+                            "(would produce $projectedTotal routes, limit $maxTotalRoutes)",
+                    )
+                    continue
+                }
+                claimedV4 = candidateV4
+                claimedV6 = candidateV6
+            }
             RoutePlan(
-                claimedV4 = claimedV4,
-                claimedV6 = claimedV6,
+                claimedV4 = claimedV4.addAll(resolverRoutesV4).toListV4(),
+                claimedV6 = claimedV6.addAll(resolverRoutesV6).toListV6(),
                 excludedV4 = emptyList(),
                 excludedV6 = emptyList(),
                 dnsServers = dnsServers,

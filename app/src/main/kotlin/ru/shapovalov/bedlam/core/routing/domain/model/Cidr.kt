@@ -15,7 +15,7 @@ sealed interface Cidr {
         init {
             require(networkBytes.size == 4) { "IPv4 needs 4 bytes" }
             require(prefixLength in 0..32) { "IPv4 prefix length out of range: $prefixLength" }
-            require(networkBytes.contentEquals(normalize(networkBytes, prefixLength))) {
+            require(isNormalized(networkBytes, prefixLength)) {
                 "IPv4 networkBytes must be normalized to the prefix"
             }
         }
@@ -36,7 +36,7 @@ sealed interface Cidr {
         init {
             require(networkBytes.size == 16) { "IPv6 needs 16 bytes" }
             require(prefixLength in 0..128) { "IPv6 prefix length out of range: $prefixLength" }
-            require(networkBytes.contentEquals(normalize(networkBytes, prefixLength))) {
+            require(isNormalized(networkBytes, prefixLength)) {
                 "IPv6 networkBytes must be normalized to the prefix"
             }
         }
@@ -73,6 +73,22 @@ sealed interface Cidr {
 
         fun parseOrNull(s: String): Cidr? = runCatching { parse(s) }.getOrNull()
     }
+}
+
+internal fun isNormalized(bytes: ByteArray, prefixLength: Int): Boolean {
+    val totalBits = bytes.size * 8
+    if (prefixLength >= totalBits) return true
+    val fullBytes = prefixLength / 8
+    val remainingBits = prefixLength % 8
+    if (remainingBits != 0) {
+        val hostMask = (1 shl (8 - remainingBits)) - 1
+        if ((bytes[fullBytes].toInt() and hostMask) != 0) return false
+    }
+    val firstZeroByte = if (remainingBits == 0) fullBytes else fullBytes + 1
+    for (i in firstZeroByte until bytes.size) {
+        if (bytes[i].toInt() != 0) return false
+    }
+    return true
 }
 
 internal fun normalize(bytes: ByteArray, prefixLength: Int): ByteArray {

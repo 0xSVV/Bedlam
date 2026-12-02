@@ -32,23 +32,31 @@ class RoutePlanApplier(private val context: Context) {
             AppFilterMode.All -> Unit
             AppFilterMode.Allowlist -> {
                 val allowed = plan.appFilter.packages.ifEmpty { setOf(context.packageName) }
+                var appliedCount = 0
                 allowed.forEach { pkg ->
-                    runCatching { builder.addAllowedApplication(pkg) }
-                        .onFailure { e ->
-                            if (e is PackageManager.NameNotFoundException) {
-                                Log.w(TAG, "Allowlist package not installed: $pkg")
-                            } else throw e
-                        }
+                    try {
+                        builder.addAllowedApplication(pkg)
+                        appliedCount++
+                    } catch (_: PackageManager.NameNotFoundException) {
+                        Log.w(TAG, "Allowlist package not installed: $pkg")
+                    }
+                }
+                if (appliedCount == 0) {
+                    Log.w(TAG, "No allowlist packages installed; restricting tunnel to ${context.packageName}")
+                    try {
+                        builder.addAllowedApplication(context.packageName)
+                    } catch (e: PackageManager.NameNotFoundException) {
+                        Log.w(TAG, "Self package missing from PackageManager", e)
+                    }
                 }
             }
 
             AppFilterMode.Blocklist -> plan.appFilter.packages.forEach { pkg ->
-                runCatching { builder.addDisallowedApplication(pkg) }
-                    .onFailure { e ->
-                        if (e is PackageManager.NameNotFoundException) {
-                            Log.w(TAG, "Blocklist package not installed: $pkg")
-                        } else throw e
-                    }
+                try {
+                    builder.addDisallowedApplication(pkg)
+                } catch (_: PackageManager.NameNotFoundException) {
+                    Log.w(TAG, "Blocklist package not installed: $pkg")
+                }
             }
         }
     }

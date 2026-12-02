@@ -809,6 +809,34 @@ class RoutePlannerTest {
             assertFalse(claimed.any { CidrMath.contains(it, Cidr.parse("1.1.1.2/32")) })
             assertFalse(claimed.any { CidrMath.contains(it, Cidr.parse("2606:4700:4700::2/128")) })
         }
+
+        @Test
+        fun `post-subtraction route count never exceeds maxTotalRoutes`() {
+            val scattered = List(1000) { i ->
+                val a = 1 + (i * 37) % 220
+                val b = (i * 73) % 256
+                val c = (i * 19) % 256
+                "$a.$b.$c.0/24"
+            }
+            val limit = 500
+            val plan = planner(supportsExclude = false, max = limit).plan(
+                RoutingConfig(
+                    bypassLan = true,
+                    sources = listOf(
+                        asnSource("small", listOf("198.51.100.0/24")),
+                        asnSource("huge-scattered", scattered),
+                    ),
+                ),
+                AppFilter(),
+            )
+            assertTrue(
+                plan.claimedV4.size + plan.claimedV6.size <= limit,
+                "Expected <= $limit routes, got ${plan.claimedV4.size + plan.claimedV6.size}",
+            )
+            // Small source & LAN bypass remain intact while the huge scattered source is dropped.
+            assertFalse(plan.claimedV4.any { CidrMath.contains(it, Cidr.parse("198.51.100.1/32")) })
+            assertFalse(plan.claimedV4.any { CidrMath.contains(it, Cidr.parse("192.168.1.1/32")) })
+        }
     }
 
     @Test
