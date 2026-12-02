@@ -8,6 +8,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.launch
+import ru.shapovalov.bedlam.BedlamApplication
 import ru.shapovalov.bedlam.core.log.AppLog
 import ru.shapovalov.bedlam.core.vpn.notification.ConnectionAlerts
 import ru.shapovalov.bedlam.di.appComponent
@@ -18,6 +19,10 @@ class BootRestoreReceiver : BroadcastReceiver() {
         val trigger = restoreTriggerFor(intent.action) ?: return
 
         val appContext = context.applicationContext
+        if ((appContext as? BedlamApplication)?.nativeLoadError != null) {
+            Log.w(TAG, "Skipping restore: native library failed to load")
+            return
+        }
         val component = appContext.appComponent
         val reconcile = component.reconcileConnectionState
         val appLog = component.appLog

@@ -115,7 +115,7 @@ class BedlamTileService : TileService() {
                 return@launch
             }
 
-            if (vpnServiceLauncher.prepareIntent() != null) {
+            if (vpnServiceLauncher.needsLocalNetworkPermission() || vpnServiceLauncher.prepareIntent() != null) {
                 openVpnPermissionActivity()
             } else {
                 vpnServiceLauncher.start(profile, userInitiated = true)

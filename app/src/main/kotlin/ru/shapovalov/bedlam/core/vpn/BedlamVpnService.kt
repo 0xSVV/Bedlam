@@ -102,9 +102,12 @@ class BedlamVpnService : VpnService() {
     private var livenessKickJob: Job? = null
     private var connectHapticJob: Job? = null
 
+    private val nativeUnavailable: Boolean
+        get() = (application as BedlamApplication).nativeLoadError != null
+
     @Volatile
     private var startJob: Job? = null
-    private val startMutex = Mutex()
+    private val lifecycleMutex = Mutex()
     private val networkChangeMutex = Mutex()
     private val routeApplyMutex = Mutex()
     private var reconnectWatchdogJob: Job? = null
@@ -151,7 +154,9 @@ class BedlamVpnService : VpnService() {
     }
 
     override fun onDestroy() {
-        persistUnexpectedDestroyIfNeeded()
+        if (!nativeUnavailable) {
+            persistUnexpectedDestroyIfNeeded()
+        }
         startJob?.cancel()
         notificationJob?.cancel()
         runtimeHeartbeatJob?.cancel()
@@ -163,14 +168,19 @@ class BedlamVpnService : VpnService() {
         connectHapticJob?.cancel()
         networkObserver?.stop()
         stopForeground(STOP_FOREGROUND_REMOVE)
-        notifications.cancelReconnectWarning()
-        client.shutdown()
+        if (::notifications.isInitialized) {
+            notifications.cancelReconnectWarning()
+        }
+        if (!nativeUnavailable) {
+            client.shutdown()
+        }
         scope.cancel()
         super.onDestroy()
     }
 
     override fun onTaskRemoved(rootIntent: Intent?) {
         super.onTaskRemoved(rootIntent)
+        if (nativeUnavailable) return
         if (!stopWasRequested && client.state.value.isActiveTunnel) {
             scope.launch {
                 runtimeStateRepository.markInterrupted(serviceEpoch, "Task removed")
@@ -180,20 +190,18 @@ class BedlamVpnService : VpnService() {
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         lastStartId = startId
-        if ((application as BedlamApplication).nativeLoadError != null) {
+        if (nativeUnavailable) {
             startAsForeground()
             stopSelf(startId)
             return START_NOT_STICKY
         }
         when (intent?.action) {
             ACTION_STOP -> {
-                startAsForeground()
                 stop(requestId = intent.getStringExtra(EXTRA_STOP_REQUEST_ID), startId = startId)
                 return START_NOT_STICKY
             }
 
             ACTION_RECONNECT -> {
-                startAsForeground()
                 appLog.info(AppLog.SOURCE_VPN, "Reconnect requested")
                 if (client.stats() == null) {
                     Log.i(TAG, "Reconnect requested with no active session; stopping")
@@ -204,11 +212,14 @@ class BedlamVpnService : VpnService() {
                     runCatching { client.resetConnections() }
                         .onFailure { Log.w(TAG, "resetConnections failed", it) }
                 }
-                return START_NOT_STICKY
+                return START_REDELIVER_INTENT
             }
         }
 
         stopWasRequested = false
+
+        connectionName = intent?.getStringExtra(EXTRA_PROFILE_NAME).orEmpty()
+        notifications.connectionName = connectionName
 
         if (!startAsForeground()) {
             stopOnItsOwn(SelfStop.ForegroundRefused, startId)
@@ -221,24 +232,16 @@ class BedlamVpnService : VpnService() {
             return START_REDELIVER_INTENT
         }
 
-        connectionName = intent?.getStringExtra(EXTRA_PROFILE_NAME).orEmpty()
-        notifications.connectionName = connectionName
-
-        startNetworkObserver()
-        startNotificationLoop()
-        startRuntimeHeartbeat()
-        startReconnectWatchdog()
-        startLivenessKick()
-        val userInitiated = intent?.getBooleanExtra(EXTRA_USER_INITIATED, false) == true
-        if (vibratesOnConnect(userInitiated, flags)) startConnectHaptic()
-
         scheduleAlwaysOnVpnStateUpdate()
+        val userInitiated = intent?.getBooleanExtra(EXTRA_USER_INITIATED, false) == true
+        val vibrateOnConnect = vibratesOnConnect(userInitiated, flags)
         val job = scope.launch(start = CoroutineStart.LAZY) {
-            startMutex.withLock {
+            lifecycleMutex.withLock {
+                if (stopWasRequested) return@withLock
                 val request = when (val resolution = resolveStartRequest(intent)) {
                     is StartResolution.Ready -> resolution.request
                     is StartResolution.Refused -> {
-                        stopOnItsOwn(resolution.stop, startId)
+                        stopOnItsOwnLocked(resolution.stop, startId)
                         return@withLock
                     }
                 }
@@ -250,13 +253,20 @@ class BedlamVpnService : VpnService() {
                     } else {
                         Log.w(
                             TAG,
-                            "Ignoring VPN start for a different config while tunnel is active"
+                            "Ignoring VPN start for a different config while tunnel is active",
                         )
                     }
                     return@withLock
                 }
 
                 updateConnectionName(request.profileName)
+                startNetworkObserver()
+                startNotificationLoop()
+                startRuntimeHeartbeat()
+                startReconnectWatchdog()
+                startLivenessKick()
+                if (vibrateOnConnect) startConnectHaptic()
+
                 runtimeStateRepository.markStarting(
                     serviceEpoch = serviceEpoch,
                     profileId = request.profileId,
@@ -264,7 +274,7 @@ class BedlamVpnService : VpnService() {
                 )
                 startProfileNameWatcher(request.profileId)
                 appLog.info(AppLog.SOURCE_VPN, "Starting the tunnel for ${request.profileName}")
-                launchTunnel(request.config)
+                launchTunnel(request.config, startId)
             }
         }
         startJob = job
@@ -309,7 +319,7 @@ class BedlamVpnService : VpnService() {
         }
     }
 
-    private suspend fun launchTunnel(config: HysteriaConfig) {
+    private suspend fun launchTunnel(config: HysteriaConfig, startId: Int) {
         currentConfig = config
         try {
             val networkReady = withTimeoutOrNull(INITIAL_NETWORK_SELECTION_TIMEOUT_MS) {
@@ -335,7 +345,7 @@ class BedlamVpnService : VpnService() {
             throw e
         } catch (e: Exception) {
             Log.e(TAG, "VPN startup failed", e)
-            stopOnItsOwn(SelfStop.StartupFailure(e))
+            stopOnItsOwnLocked(SelfStop.StartupFailure(e), startId)
         }
     }
 
@@ -438,30 +448,54 @@ class BedlamVpnService : VpnService() {
     ) {
         stopWasRequested = true
         currentConfig = null
-        startJob?.cancel()
-        startJob = null
+        val pendingStart = startJob
+        pendingStart?.cancel()
         if (reason == DisconnectReason.USER) appLog.info(AppLog.SOURCE_VPN, "Disconnect requested")
         scope.launch(Dispatchers.Main.immediate) {
-            runtimeStateRepository.markStopping(serviceEpoch, reason.name, requestId)
-            releaseForegroundResources()
-            runCatching { client.stop(reason) }
-                .onFailure { Log.w(TAG, "client.stop failed", it) }
-            runtimeStateRepository.markStopped(reason.name)
-            stopSelf(startId)
+            pendingStart?.join()
+            lifecycleMutex.withLock {
+                if (!stopWasRequested) return@withLock
+                startJob = null
+                cancelActiveJobs()
+                runtimeStateRepository.markStopping(serviceEpoch, reason.name, requestId)
+                runCatching { client.stop(reason) }
+                    .onFailure { Log.w(TAG, "client.stop failed", it) }
+                runtimeStateRepository.markStopped(reason.name)
+                if (stopWasRequested) {
+                    clearForegroundNotification()
+                    stopSelf(startId)
+                }
+            }
         }
     }
 
-    private fun stopOnItsOwn(stop: SelfStop, startId: Int? = null) {
+    private fun stopOnItsOwn(stop: SelfStop, startId: Int = lastStartId) {
         if (!claimSelfStop()) return
         currentConfig = null
-        startJob?.cancel()
-        startJob = null
+        val pendingStart = startJob
+        pendingStart?.cancel()
         scope.launch(Dispatchers.Main.immediate) {
-            releaseForegroundResources()
-            selfStopReporter.report(stop)
-            runCatching { client.closeSession() }
-                .onFailure { Log.w(TAG, "client.closeSession failed", it) }
-            if (startId != null) stopSelf(startId) else stopSelf()
+            pendingStart?.join()
+            lifecycleMutex.withLock {
+                stopOnItsOwnLocked(stop, startId, alreadyClaimed = true)
+            }
+        }
+    }
+
+    private suspend fun stopOnItsOwnLocked(
+        stop: SelfStop,
+        startId: Int,
+        alreadyClaimed: Boolean = false,
+    ) {
+        if (!alreadyClaimed && !claimSelfStop()) return
+        currentConfig = null
+        cancelActiveJobs()
+        selfStopReporter.report(stop)
+        runCatching { client.closeSession() }
+            .onFailure { Log.w(TAG, "client.closeSession failed", it) }
+        if (stopWasRequested) {
+            clearForegroundNotification()
+            stopSelf(startId)
         }
     }
 
@@ -471,7 +505,7 @@ class BedlamVpnService : VpnService() {
         true
     }
 
-    private suspend fun releaseForegroundResources() {
+    private suspend fun cancelActiveJobs() {
         settingsWatcherJob?.cancel()
         settingsWatcherJob = null
         profileNameWatcherJob?.cancel()
@@ -490,6 +524,9 @@ class BedlamVpnService : VpnService() {
         connectHapticJob = null
         networkObserver?.stop()
         networkObserver = null
+    }
+
+    private fun clearForegroundNotification() {
         stopForeground(STOP_FOREGROUND_REMOVE)
         notifications.cancelReconnectWarning()
         notifications.cancel()
@@ -756,7 +793,7 @@ class BedlamVpnService : VpnService() {
         private const val RUNTIME_HEARTBEAT_MS = 30_000L
         private const val SETTINGS_REAPPLY_DEBOUNCE_MS = 500L
         private const val ALWAYS_ON_STATE_REFRESH_MS = 60_000L
-        private const val DESTROY_PERSIST_TIMEOUT_MS = 500L
+        private const val DESTROY_PERSIST_TIMEOUT_MS = 250L
         private const val SLEEP_GAP_CHECK_MS = 20_000L
         private const val TUN_REAPPLY_ATTEMPTS = 2
         private const val TUN_REAPPLY_RETRY_DELAY_MS = 500L

@@ -9,10 +9,13 @@ import golib.LogHandler
 import golib.Session
 import golib.TestResult
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.channels.BufferOverflow
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -21,10 +24,12 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.filter
 import kotlinx.coroutines.flow.onCompletion
 import kotlinx.coroutines.flow.onStart
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.suspendCancellableCoroutine
+import kotlin.coroutines.coroutineContext
 import kotlin.coroutines.resume
 import kotlin.coroutines.resumeWithException
 import ru.shapovalov.hysteria.api.DirectDnsConfig
@@ -73,6 +78,7 @@ class HysteriaClientImpl : HysteriaClient {
 
     private val pendingConnect = AtomicReference<ConnectionInfo?>(null)
     private val lastConnectInfo = AtomicReference<ConnectionInfo?>(null)
+    private val cleanupScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
     override suspend fun start(
         config: HysteriaConfig,
@@ -80,38 +86,63 @@ class HysteriaClientImpl : HysteriaClient {
         protector: HysteriaClient.SocketProtector,
         tun: HysteriaClient.TunFactory,
         flowFilter: HysteriaClient.TcpFlowFilter?,
-    ): Unit = sessionLock.withLock {
-        requireNotStarted()
-        beginConnecting(config)
-        val generation = liveGeneration.incrementAndGet()
+    ) {
+        val generation = sessionLock.withLock {
+            requireNotStarted()
+            beginConnecting(config)
+            liveGeneration.incrementAndGet()
+        }
+        var openedSession: Session? = null
         try {
-            withContext(Dispatchers.IO) {
-                val s = openSession(config, tunConfig, protector, generation)
-                if (flowFilter != null) {
-                    s.setTCPFlowFilter { source, sourcePort, destination, destinationPort ->
-                        flowFilter.allow(source, sourcePort, destination, destinationPort)
-                    }
-                }
-                val published = synchronized(lifecycleLock) {
-                    if (liveGeneration.get() == generation) {
-                        session = s
-                        sessionConfig = config
-                        true
-                    } else {
-                        false
-                    }
-                }
-                if (!published) {
-                    runCatching { s.close() }.onFailure {
-                        Log.w(TAG, "Cancelled session cleanup failed", it)
-                    }
+            // Keep openSession() outside sessionLock so stop()/shutdown() are never
+            // blocked waiting on DNS resolution or QUIC/STUN handshakes.
+            val s = withContext(Dispatchers.IO) {
+                openSession(config, tunConfig, protector, generation)
+            }
+            openedSession = s
+            coroutineContext.ensureActive()
+            sessionLock.withLock {
+                coroutineContext.ensureActive()
+                if (liveGeneration.get() != generation) {
                     throw CancellationException("client shut down during start")
                 }
-                attachTun(s, tunConfig, tun)
+                withContext(Dispatchers.IO) {
+                    if (flowFilter != null) {
+                        s.setTCPFlowFilter { source, sourcePort, destination, destinationPort ->
+                            flowFilter.allow(source, sourcePort, destination, destinationPort)
+                        }
+                    }
+                    val published = synchronized(lifecycleLock) {
+                        if (liveGeneration.get() == generation) {
+                            session = s
+                            sessionConfig = config
+                            true
+                        } else {
+                            false
+                        }
+                    }
+                    if (!published) {
+                        throw CancellationException("client shut down during start")
+                    }
+                    openedSession = null
+                    coroutineContext.ensureActive()
+                    attachTun(s, tunConfig, tun)
+                }
+                markTunReady(generation)
             }
-            markTunReady(generation)
         } catch (e: Exception) {
-            abortStart(generation, e)
+            openedSession?.let { orphan ->
+                withContext(NonCancellable + Dispatchers.IO) {
+                    runCatching { orphan.close() }.onFailure {
+                        Log.w(TAG, "Cancelled session cleanup failed", it)
+                    }
+                }
+            }
+            withContext(NonCancellable) {
+                sessionLock.withLock {
+                    abortStart(generation, e)
+                }
+            }
             throw e
         }
     }
@@ -259,7 +290,9 @@ class HysteriaClientImpl : HysteriaClient {
 
     private suspend fun abortStart(generation: Long, cause: Exception) {
         val superseded = liveGeneration.get() != generation
-        withContext(NonCancellable + Dispatchers.IO) { closeSessionLocked() }
+        if (!superseded) {
+            withContext(NonCancellable + Dispatchers.IO) { closeSessionLocked() }
+        }
         if (cause is CancellationException || superseded) return
         _state.value = ConnectionState.Error(cause.message ?: "Start failed")
     }
@@ -296,7 +329,10 @@ class HysteriaClientImpl : HysteriaClient {
         lastConnectInfo.set(null)
         _state.value = ConnectionState.Disconnected(reason)
         if (s != null) {
-            runCatching { s.close() }.onFailure { Log.w(TAG, "Session close on shutdown failed", it) }
+            // Go Session.Close() can block up to ~3s stopping TUN & sockets; never block Main in onDestroy().
+            cleanupScope.launch {
+                runCatching { s.close() }.onFailure { Log.w(TAG, "Session close on shutdown failed", it) }
+            }
         }
         LogSink.clearReplay()
     }

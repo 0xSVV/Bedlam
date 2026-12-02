@@ -3,7 +3,9 @@ package ru.shapovalov.bedlam.core.vpn
 import android.app.ActivityManager
 import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.net.VpnService
+import android.os.Build
 import androidx.core.content.ContextCompat
 import kotlinx.serialization.json.Json
 import me.tatarka.inject.annotations.Inject
@@ -19,6 +21,10 @@ class VpnServiceLauncher(
     private val appContext = context.applicationContext
 
     fun prepareIntent(): Intent? = VpnService.prepare(appContext)
+
+    fun needsLocalNetworkPermission(): Boolean =
+        Build.VERSION.SDK_INT >= ANDROID_17_API &&
+            appContext.checkSelfPermission(LOCAL_NETWORK_PERMISSION) != PackageManager.PERMISSION_GRANTED
 
     @Suppress("DEPRECATION")
     fun isServiceRunning(): Boolean {
@@ -52,7 +58,15 @@ class VpnServiceLauncher(
             action = BedlamVpnService.ACTION_STOP
             putExtra(BedlamVpnService.EXTRA_STOP_REQUEST_ID, requestId)
         }
-        ContextCompat.startForegroundService(appContext, intent)
+        // Use startService (never startForegroundService) so stopping cannot trigger
+        // ForegroundServiceStartNotAllowedException or flash a spurious Connecting notification.
+        // Android allows startService whenever the service is already running in foreground
+        // or the app is in foreground; IllegalStateException only fires if neither is true.
+        try {
+            appContext.startService(intent)
+        } catch (_: IllegalStateException) {
+            // Service is not running and app is backgrounded — nothing to stop.
+        }
     }
 
     private fun start(
@@ -68,6 +82,11 @@ class VpnServiceLauncher(
             putExtra(BedlamVpnService.EXTRA_USER_INITIATED, userInitiated)
         }
         ContextCompat.startForegroundService(appContext, intent)
+    }
+
+    companion object {
+        const val ANDROID_17_API = 37
+        const val LOCAL_NETWORK_PERMISSION = "android.permission.ACCESS_LOCAL_NETWORK"
     }
 }
 

@@ -135,11 +135,9 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun requestVpnPermissionThen(profile: Profile) {
-        if ((Build.VERSION.SDK_INT >= ANDROID_17_API) &&
-            (checkSelfPermission(LOCAL_NETWORK_PERMISSION) != PackageManager.PERMISSION_GRANTED)
-        ) {
+        if (vpnServiceLauncher.needsLocalNetworkPermission()) {
             pendingStartProfileId = profile.id
-            localNetworkPermissionLauncher.launch(LOCAL_NETWORK_PERMISSION)
+            localNetworkPermissionLauncher.launch(VpnServiceLauncher.LOCAL_NETWORK_PERMISSION)
             return
         }
         requestVpnPermission(profile)
@@ -166,8 +164,6 @@ class MainActivity : ComponentActivity() {
 
     private companion object {
         const val TAG = "Bedlam"
-        const val ANDROID_17_API = 37
-        const val LOCAL_NETWORK_PERMISSION = "android.permission.ACCESS_LOCAL_NETWORK"
         const val RELEASES_URL = "https://github.com/0xSVV/Bedlam/releases"
         const val KEY_PENDING_PROFILE_ID = "pending_start_profile_id"
         const val KEY_NOTIFICATION_PERMISSION_REQUESTED = "notification_permission_requested"
