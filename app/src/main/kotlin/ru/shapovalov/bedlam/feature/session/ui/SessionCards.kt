@@ -25,11 +25,13 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.LinearGradientShader
 import androidx.compose.ui.graphics.ShaderBrush
+import androidx.compose.ui.graphics.drawscope.translate
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.platform.LocalDensity
@@ -90,7 +92,14 @@ internal fun SkeletonInfoCard() {
             containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
         ),
     ) {
-        Column(modifier = Modifier.padding(vertical = spacing.small)) {
+        Column(
+            modifier = Modifier
+                .padding(vertical = spacing.small)
+                .drawWithContent {
+                    cardState.updateMatrix(effect.progress)
+                    drawContent()
+                },
+        ) {
             SkeletonLabelWidths.zip(SkeletonValueWidths)
                 .forEachIndexed { index, (labelWidth, valueWidth) ->
                     SkeletonRow(
@@ -107,7 +116,7 @@ internal fun SkeletonInfoCard() {
 
 /**
  * Direct-fill shimmer state that renders all 18 skeleton pills with a single shared
- * [LinearGradientShader] and zero offscreen GPU `saveLayer` allocations per frame.
+ * [LinearGradientShader] updated once per frame and zero offscreen GPU `saveLayer` allocations.
  */
 @Stable
 private class SkeletonShimmerState(val bandWidth: Float) {
@@ -119,9 +128,17 @@ private class SkeletonShimmerState(val bandWidth: Float) {
         to = Offset(bandWidth / 2f, 0f),
         colors = SkeletonShimmerColors,
     )
-    val matrix = Matrix()
+    private val matrix = Matrix()
     val brush = object : ShaderBrush() {
         override fun createShader(size: androidx.compose.ui.geometry.Size) = shader
+    }
+
+    fun updateMatrix(progress: Float) {
+        val span = cardWidth + bandWidth
+        val traversal = -bandWidth / 2f + span * progress
+        matrix.setTranslate(traversal, 0f)
+        matrix.postRotate(defaultShimmerTheme.rotation, traversal, 0f)
+        shader.setLocalMatrix(matrix)
     }
 }
 
@@ -163,18 +180,21 @@ private fun ShimmerBlock(
                 offset[1] = pos.y - cardState.cardTop
             }
             .drawBehind {
-                val span = cardState.cardWidth + cardState.bandWidth
-                val traversal = -cardState.bandWidth / 2f + span * effect.progress
-                val dx = traversal - offset[0]
-                val dy = -offset[1]
-                cardState.matrix.setTranslate(dx, dy)
-                cardState.matrix.postRotate(defaultShimmerTheme.rotation, dx, dy)
-                cardState.shader.setLocalMatrix(cardState.matrix)
+                // Subscribe this draw scope to shimmer progress so each pill redraws with the
+                // card-level shader matrix updated once per frame in the parent Column.
+                @Suppress("UNUSED_EXPRESSION")
+                effect.progress
+                val ox = offset[0]
+                val oy = offset[1]
                 val radius = size.height / 2f
-                drawRoundRect(
-                    brush = cardState.brush,
-                    cornerRadius = CornerRadius(radius, radius),
-                )
+                translate(left = -ox, top = -oy) {
+                    drawRoundRect(
+                        brush = cardState.brush,
+                        topLeft = Offset(ox, oy),
+                        size = size,
+                        cornerRadius = CornerRadius(radius, radius),
+                    )
+                }
             },
     )
 }
