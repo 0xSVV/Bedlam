@@ -55,6 +55,7 @@ import ru.shapovalov.bedlam.core.log.AppLog
 import ru.shapovalov.bedlam.core.power.domain.model.AlwaysOnVpnState
 import ru.shapovalov.bedlam.core.power.domain.repository.PowerReliabilityRepository
 import ru.shapovalov.bedlam.core.profile.domain.repository.ProfileRepository
+import ru.shapovalov.bedlam.core.routing.data.SystemDnsProvider
 import ru.shapovalov.bedlam.core.routing.domain.model.RoutePlan
 import ru.shapovalov.bedlam.core.routing.domain.repository.RoutingRepository
 import ru.shapovalov.bedlam.core.routing.domain.usecase.BuildRoutePlanUseCase
@@ -79,6 +80,7 @@ class BedlamVpnService : VpnService() {
     private val json: Json by injected { json }
     private val buildRoutePlan: BuildRoutePlanUseCase by injected { buildRoutePlan }
     private val routePlanApplier: RoutePlanApplier by injected { routePlanApplier }
+    private val systemDnsProvider: SystemDnsProvider by injected { systemDnsProvider }
     private val routingRepository: RoutingRepository by injected { routingRepository }
     private val appFilterRepository: AppFilterRepository by injected { appFilterRepository }
     private val profileRepository: ProfileRepository by injected { profileRepository }
@@ -362,15 +364,7 @@ class BedlamVpnService : VpnService() {
         )
 
     private fun selectedNetworkDnsServers(): List<String> =
-        selectedUnderlyingNetwork
-            ?.let { getSystemService(ConnectivityManager::class.java)?.getLinkProperties(it)?.dnsServers }
-            .orEmpty()
-            .mapNotNull { address ->
-                if (address.isAnyLocalAddress || address.isLoopbackAddress ||
-                    address.isLinkLocalAddress || address.isMulticastAddress
-                ) null
-                else address.hostAddress?.substringBefore('%')
-            }
+        selectedUnderlyingNetwork?.let(systemDnsProvider::directDnsServers).orEmpty()
 
     private fun startProfileNameWatcher(profileId: String?) {
         profileNameWatcherJob?.cancel()

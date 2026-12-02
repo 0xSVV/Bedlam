@@ -37,10 +37,8 @@ class RoutingRepositoryImpl(
         }
 
     override suspend fun get(): RoutingConfig {
-        val cfg = dao.getConfig()
-        val sources = dao.getSources()
-        val resolved = sources.flatMap { (id) -> dao.getResolvedFor(id) }
-        return buildConfig(cfg, sources, resolved)
+        val snapshot = dao.getSnapshot()
+        return buildConfig(snapshot.config, snapshot.sources, snapshot.resolved)
     }
 
     override suspend fun setBypassLan(enabled: Boolean) = mutex.withLock {
@@ -176,7 +174,9 @@ class RoutingRepositoryImpl(
             directDnsTransport = runCatching { DnsTransport.valueOf(configEntity.directDnsTransport) }
                 .getOrDefault(DnsTransport.Udp),
             directCustomDns = configEntity.directCustomDnsCsv.toCsvList(),
-            directDnsBootstrap = Json.decodeFromString(configEntity.directDnsBootstrapJson),
+            directDnsBootstrap = runCatching {
+                Json.decodeFromString<Map<String, List<String>>>(configEntity.directDnsBootstrapJson)
+            }.getOrDefault(emptyMap()),
             dnsCacheEnabled = configEntity.dnsCacheEnabled,
             customDns = configEntity.customDnsCsv.toCsvList(),
             mtu = configEntity.mtu,

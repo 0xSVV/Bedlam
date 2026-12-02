@@ -1,7 +1,6 @@
 package ru.shapovalov.bedlam.core.latency
 
 import android.content.Context
-import android.net.ConnectivityManager
 import android.net.Network
 import android.os.ParcelFileDescriptor
 import kotlinx.coroutines.CancellationException
@@ -15,6 +14,7 @@ import kotlinx.coroutines.withTimeoutOrNull
 import me.tatarka.inject.annotations.Inject
 import kotlin.time.Duration.Companion.seconds
 import ru.shapovalov.bedlam.core.profile.domain.model.Profile
+import ru.shapovalov.bedlam.core.routing.data.SystemDnsProvider
 import ru.shapovalov.bedlam.core.routing.domain.repository.RoutingRepository
 import ru.shapovalov.bedlam.core.routing.engine.DirectDnsPlanner
 import ru.shapovalov.bedlam.core.vpn.DefaultNetworkListener
@@ -26,6 +26,7 @@ class PingProfileUseCase(
     private val context: Context,
     private val client: HysteriaClient,
     private val routingRepository: RoutingRepository,
+    private val systemDnsProvider: SystemDnsProvider = SystemDnsProvider(context),
 ) {
     suspend operator fun invoke(profile: Profile): LatencyResult = coroutineScope {
         val selected = CompletableDeferred<Network>()
@@ -45,9 +46,7 @@ class PingProfileUseCase(
                 ?: return@coroutineScope LatencyResult.NoNetwork
             val measurement = async {
                 withContext(Dispatchers.IO) {
-                    val cm = context.getSystemService(ConnectivityManager::class.java)
-                    val servers = cm.getLinkProperties(network)?.dnsServers
-                        ?.mapNotNull { it.hostAddress }.orEmpty()
+                    val servers = systemDnsProvider.directDnsServers(network)
                     val dns = DirectDnsPlanner.plan(routingRepository.get(), servers)
                     when (val result = client.measureLatency(profile.config, dns, network.protector())) {
                         is DiagnosticResult.Ok -> LatencyResult.Success(result.rttMillis)

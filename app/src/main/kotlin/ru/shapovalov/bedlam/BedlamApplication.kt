@@ -6,6 +6,10 @@ import android.app.ActivityManager
 import android.os.Build
 import android.util.Log
 import androidx.annotation.RequiresApi
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.launch
 import ru.shapovalov.bedlam.core.crash.CrashRecorder
 import ru.shapovalov.bedlam.core.datastore.PreferencesCorruption
 import ru.shapovalov.bedlam.core.log.AppLog
@@ -14,6 +18,7 @@ import ru.shapovalov.bedlam.core.log.processExitMessage
 import ru.shapovalov.bedlam.core.routing.work.RouteRefreshWorker
 import ru.shapovalov.bedlam.di.AppComponent
 import ru.shapovalov.bedlam.di.create
+import ru.shapovalov.bedlam.feature.update.data.UpdateRepositoryImpl
 import ru.shapovalov.hysteria.api.HysteriaClient.LogLevel
 import java.time.ZoneId
 
@@ -24,6 +29,8 @@ class BedlamApplication : Application() {
 
     var nativeLoadError: LinkageError? = null
         private set
+
+    private val backgroundStartupScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
     override fun onCreate() {
         super.onCreate()
@@ -44,7 +51,18 @@ class BedlamApplication : Application() {
             component.appLog.error(AppLog.SOURCE_APP, "Previous launch crashed\n$report")
         }
         logLastProcessExitReason()
-        RouteRefreshWorker.schedule(this)
+        // Keep WorkManager SQLite/JobScheduler initialization and stale APK cleanup off the
+        // main thread during cold start.
+        backgroundStartupScope.launch {
+            RouteRefreshWorker.schedule(this@BedlamApplication)
+            runCatching {
+                @Suppress("DEPRECATION")
+                val version = packageManager.getPackageInfo(packageName, 0).versionName.orEmpty()
+                UpdateRepositoryImpl.cleanupStaleApks(cacheDir, version)
+            }.onFailure {
+                Log.w(TAG, "Failed to prune stale update APKs", it)
+            }
+        }
     }
 
     private fun logLastProcessExitReason() {

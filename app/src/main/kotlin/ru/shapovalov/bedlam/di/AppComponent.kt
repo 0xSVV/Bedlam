@@ -12,6 +12,7 @@ import ru.shapovalov.bedlam.core.power.di.PowerModule
 import ru.shapovalov.bedlam.core.power.domain.repository.PowerReliabilityRepository
 import ru.shapovalov.bedlam.core.profile.di.ProfileModule
 import ru.shapovalov.bedlam.core.profile.domain.repository.ProfileRepository
+import ru.shapovalov.bedlam.core.routing.data.SystemDnsProvider
 import ru.shapovalov.bedlam.core.routing.di.RoutingModule
 import ru.shapovalov.bedlam.core.routing.domain.repository.RoutingRepository
 import ru.shapovalov.bedlam.core.routing.domain.usecase.AddPresetUseCase
@@ -53,6 +54,7 @@ abstract class AppComponent(
     abstract val routingRepository: RoutingRepository
     abstract val buildRoutePlan: BuildRoutePlanUseCase
     abstract val routePlanApplier: RoutePlanApplier
+    abstract val systemDnsProvider: SystemDnsProvider
     abstract val vpnRuntimeStateRepository: VpnRuntimeStateRepository
     abstract val addRouteSource: AddRouteSourceUseCase
     abstract val addPreset: AddPresetUseCase

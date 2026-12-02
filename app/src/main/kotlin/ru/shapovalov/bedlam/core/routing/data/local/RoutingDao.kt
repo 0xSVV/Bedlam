@@ -46,6 +46,16 @@ interface RoutingDao {
     @Query("SELECT * FROM resolved_cidr ORDER BY sourceId ASC, cidr ASC")
     fun observeAllResolved(): Flow<List<ResolvedCidrEntity>>
 
+    @Query("SELECT * FROM resolved_cidr ORDER BY sourceId ASC, cidr ASC")
+    suspend fun getAllResolved(): List<ResolvedCidrEntity>
+
+    @Transaction
+    suspend fun getSnapshot(): RoutingSnapshot = RoutingSnapshot(
+        config = getConfig(),
+        sources = getSources(),
+        resolved = getAllResolved(),
+    )
+
     @Query("SELECT * FROM resolved_cidr WHERE sourceId = :sourceId")
     suspend fun getResolvedFor(sourceId: String): List<ResolvedCidrEntity>
 
@@ -96,3 +106,9 @@ interface RoutingDao {
 private fun RouteSourceEntity.matchesIdentity(expected: RouteSourceEntity): Boolean =
     id == expected.id && kind == expected.kind && rawValue == expected.rawValue &&
         comment == expected.comment && enabled == expected.enabled && orderIndex == expected.orderIndex
+
+data class RoutingSnapshot(
+    val config: RoutingConfigEntity?,
+    val sources: List<RouteSourceEntity>,
+    val resolved: List<ResolvedCidrEntity>,
+)
