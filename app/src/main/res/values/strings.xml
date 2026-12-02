@@ -291,7 +291,7 @@
     <string name="routing_dns_cache_hint">Reuse Bedlam DNS answers when enabled. Does not control Android, browser, or resolver caches</string>
 
     <string name="routing_sources_title">Direct routes</string>
-    <string name="routing_sources_hint">CIDRs, ASNs, or domains that skip the tunnel. ASNs and domains are re-resolved daily</string>
+    <string name="routing_sources_hint">CIDRs, ASNs, or domains that skip the tunnel. ASNs are re-resolved daily</string>
     <string name="routing_sources_empty">No direct routes yet. Add an IP/ASN/domain or pick a preset</string>
     <string name="routing_sources_add_cd">Add source</string>
     <string name="routing_sources_delete_cd">Delete source</string>
@@ -314,6 +314,7 @@
 
     <string name="routing_source_resolving">Resolving…</string>
     <string name="routing_source_pending">Awaiting first resolution</string>
+    <string name="routing_source_domain_policy">Matched live by DNS policy</string>
     <string name="routing_source_count">%1$d CIDRs</string>
     <string name="routing_source_count_with_time">%1$d CIDRs · %2$s</string>
     <string name="routing_source_error">Resolution failed: %1$s</string>

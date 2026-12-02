@@ -66,13 +66,15 @@ internal fun AddSourceDialog(
                 DirectRouteSource.Cidr(UUID.randomUUID().toString(), it, comment, true, 0)
             }
 
-            SourceKind.ASN -> v.removePrefix("AS").removePrefix("as").trim().toIntOrNull()?.let {
-                DirectRouteSource.Asn(UUID.randomUUID().toString(), it, comment, true, 0)
-            }
+            SourceKind.ASN -> v.removePrefix("AS").removePrefix("as").trim().toIntOrNull()
+                ?.takeIf { it > 0 }
+                ?.let {
+                    DirectRouteSource.Asn(UUID.randomUUID().toString(), it, comment, true, 0)
+                }
 
-            SourceKind.DOMAIN -> if (v.contains('.') && !v.contains(' ')) {
-                DirectRouteSource.Domain(UUID.randomUUID().toString(), v, comment, true, 0)
-            } else null
+            SourceKind.DOMAIN -> DirectRouteSource.Domain.normalizeOrNull(v)?.let { normalized ->
+                DirectRouteSource.Domain(UUID.randomUUID().toString(), normalized, comment, true, 0)
+            }
         }
     }
     val isDuplicate = parsed?.dedupeKey()?.let { it in existingKeys } == true

@@ -20,7 +20,7 @@ class RefreshRouteSourcesUseCase(
         val now = System.currentTimeMillis()
         val sources = repo.get().sources
             .filter { it.source.enabled }
-            .filter { it.source !is DirectRouteSource.Cidr }
+            .filter { it.source is DirectRouteSource.Asn }
             .filter {
                 staleAfterMillis == null ||
                         it.lastResolvedMillis == null ||

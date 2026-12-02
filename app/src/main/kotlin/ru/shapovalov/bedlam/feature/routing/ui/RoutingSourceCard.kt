@@ -370,7 +370,13 @@ private fun SourceDetails(resolved: ResolvedSource) {
                 )
             }
         }
-        if (resolved.cidrs.isEmpty()) {
+        if (resolved.source is DirectRouteSource.Domain) {
+            Text(
+                text = stringResource(R.string.routing_source_domain_policy),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        } else if (resolved.cidrs.isEmpty()) {
             Text(
                 text = stringResource(R.string.routing_source_details_no_networks),
                 style = MaterialTheme.typography.bodySmall,
@@ -456,6 +462,9 @@ private fun KindChip(source: DirectRouteSource) {
 
 @Composable
 private fun resolutionSummary(resolved: ResolvedSource, isRefreshing: Boolean): String {
+    if (resolved.source is DirectRouteSource.Domain) {
+        return stringResource(R.string.routing_source_domain_policy)
+    }
     val count = resolved.cidrs.size
     if (isRefreshing && resolved.source !is DirectRouteSource.Cidr) {
         return stringResource(R.string.routing_source_resolving)

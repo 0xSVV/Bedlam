@@ -50,7 +50,12 @@ internal object DirectDnsPlanner {
                     else -> configuredBootstrap[host].orEmpty()
                 }
                 require(addresses.isNotEmpty()) { "Direct DNS server $host needs bootstrap IP addresses" }
-                put(host, addresses)
+                val normalizedAddresses = addresses.map { rawIp ->
+                    val ip = rawIp.trim().removePrefix("[").removeSuffix("]")
+                    require(isValidIpLiteral(ip)) { "Invalid bootstrap IP address for $host: $rawIp" }
+                    ip
+                }
+                put(host, normalizedAddresses)
             }
         }
         return DirectDnsConfig(
@@ -59,8 +64,20 @@ internal object DirectDnsPlanner {
             bootstrap = bootstrap,
             domains = config.sources.mapNotNull { (source) ->
                 val domain = source as? DirectRouteSource.Domain
-                if ((domain != null) && domain.enabled) DirectDnsDomain(domain.id, domain.hostname) else null
-            },
+                if ((domain != null) && domain.enabled) {
+                    DirectRouteSource.Domain.normalizeOrNull(domain.hostname)?.let { normalized ->
+                        DirectDnsDomain(domain.id, normalized)
+                    }
+                } else {
+                    null
+                }
+            }.distinctBy { it.name },
         )
+    }
+
+    private fun isValidIpLiteral(ip: String): Boolean {
+        if (ip.isEmpty()) return false
+        val suffix = if (':' in ip) "/128" else "/32"
+        return ru.shapovalov.bedlam.core.routing.domain.model.Cidr.parseOrNull("$ip$suffix") != null
     }
 }
