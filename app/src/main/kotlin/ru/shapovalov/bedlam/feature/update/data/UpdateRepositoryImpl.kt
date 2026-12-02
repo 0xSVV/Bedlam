@@ -69,8 +69,9 @@ class UpdateRepositoryImpl(
         if (isCheckThrottled(prefs[KEY_LAST_CHECK_AT], now, CHECK_INTERVAL_MS)) {
             return@withContext null
         }
+        val update = fetchUpdate()
         dataStore.edit { it[KEY_LAST_CHECK_AT] = now }
-        val update = fetchUpdate() ?: return@withContext null
+        if (update == null) return@withContext null
         if (
             isUpdateSuppressed(
                 skippedVersion = prefs[KEY_SKIPPED_VERSION],
@@ -112,9 +113,11 @@ class UpdateRepositoryImpl(
         if (!isTrustedDownloadUrl(update.downloadUrl)) {
             throw IOException("Refusing an update download from an untrusted address")
         }
+        val safeName = sanitizeAssetName(update.assetName)
+            ?: throw IOException("Refusing an update with an unsafe asset filename")
         val dir = File(context.cacheDir, DOWNLOAD_DIR)
-        val target = File(dir, update.assetName)
-        if (update.sizeBytes > 0 && target.length() == update.sizeBytes) {
+        val target = File(dir, safeName)
+        if (update.sizeBytes > 0 && target.isFile && target.length() == update.sizeBytes) {
             emit(DownloadEvent.Progress(update.sizeBytes, update.sizeBytes))
             emit(DownloadEvent.Completed(target))
             return@flow
@@ -123,20 +126,15 @@ class UpdateRepositoryImpl(
         dir.mkdirs()
         if (!dir.isDirectory) throw IOException("Cannot create $dir")
 
-        val conn = (URL(update.downloadUrl).openConnection() as HttpURLConnection).apply {
-            connectTimeout = DOWNLOAD_TIMEOUT_MS
-            readTimeout = DOWNLOAD_TIMEOUT_MS
-            requestMethod = "GET"
-            setRequestProperty("Accept", "application/octet-stream")
-        }
+        val partFile = File(dir, "$safeName.part")
+        val conn = openTrustedConnection(update.downloadUrl)
         try {
-            val code = conn.responseCode
-            if (code !in 200..299) throw IOException("HTTP $code from ${update.downloadUrl}")
             val total = conn.contentLengthLong.takeIf { it > 0 } ?: update.sizeBytes
             val limit = update.sizeBytes.takeIf { it > 0 } ?: MAX_APK_BYTES
             var downloaded = 0L
+            var lastProgressEmitNanos = 0L
             conn.inputStream.use { input ->
-                target.outputStream().use { output ->
+                partFile.outputStream().use { output ->
                     val buffer = ByteArray(DOWNLOAD_BUFFER_BYTES)
                     while (true) {
                         val n = input.read(buffer)
@@ -146,15 +144,68 @@ class UpdateRepositoryImpl(
                             throw IOException("Update download is larger than the release says")
                         }
                         output.write(buffer, 0, n)
-                        emit(DownloadEvent.Progress(downloaded, total))
+                        val nowNanos = System.nanoTime()
+                        if (nowNanos - lastProgressEmitNanos >= PROGRESS_EMIT_INTERVAL_NANOS || downloaded == total) {
+                            lastProgressEmitNanos = nowNanos
+                            emit(DownloadEvent.Progress(downloaded, total))
+                        }
                     }
+                    output.fd.sync()
                 }
             }
+            if (update.sizeBytes > 0 && downloaded != update.sizeBytes) {
+                throw IOException("Incomplete update download ($downloaded of ${update.sizeBytes} bytes)")
+            }
+            if (total > 0 && downloaded == total) {
+                emit(DownloadEvent.Progress(downloaded, total))
+            }
+            if (!partFile.renameTo(target)) {
+                throw IOException("Failed to finalize update file")
+            }
             emit(DownloadEvent.Completed(target))
+        } catch (t: Throwable) {
+            partFile.delete()
+            throw t
         } finally {
             conn.disconnect()
         }
     }.flowOn(Dispatchers.IO)
+
+    private fun openTrustedConnection(initialUrl: String): HttpURLConnection {
+        var currentUrl = initialUrl
+        repeat(MAX_REDIRECTS + 1) { hop ->
+            if (!isTrustedDownloadUrl(currentUrl)) {
+                throw IOException("Refusing an update download from an untrusted address")
+            }
+            val conn = (URL(currentUrl).openConnection() as HttpURLConnection).apply {
+                connectTimeout = DOWNLOAD_TIMEOUT_MS
+                readTimeout = DOWNLOAD_TIMEOUT_MS
+                requestMethod = "GET"
+                instanceFollowRedirects = false
+                setRequestProperty("Accept", "application/octet-stream")
+            }
+            val code = conn.responseCode
+            if (code in REDIRECT_CODES) {
+                val location = conn.getHeaderField("Location")
+                conn.disconnect()
+                if (location.isNullOrBlank() || hop == MAX_REDIRECTS) {
+                    throw IOException("Too many redirects while downloading update")
+                }
+                currentUrl = URL(URL(currentUrl), location).toString()
+                return@repeat
+            }
+            if (code !in 200..299) {
+                conn.disconnect()
+                throw IOException("HTTP $code from $currentUrl")
+            }
+            if (!isTrustedDownloadUrl(conn.url.toString())) {
+                conn.disconnect()
+                throw IOException("Refusing an update download from an untrusted address")
+            }
+            return conn
+        }
+        throw IOException("Too many redirects while downloading update")
+    }
 
     override suspend fun skipVersion(versionName: String) {
         dataStore.edit { prefs ->
@@ -178,22 +229,46 @@ class UpdateRepositoryImpl(
         )
     }
 
-    private companion object {
-        const val LATEST_RELEASE_URL =
+    companion object {
+        private const val LATEST_RELEASE_URL =
             "https://api.github.com/repos/0xSVV/Bedlam/releases/latest"
-        const val DOWNLOAD_DIR = "updates"
-        const val DOWNLOAD_TIMEOUT_MS = 30_000
-        const val DOWNLOAD_BUFFER_BYTES = 64 * 1024
-        val KEY_SKIPPED_VERSION = stringPreferencesKey("skipped_version")
-        val KEY_SKIPPED_AT = longPreferencesKey("skipped_at")
-        val KEY_SKIP_COUNT = intPreferencesKey("skip_count")
-        val KEY_LAST_CHECK_AT = longPreferencesKey("last_check_at")
-        val KEY_LATEST_VERSION = stringPreferencesKey("latest_version")
-        const val SKIP_TTL_MS = 6 * 60 * 60 * 1000L
-        const val SKIP_LIMIT = 3
-        const val CHECK_INTERVAL_MS = 6 * 60 * 60 * 1000L
-        const val MAX_APK_BYTES = 200L * 1024 * 1024
-        const val MAX_NOTES_CHARS = 4000
+        private const val DOWNLOAD_DIR = "updates"
+        private const val DOWNLOAD_TIMEOUT_MS = 30_000
+        private const val DOWNLOAD_BUFFER_BYTES = 64 * 1024
+        private const val MAX_REDIRECTS = 5
+        private const val PROGRESS_EMIT_INTERVAL_NANOS = 100_000_000L
+        private val REDIRECT_CODES = setOf(301, 302, 303, 307, 308)
+        private val KEY_SKIPPED_VERSION = stringPreferencesKey("skipped_version")
+        private val KEY_SKIPPED_AT = longPreferencesKey("skipped_at")
+        private val KEY_SKIP_COUNT = intPreferencesKey("skip_count")
+        private val KEY_LAST_CHECK_AT = longPreferencesKey("last_check_at")
+        private val KEY_LATEST_VERSION = stringPreferencesKey("latest_version")
+        private const val SKIP_TTL_MS = 6 * 60 * 60 * 1000L
+        private const val SKIP_LIMIT = 3
+        private const val CHECK_INTERVAL_MS = 6 * 60 * 60 * 1000L
+        private const val MAX_APK_BYTES = 200L * 1024 * 1024
+        private const val MAX_NOTES_CHARS = 4000
+
+        /** Removes leftover `.part` files and APKs for the installed or older versions. */
+        fun cleanupStaleApks(cacheDir: File, installedVersion: String) {
+            val dir = File(cacheDir, DOWNLOAD_DIR)
+            if (!dir.isDirectory) return
+            dir.listFiles()?.forEach { file ->
+                val name = file.name
+                val stale = name.endsWith(".part") ||
+                    (name.endsWith(".apk") && !isApkNewerThanInstalled(name, installedVersion))
+                if (stale) {
+                    file.delete()
+                }
+            }
+        }
+
+        private fun isApkNewerThanInstalled(fileName: String, installedVersion: String): Boolean {
+            val candidate = fileName
+                .removePrefix("bedlam-v")
+                .substringBeforeLast('-')
+            return isNewer(candidate = candidate, installed = installedVersion)
+        }
     }
 }
 
@@ -234,6 +309,13 @@ internal fun isCheckThrottled(
     return nowMillis - lastCheckAtMillis in 0 until intervalMillis
 }
 
+internal fun sanitizeAssetName(assetName: String): String? {
+    if (assetName.isEmpty() || ".." in assetName || '/' in assetName || '\\' in assetName) return null
+    return assetName.takeIf { SAFE_ASSET_NAME.matches(it) }
+}
+
+private val SAFE_ASSET_NAME = Regex("""[A-Za-z0-9._-]+""")
+
 internal fun isTrustedDownloadUrl(url: String): Boolean {
     val parsed = runCatching { URL(url) }.getOrNull() ?: return false
     if (!parsed.protocol.equals("https", ignoreCase = true)) return false
@@ -243,6 +325,7 @@ internal fun isTrustedDownloadUrl(url: String): Boolean {
 private val TRUSTED_DOWNLOAD_HOSTS = setOf(
     "github.com",
     "objects.githubusercontent.com",
+    "release-assets.githubusercontent.com",
 )
 
 internal fun isUpdateSuppressed(

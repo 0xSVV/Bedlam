@@ -168,6 +168,14 @@ class MarkdownParserTest {
     }
 
     @Test
+    fun `unsafe link schemes stay plain text`() {
+        assertEquals(
+            listOf(Text("open intent and file and js")),
+            inlines("[open intent](intent://evil/#Intent;end) and [file](file:///etc/hosts) and [js](javascript:alert(1))"),
+        )
+    }
+
+    @Test
     fun `autolinks bare urls and email addresses become links`() {
         assertEquals(
             listOf(

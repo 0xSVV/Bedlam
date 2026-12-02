@@ -86,7 +86,11 @@ class ApkInstallerImpl(
 
     private fun abandon(sessionId: Int?) {
         if (sessionId == null) return
-        runCatching { context.packageManager.packageInstaller.abandonSession(sessionId) }
+        try {
+            context.packageManager.packageInstaller.abandonSession(sessionId)
+        } catch (_: Exception) {
+            // Session already abandoned or finalized.
+        }
     }
 
     fun onInstallStatus(intent: Intent) {
@@ -100,12 +104,27 @@ class ApkInstallerImpl(
                     IntentCompat.getParcelableExtra(intent, Intent.EXTRA_INTENT, Intent::class.java)
                 if (confirm != null) {
                     confirm.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                    context.startActivity(confirm)
+                    try {
+                        context.startActivity(confirm)
+                    } catch (e: Exception) {
+                        _status.value = InstallStatus.Failed(e.message ?: "Unable to open installer prompt")
+                    }
                 }
             }
 
             PackageInstaller.STATUS_SUCCESS -> {
-                committedApk?.let { runCatching { it.delete() } }
+                committedApk?.let { apk ->
+                    try {
+                        apk.delete()
+                    } catch (_: Exception) {
+                        // Best-effort cleanup; stale APKs are also pruned on next launch.
+                    }
+                }
+                committedApk = null
+                _status.value = InstallStatus.Idle
+            }
+
+            PackageInstaller.STATUS_FAILURE_ABORTED -> {
                 committedApk = null
                 _status.value = InstallStatus.Idle
             }

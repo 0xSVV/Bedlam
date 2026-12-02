@@ -383,10 +383,11 @@ private class InlineParser(
     private fun parseLink(source: String, index: Int): Parsed? {
         val parts = parseLinkParts(source, index) ?: return null
         val content = parse(parts.label, linksAllowed = false)
-        val nodes = if (content.isEmpty()) {
-            emptyList()
-        } else {
-            listOf(MarkdownInline.Link(resolve(parts.destination), content))
+        val resolved = resolve(parts.destination)
+        val nodes = when {
+            content.isEmpty() -> emptyList()
+            isAllowedLinkUrl(resolved) -> listOf(MarkdownInline.Link(resolved, content))
+            else -> content
         }
         return Parsed(nodes, parts.end)
     }
@@ -465,7 +466,7 @@ private class InlineParser(
             val target = match.groupValues[1]
             val text = MarkdownInline.Text(target)
             val url = if (':' in target) target else "mailto:$target"
-            val node = if (linksAllowed) MarkdownInline.Link(url, listOf(text)) else text
+            val node = if (linksAllowed && isAllowedLinkUrl(url)) MarkdownInline.Link(url, listOf(text)) else text
             return Parsed(listOf(node), match.range.last + 1)
         }
         LINE_BREAK_TAG.matchAt(source, index)?.let {
@@ -577,6 +578,16 @@ private class InlineParser(
     private fun resolve(destination: String): String {
         val base = baseUrl ?: return destination
         return runCatching { URI(base).resolve(destination).toString() }.getOrDefault(destination)
+    }
+
+    private fun isAllowedLinkUrl(url: String): Boolean {
+        val trimmed = url.trim()
+        if (trimmed.isEmpty()) return false
+        if (trimmed.startsWith("#")) return true
+        val colon = trimmed.indexOf(':')
+        if (colon <= 0) return true // relative path (when no baseUrl)
+        val scheme = trimmed.substring(0, colon).lowercase()
+        return scheme == "https" || scheme == "http" || scheme == "mailto"
     }
 
     private fun unescape(text: String): String = ESCAPED_CHARACTER.replace(text) { it.groupValues[1] }
