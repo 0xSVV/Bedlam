@@ -67,7 +67,7 @@ class HysteriaLinkTest {
     }
 
     @Test
-    fun `encodes spaces in the name as %20 and emoji as UTF-8`() {
+    fun `encodes spaces in the name as percent-20 and emoji as UTF-8`() {
         val link = buildHysteriaLink(config(), "🚀 Fast")
 
         assertEquals("hysteria2://secret@host.example:443/#%F0%9F%9A%80%20Fast", link.uri)

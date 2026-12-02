@@ -20,7 +20,7 @@ class AppSelectionComponent(
     private val scope = componentScope()
 
     val state: StateFlow<AppSelectionStore.State> = store.stateFlow(scope)
-    val iconCache: AppIconCache = instanceKeeper.getOrCreate { AppIconCache(iconLoader) }
+    val iconCache: AppIconCache = instanceKeeper.getOrCreate("AppIconCache") { AppIconCache(iconLoader) }
 
     fun onModeSelected(mode: AppFilterMode) =
         store.accept(AppSelectionStore.Intent.ChangeMode(mode))

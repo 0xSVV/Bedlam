@@ -29,6 +29,9 @@ import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.text.input.TextFieldLineLimits
+import androidx.compose.foundation.text.input.rememberTextFieldState
+import androidx.compose.foundation.text.input.setTextAndPlaceCursorAtEnd
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.CircularWavyProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -49,8 +52,10 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
@@ -201,19 +206,32 @@ internal fun AppSelectionTopBar(
                 label = "search-toggle",
             ) { isSearching ->
                 if (isSearching) {
+                    val searchState = rememberTextFieldState(initialText = query)
+                    val latestQuery by rememberUpdatedState(query)
+                    val latestOnQueryChange by rememberUpdatedState(onQueryChange)
+                    LaunchedEffect(searchState) {
+                        snapshotFlow { searchState.text.toString() }
+                            .collect { text ->
+                                if (text != latestQuery) latestOnQueryChange(text)
+                            }
+                    }
+                    LaunchedEffect(query) {
+                        if (searchState.text.toString() != query) {
+                            searchState.setTextAndPlaceCursorAtEnd(query)
+                        }
+                    }
                     BasicTextField(
-                        value = query,
-                        onValueChange = onQueryChange,
+                        state = searchState,
                         textStyle = MaterialTheme.typography.bodyLarge.copy(
                             color = MaterialTheme.colorScheme.onSurface,
                         ),
-                        singleLine = true,
+                        lineLimits = TextFieldLineLimits.SingleLine,
                         cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
                         modifier = Modifier
                             .fillMaxWidth()
                             .focusRequester(focusRequester),
-                        decorationBox = { innerTextField ->
-                            if (query.isEmpty()) {
+                        decorator = { innerTextField ->
+                            if (searchState.text.isEmpty()) {
                                 Text(
                                     text = stringResource(R.string.app_selection_search_hint),
                                     style = MaterialTheme.typography.bodyLarge,

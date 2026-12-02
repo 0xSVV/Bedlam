@@ -158,8 +158,6 @@ room {
 
 composeCompiler {
     stabilityConfigurationFiles.add(layout.projectDirectory.file("compose_stability.conf"))
-    reportsDestination = layout.buildDirectory.dir("compose_compiler")
-    metricsDestination = layout.buildDirectory.dir("compose_compiler")
 }
 
 afterEvaluate {
@@ -199,7 +197,6 @@ dependencies {
     implementation(libs.mvikotlin)
     implementation(libs.mvikotlin.main)
     implementation(libs.mvikotlin.coroutines)
-    debugImplementation(libs.mvikotlin.logging)
 
     implementation(libs.androidx.room.runtime)
     implementation(libs.androidx.room.ktx)

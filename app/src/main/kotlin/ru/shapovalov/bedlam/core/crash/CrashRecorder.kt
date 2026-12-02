@@ -12,8 +12,9 @@ import ru.shapovalov.bedlam.R
 import java.io.File
 import java.io.PrintWriter
 import java.io.StringWriter
-import java.text.SimpleDateFormat
-import java.util.Date
+import java.time.Instant
+import java.time.ZoneId
+import java.time.format.DateTimeFormatter
 import java.util.Locale
 
 class CrashRecorder(private val context: Context) {
@@ -30,7 +31,11 @@ class CrashRecorder(private val context: Context) {
     fun install() {
         val previous = Thread.getDefaultUncaughtExceptionHandler()
         Thread.setDefaultUncaughtExceptionHandler { thread, throwable ->
-            runCatching { record(thread, throwable) }
+            try {
+                record(thread, throwable)
+            } catch (_: Throwable) {
+                // Best effort inside crash handler.
+            }
             previous?.uncaughtException(thread, throwable)
         }
     }
@@ -38,7 +43,11 @@ class CrashRecorder(private val context: Context) {
     fun unreportedCrash(): String? {
         if (!reportFile.isFile || seenMarker.isFile) return null
         val report = runCatching { reportFile.readText() }.getOrNull() ?: return null
-        runCatching { seenMarker.createNewFile() }
+        try {
+            seenMarker.createNewFile()
+        } catch (_: Exception) {
+            // Best effort marker creation.
+        }
         return report.lineSequence().take(MAX_LOG_LINES).joinToString("\n").trimEnd()
     }
 
@@ -104,13 +113,18 @@ class CrashRecorder(private val context: Context) {
     }
 }
 
+private val CRASH_TIME_FORMATTER: DateTimeFormatter =
+    DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss", Locale.US)
+
 internal fun formatCrashReport(
     header: String,
     thread: Thread,
     throwable: Throwable,
     timestampMillis: Long,
 ): String {
-    val stamp = SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.US).format(Date(timestampMillis))
+    val stamp = CRASH_TIME_FORMATTER.format(
+        Instant.ofEpochMilli(timestampMillis).atZone(ZoneId.systemDefault()),
+    )
     val trace = StringWriter().also { throwable.printStackTrace(PrintWriter(it)) }.toString()
     return buildString {
         appendLine(header)

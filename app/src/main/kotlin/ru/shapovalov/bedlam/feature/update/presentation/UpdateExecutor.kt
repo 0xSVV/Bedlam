@@ -5,6 +5,7 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.conflate
 import kotlinx.coroutines.launch
+import ru.shapovalov.bedlam.core.util.suspendRunCatching
 import ru.shapovalov.bedlam.feature.update.domain.model.DownloadEvent
 import ru.shapovalov.bedlam.feature.update.domain.model.InstallStatus
 import ru.shapovalov.bedlam.feature.update.domain.repository.UpdateInstaller
@@ -79,7 +80,8 @@ internal class UpdateExecutor(
         if (skipJob != null) return
         skipJob = scope.launch {
             if (trigger == UpdateTrigger.LaunchCheck) {
-                runCatching { skipUpdate(state().update) }
+                suspendRunCatching { skipUpdate(state().update) }
+                    .onFailure { /* best-effort skip persistence */ }
             }
             publish(UpdateStore.Label.Dismiss)
         }

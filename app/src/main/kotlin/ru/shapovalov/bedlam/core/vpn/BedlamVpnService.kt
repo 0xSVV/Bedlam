@@ -7,7 +7,6 @@ import android.content.Intent
 import android.content.IntentFilter
 import android.content.pm.ServiceInfo
 import android.net.Network
-import android.net.ConnectivityManager
 import android.net.VpnService
 import android.os.Build
 import android.os.ParcelFileDescriptor
@@ -60,6 +59,7 @@ import ru.shapovalov.bedlam.core.routing.domain.model.RoutePlan
 import ru.shapovalov.bedlam.core.routing.domain.repository.RoutingRepository
 import ru.shapovalov.bedlam.core.routing.domain.usecase.BuildRoutePlanUseCase
 import ru.shapovalov.bedlam.core.routing.engine.RoutePlanApplier
+import ru.shapovalov.bedlam.core.util.suspendRunCatching
 import ru.shapovalov.bedlam.core.vpn.notification.VpnNotificationController
 import ru.shapovalov.bedlam.di.injected
 import ru.shapovalov.hysteria.ConnectionState
@@ -211,7 +211,7 @@ class BedlamVpnService : VpnService() {
                     return START_NOT_STICKY
                 }
                 scope.launch {
-                    runCatching { client.resetConnections() }
+                    suspendRunCatching { client.resetConnections() }
                         .onFailure { Log.w(TAG, "resetConnections failed", it) }
                 }
                 return START_REDELIVER_INTENT
@@ -389,7 +389,7 @@ class BedlamVpnService : VpnService() {
                 .debounce(SETTINGS_REAPPLY_DEBOUNCE_MS.milliseconds)
                 .collect {
                     if (!client.state.value.isActiveTunnel) return@collect
-                    val newPlan = runCatching { buildRoutePlan(selectedNetworkDnsServers()) }.getOrNull() ?: return@collect
+                    val newPlan = suspendRunCatching { buildRoutePlan(selectedNetworkDnsServers()) }.getOrNull() ?: return@collect
                     if (newPlan == currentRoutePlan) return@collect
                     val previous = currentRoutePlan
                     if (previous != null && newPlan.copy(dnsCacheEnabled = previous.dnsCacheEnabled) == previous) {
@@ -452,7 +452,7 @@ class BedlamVpnService : VpnService() {
                 startJob = null
                 cancelActiveJobs()
                 runtimeStateRepository.markStopping(serviceEpoch, reason.name, requestId)
-                runCatching { client.stop(reason) }
+                suspendRunCatching { client.stop(reason) }
                     .onFailure { Log.w(TAG, "client.stop failed", it) }
                 runtimeStateRepository.markStopped(reason.name)
                 if (stopWasRequested) {
@@ -485,7 +485,7 @@ class BedlamVpnService : VpnService() {
         currentConfig = null
         cancelActiveJobs()
         selfStopReporter.report(stop)
-        runCatching { client.closeSession() }
+        suspendRunCatching { client.closeSession() }
             .onFailure { Log.w(TAG, "client.closeSession failed", it) }
         if (stopWasRequested) {
             clearForegroundNotification()
@@ -591,13 +591,13 @@ class BedlamVpnService : VpnService() {
 
     private suspend fun handleUnderlyingNetworkChange() {
         networkChangeMutex.withLock {
-            val newPlan = runCatching { buildRoutePlan(selectedNetworkDnsServers()) }.getOrNull()
+            val newPlan = suspendRunCatching { buildRoutePlan(selectedNetworkDnsServers()) }.getOrNull()
             if (newPlan != null) {
                 // Even unchanged resolver addresses may have pooled sockets bound
                 // to the old network. Recreate them on every settled network change.
                 reapplyDnsForNetworkChange(newPlan)
             }
-            runCatching { client.resetAfterNetworkChange() }
+            suspendRunCatching { client.resetAfterNetworkChange() }
                 .onFailure { Log.w(TAG, "Network change reset failed", it) }
         }
     }
@@ -720,7 +720,7 @@ class BedlamVpnService : VpnService() {
     }
 
     private suspend fun checkTunnelLiveness(source: String) {
-        runCatching { client.checkConnection() }
+        suspendRunCatching { client.checkConnection() }
             .onFailure { Log.w(TAG, "Liveness check after $source failed", it) }
     }
 
@@ -732,7 +732,7 @@ class BedlamVpnService : VpnService() {
         runtimeHeartbeatJob = scope.launch {
             var lastSleepMillis = deviceSleepMillis()
             while (isActive) {
-                runCatching {
+                suspendRunCatching {
                     runtimeStateRepository.heartbeat(serviceEpoch, client.state.value)
                 }.onFailure {
                     Log.w(TAG, "Failed to persist VPN runtime heartbeat", it)
@@ -838,7 +838,7 @@ class BedlamVpnService : VpnService() {
             return
         }
 
-        runCatching { powerReliabilityRepository.writeAlwaysOnState(state) }
+        suspendRunCatching { powerReliabilityRepository.writeAlwaysOnState(state) }
             .onSuccess {
                 lastAlwaysOnVpnState = state
                 lastAlwaysOnVpnStateWriteMillis = now

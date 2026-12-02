@@ -18,23 +18,30 @@ import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.text.input.TextObfuscationMode
+import androidx.compose.foundation.text.input.rememberTextFieldState
+import androidx.compose.foundation.text.input.setTextAndPlaceCursorAtEnd
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.ElevatedCard
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedSecureTextField
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.onFocusChanged
@@ -45,8 +52,6 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
-import androidx.compose.ui.text.input.PasswordVisualTransformation
-import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
 import ru.shapovalov.bedlam.R
 import ru.shapovalov.bedlam.ui.theme.spacing
@@ -110,22 +115,26 @@ internal fun TextFieldRow(
     ) {
         AnimatedFieldContent(editMode = editMode) { isEditing ->
             if (isEditing) {
-                ConfigTextField(
-                    label = label,
-                    value = value,
-                    onValueChange = onChange,
-                    singleLine = singleLine,
-                    visualTransformation = if (masked) {
-                        PasswordVisualTransformation()
-                    } else {
-                        VisualTransformation.None
-                    },
-                    trailingIcon = if (canReveal) {
-                        { RevealToggle(revealed = revealed, onToggle = { revealed = !revealed }) }
-                    } else {
-                        null
-                    },
-                )
+                if (secret) {
+                    ConfigSecretTextField(
+                        label = label,
+                        value = value,
+                        onValueChange = onChange,
+                        masked = masked,
+                        trailingIcon = if (canReveal) {
+                            { RevealToggle(revealed = revealed, onToggle = { revealed = !revealed }) }
+                        } else {
+                            null
+                        },
+                    )
+                } else {
+                    ConfigTextField(
+                        label = label,
+                        value = value,
+                        onValueChange = onChange,
+                        singleLine = singleLine,
+                    )
+                }
             } else {
                 ReadOnlyValue(value = readOnlyFieldText(value, masked))
             }
@@ -363,6 +372,56 @@ internal fun SwitchRow(
 }
 
 @Composable
+private fun ConfigSecretTextField(
+    label: String,
+    value: String,
+    onValueChange: (String) -> Unit,
+    masked: Boolean,
+    modifier: Modifier = Modifier,
+    trailingIcon: (@Composable () -> Unit)? = null,
+) {
+    val fieldState = rememberTextFieldState(initialText = value)
+    val latestValue by rememberUpdatedState(value)
+    val latestOnValueChange by rememberUpdatedState(onValueChange)
+    LaunchedEffect(fieldState) {
+        snapshotFlow { fieldState.text.toString() }
+            .collect { text ->
+                if (text != latestValue) latestOnValueChange(text)
+            }
+    }
+    LaunchedEffect(value) {
+        if (fieldState.text.toString() != value) {
+            fieldState.setTextAndPlaceCursorAtEnd(value)
+        }
+    }
+    OutlinedSecureTextField(
+        state = fieldState,
+        label = { Text(text = label, fontFamily = FontFamily.Monospace) },
+        trailingIcon = trailingIcon,
+        textObfuscationMode = if (masked) {
+            TextObfuscationMode.Hidden
+        } else {
+            TextObfuscationMode.Visible
+        },
+        textStyle = MaterialTheme.typography.bodyMedium.copy(
+            fontFamily = FontFamily.Monospace,
+        ),
+        shape = MaterialTheme.shapes.large,
+        placeholder = {
+            Text(
+                text = stringResource(R.string.profile_config_field_empty),
+                style = MaterialTheme.typography.bodyMedium.copy(
+                    fontFamily = FontFamily.Monospace,
+                ),
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        },
+        colors = configTextFieldColors(),
+        modifier = modifier.fillMaxWidth(),
+    )
+}
+
+@Composable
 private fun ConfigTextField(
     label: String,
     value: String,
@@ -372,7 +431,6 @@ private fun ConfigTextField(
     isError: Boolean = false,
     errorMessage: String? = null,
     keyboardOptions: KeyboardOptions = KeyboardOptions.Default,
-    visualTransformation: VisualTransformation = VisualTransformation.None,
     trailingIcon: (@Composable () -> Unit)? = null,
 ) {
     OutlinedTextField(
@@ -383,7 +441,6 @@ private fun ConfigTextField(
         singleLine = singleLine,
         isError = isError,
         supportingText = errorMessage?.let { message -> { Text(message) } },
-        visualTransformation = visualTransformation,
         minLines = if (singleLine) 1 else 3,
         maxLines = if (singleLine) 1 else 6,
         keyboardOptions = keyboardOptions,
@@ -400,18 +457,21 @@ private fun ConfigTextField(
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
         },
-        colors = OutlinedTextFieldDefaults.colors(
-            focusedBorderColor = MaterialTheme.colorScheme.primary,
-            unfocusedBorderColor = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.72f),
-            focusedContainerColor = MaterialTheme.colorScheme.surface.copy(alpha = 0.0f),
-            unfocusedContainerColor = MaterialTheme.colorScheme.surface.copy(alpha = 0.0f),
-            cursorColor = MaterialTheme.colorScheme.primary,
-            focusedLabelColor = MaterialTheme.colorScheme.primary,
-            unfocusedLabelColor = MaterialTheme.colorScheme.onSurfaceVariant,
-        ),
+        colors = configTextFieldColors(),
         modifier = modifier.fillMaxWidth(),
     )
 }
+
+@Composable
+private fun configTextFieldColors() = OutlinedTextFieldDefaults.colors(
+    focusedBorderColor = MaterialTheme.colorScheme.primary,
+    unfocusedBorderColor = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.72f),
+    focusedContainerColor = MaterialTheme.colorScheme.surface.copy(alpha = 0.0f),
+    unfocusedContainerColor = MaterialTheme.colorScheme.surface.copy(alpha = 0.0f),
+    cursorColor = MaterialTheme.colorScheme.primary,
+    focusedLabelColor = MaterialTheme.colorScheme.primary,
+    unfocusedLabelColor = MaterialTheme.colorScheme.onSurfaceVariant,
+)
 
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable

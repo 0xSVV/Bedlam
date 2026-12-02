@@ -12,6 +12,7 @@ import kotlinx.coroutines.launch
 import kotlinx.serialization.Serializable
 import ru.shapovalov.bedlam.core.profile.domain.model.Profile
 import ru.shapovalov.bedlam.core.util.componentScope
+import ru.shapovalov.bedlam.core.util.suspendRunCatching
 import ru.shapovalov.bedlam.feature.dashboard.presentation.DashboardContainerComponent
 import ru.shapovalov.bedlam.feature.dashboard.presentation.DashboardContainerComponentFactory
 import ru.shapovalov.bedlam.feature.logs.presentation.LogsComponent
@@ -70,7 +71,7 @@ class RootComponent(
 
     init {
         scope.launch {
-            val update = runCatching { checkForUpdate() }.getOrNull() ?: return@launch
+            val update = suspendRunCatching { checkForUpdate() }.getOrNull() ?: return@launch
             val alreadyShown = childStack.value.items.any { it.configuration is Config.Update }
             if (!alreadyShown) {
                 navigation.pushNew(Config.Update(update, UpdateTrigger.LaunchCheck))

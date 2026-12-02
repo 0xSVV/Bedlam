@@ -15,8 +15,10 @@ internal fun Context.vibrateConnected() {
         getSystemService(Vibrator::class.java)
     } ?: return
     if (!vibrator.hasVibrator()) return
-    runCatching {
+    try {
         vibrator.vibrate(VibrationEffect.createPredefined(VibrationEffect.EFFECT_CLICK))
+    } catch (_: Exception) {
+        // Ignore haptic failure on devices disallowing background vibration.
     }
 }
 

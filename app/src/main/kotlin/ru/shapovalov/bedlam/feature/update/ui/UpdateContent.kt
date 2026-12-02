@@ -291,7 +291,11 @@ internal fun InstallPermissionActions(onRetry: () -> Unit, onSkip: () -> Unit) {
                     Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
                     "package:${context.packageName}".toUri(),
                 ).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                runCatching { context.startActivity(intent) }
+                try {
+                    context.startActivity(intent)
+                } catch (_: Exception) {
+                    // Settings activity unavailable on device.
+                }
             },
             modifier = Modifier.fillMaxWidth(),
         ) {

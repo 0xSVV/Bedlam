@@ -8,6 +8,7 @@ import ru.shapovalov.bedlam.core.profile.domain.model.ProfileImportBatch
 import ru.shapovalov.bedlam.core.profile.domain.model.ProfileImportFailure
 import ru.shapovalov.bedlam.core.profile.domain.model.ProfileImportFormat
 import ru.shapovalov.bedlam.core.profile.domain.repository.ProfileRepository
+import ru.shapovalov.bedlam.core.util.suspendRunCatching
 import ru.shapovalov.hysteria.api.HysteriaClient
 import ru.shapovalov.hysteria.parseHysteriaJson
 import ru.shapovalov.hysteria.parseHysteriaUri
@@ -22,7 +23,7 @@ class ImportProfileUseCase(
         text: String,
         format: ProfileImportFormat,
         name: String? = null,
-    ): Result<Profile> = runCatching {
+    ): Result<Profile> = suspendRunCatching {
         val parsed = when (format) {
             ProfileImportFormat.Link -> parseHysteriaUri(text)
             ProfileImportFormat.Json -> parseHysteriaJson(text)

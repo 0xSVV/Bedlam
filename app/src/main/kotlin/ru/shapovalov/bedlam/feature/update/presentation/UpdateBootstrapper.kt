@@ -2,6 +2,7 @@ package ru.shapovalov.bedlam.feature.update.presentation
 
 import com.arkivanov.mvikotlin.extensions.coroutines.CoroutineBootstrapper
 import kotlinx.coroutines.launch
+import ru.shapovalov.bedlam.core.util.suspendRunCatching
 import ru.shapovalov.bedlam.feature.update.domain.model.AppUpdate
 import ru.shapovalov.bedlam.feature.update.domain.model.InstallStatus
 import ru.shapovalov.bedlam.feature.update.domain.repository.UpdateInstaller
@@ -28,7 +29,7 @@ internal class UpdateBootstrapper(
         }
         if (trigger == UpdateTrigger.LaunchCheck) {
             scope.launch {
-                if (runCatching { repository.skipsLeft(update.versionName) }.getOrNull() == 1) {
+                if (suspendRunCatching { repository.skipsLeft(update.versionName) }.getOrNull() == 1) {
                     dispatch(Action.LastReminder)
                 }
             }
