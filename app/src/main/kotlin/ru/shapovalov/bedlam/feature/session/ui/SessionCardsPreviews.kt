@@ -32,12 +32,6 @@ private fun SkeletonInfoCardPreview() {
 
 @SessionCardPreviews
 @Composable
-private fun DisconnectedCardPreview() {
-    SessionCardPreview { DisconnectedCard() }
-}
-
-@SessionCardPreviews
-@Composable
 private fun ErrorCardPreview() {
     SessionCardPreview {
         ErrorCard(message = "Lookup timed out after 10 seconds", onRetry = {})

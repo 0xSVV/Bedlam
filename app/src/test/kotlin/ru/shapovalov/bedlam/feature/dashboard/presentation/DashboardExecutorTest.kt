@@ -290,6 +290,18 @@ class DashboardExecutorTest {
     }
 
     @Test
+    fun `opening the import sheet ignores unrelated clipboard text`() = runTest {
+        store(DashboardStore.State()).disposeAfter { store ->
+            store.accept(DashboardStore.Intent.OpenImport("https://example.com/not-a-profile"))
+
+            assertEquals(
+                DashboardStore.ImportSheetSeed("", ProfileImportFormat.Link),
+                store.state.importSheet,
+            )
+        }
+    }
+
+    @Test
     fun `importing a link saves it and activates the first profile`() = runTest {
         val repository = FakeProfileRepository()
         store(DashboardStore.State(importSheet = seed), repository).disposeAfter { store ->

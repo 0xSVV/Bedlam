@@ -18,6 +18,7 @@ import ru.shapovalov.bedlam.feature.session.ui.SessionContent
 fun DashboardContainerContent(
     component: DashboardContainerComponent,
     modifier: Modifier = Modifier,
+    rootChrome: @Composable (@Composable () -> Unit) -> Unit = { it() },
 ) {
     Children(
         stack = component.childStack,
@@ -29,7 +30,7 @@ fun DashboardContainerContent(
         ),
     ) { created ->
         when (val child = created.instance) {
-            is Child.Root -> DashboardContent(child.component)
+            is Child.Root -> rootChrome { DashboardContent(child.component) }
             is Child.Session -> SessionContent(child.component)
             is Child.ProfileConfig -> ProfileConfigContent(child.component)
         }

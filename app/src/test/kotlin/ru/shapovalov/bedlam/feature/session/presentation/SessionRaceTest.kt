@@ -5,7 +5,6 @@ import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.test.runTest
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
-import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.extension.ExtendWith
 import ru.shapovalov.bedlam.feature.session.domain.model.SessionInfo
@@ -13,50 +12,35 @@ import ru.shapovalov.bedlam.feature.session.domain.repository.SessionInfoReposit
 import ru.shapovalov.bedlam.testing.FakeHysteriaClient
 import ru.shapovalov.bedlam.testing.MainDispatcherExtension
 import ru.shapovalov.bedlam.testing.disposeAfter
-import ru.shapovalov.hysteria.ConnectionState
-import ru.shapovalov.hysteria.api.ConnectionInfo
+import ru.shapovalov.bedlam.testing.sessionInfo
+import ru.shapovalov.bedlam.testing.testConnected
 
 @ExtendWith(MainDispatcherExtension::class)
 class SessionRaceTest {
 
     @Test
-    fun `in-flight fetch completing after disconnect cannot overwrite disconnected state`() = runTest {
-        val deferred = CompletableDeferred<Result<SessionInfo>>()
+    fun `stale fetch completing after route change cannot overwrite newer info`() = runTest {
+        val first = CompletableDeferred<Result<SessionInfo>>()
+        val second = CompletableDeferred<Result<SessionInfo>>()
+        var calls = 0
         val client = FakeHysteriaClient()
         val repo = object : SessionInfoRepository {
-            override suspend fun fetch(): Result<SessionInfo> = deferred.await()
+            override suspend fun fetch(): Result<SessionInfo> =
+                if (++calls == 1) first.await() else second.await()
         }
         val store = SessionStoreFactory(DefaultStoreFactory(), repo, client).create()
         store.disposeAfter { s ->
-            client.connectionState.value = ConnectionState.Connected(
-                info = ConnectionInfo("1.2.3.4:443", true, 1, 1),
-                connectedSinceMillis = 1_000L,
-                connectedSinceElapsedRealtime = 500L,
-            )
             assertEquals(true, s.state.isLoading)
 
-            client.connectionState.value = ConnectionState.Disconnected()
-            assertFalse(s.state.tunnelUp)
-            assertFalse(s.state.isLoading)
-            assertNull(s.state.info)
+            client.connectionState.value = testConnected()
+            assertEquals(2, calls)
 
-            deferred.complete(
-                Result.success(
-                    SessionInfo(
-                        ipv4 = "203.0.113.10",
-                        ipv6 = null,
-                        asn = null,
-                        asOrganization = null,
-                        country = null,
-                        city = null,
-                        region = null,
-                        latitude = null,
-                        longitude = null,
-                    ),
-                ),
-            )
-            assertFalse(s.state.tunnelUp)
-            assertNull(s.state.info)
+            second.complete(Result.success(sessionInfo(ipv4 = "198.51.100.20")))
+            assertEquals("198.51.100.20", s.state.info?.ipv4)
+            assertFalse(s.state.isLoading)
+
+            first.complete(Result.success(sessionInfo(ipv4 = "203.0.113.10")))
+            assertEquals("198.51.100.20", s.state.info?.ipv4)
         }
     }
 }

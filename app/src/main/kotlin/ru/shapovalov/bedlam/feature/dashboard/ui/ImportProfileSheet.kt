@@ -1,13 +1,17 @@
 package ru.shapovalov.bedlam.feature.dashboard.ui
 
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.animateContentSize
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
@@ -16,13 +20,14 @@ import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LocalContentColor
+import androidx.compose.material3.LocalTextStyle
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
-import androidx.compose.material3.ToggleButton
 import androidx.compose.material3.SheetValue
+import androidx.compose.material3.Text
+import androidx.compose.material3.ToggleButton
 import androidx.compose.material3.rememberBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -32,27 +37,39 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
+import androidx.compose.ui.input.nestedscroll.NestedScrollSource
+import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.platform.LocalClipboard
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Velocity
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import ru.shapovalov.bedlam.R
 import ru.shapovalov.bedlam.core.profile.domain.model.ProfileImportFailure
 import ru.shapovalov.bedlam.core.profile.domain.model.ProfileImportFormat
+import ru.shapovalov.bedlam.core.profile.domain.model.ProfileImportPreview
 import ru.shapovalov.bedlam.core.profile.domain.model.detectProfileImportFormat
+import ru.shapovalov.bedlam.core.profile.domain.model.extractProfileImportName
+import ru.shapovalov.bedlam.core.profile.domain.model.previewProfileImport
 import ru.shapovalov.bedlam.feature.dashboard.presentation.DashboardStore
 import ru.shapovalov.bedlam.ui.theme.spacing
 
 private val ImportProgressSize = 18.dp
+private val ImportButtonMinHeight = 48.dp
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -81,16 +98,38 @@ internal fun ImportProfileSheet(
         mutableStateOf(if (seed.format == ProfileImportFormat.Json) seed.text else "")
     }
     val text = if (format == ProfileImportFormat.Link) linkText else jsonText
-    var name by rememberSaveable(seed) { mutableStateOf("") }
+    var name by rememberSaveable(seed) {
+        mutableStateOf(extractProfileImportName(seed.text, seed.format).orEmpty())
+    }
+    var nameEdited by rememberSaveable(seed) { mutableStateOf(false) }
     var attemptedText by rememberSaveable(seed) { mutableStateOf<String?>(null) }
     var attemptedFormat by rememberSaveable(seed) { mutableStateOf<ProfileImportFormat?>(null) }
     // Keep following the text — including a system paste, which never reaches
     // the Paste button — until the user picks a format themselves.
     var formatPinned by rememberSaveable(seed) { mutableStateOf(value = false) }
+    fun syncAutofilledName(targetFormat: ProfileImportFormat, targetText: String) {
+        if (!nameEdited) {
+            name = extractProfileImportName(targetText, targetFormat).orEmpty()
+        }
+    }
     fun updateText(value: String) {
         val target = if (formatPinned) format else detectProfileImportFormat(value)
         if (target == ProfileImportFormat.Link) linkText = value else jsonText = value
         format = target
+        syncAutofilledName(target, value)
+    }
+    fun clearText() {
+        if (format == ProfileImportFormat.Link) linkText = "" else jsonText = ""
+        syncAutofilledName(format, "")
+    }
+    val preview = remember(text, format) { previewProfileImport(text, format) }
+    val batchCount = (preview as? ProfileImportPreview.Batch)?.count
+    val isBatch = batchCount != null
+    val canSubmit = text.isNotBlank() && !isImporting && !closing
+    fun submit() {
+        attemptedText = text
+        attemptedFormat = format
+        onImport(format, text, if (isBatch) "" else name)
     }
     val failuresText = if (failures.isEmpty()) {
         null
@@ -99,7 +138,27 @@ internal fun ImportProfileSheet(
     }
     val shownError = (failuresText ?: error?.ifEmpty { stringResource(R.string.import_error_failed) })
         ?.takeIf { (attemptedFormat == format) && (attemptedText == text) }
+    val previewSupportingText = when {
+        shownError != null -> null
+        preview is ProfileImportPreview.Single -> preview.serverAddress
+        preview is ProfileImportPreview.Batch ->
+            pluralStringResource(R.plurals.import_links_detected, preview.count, preview.count)
+
+        else -> null
+    }
     val formats = remember { ProfileImportFormat.entries.toList() }
+    val blockSheetDismissScroll = remember {
+        object : NestedScrollConnection {
+            override fun onPostScroll(
+                consumed: Offset,
+                available: Offset,
+                source: NestedScrollSource,
+            ): Offset = Offset(x = 0f, y = available.y)
+
+            override suspend fun onPostFling(consumed: Velocity, available: Velocity): Velocity =
+                Velocity(x = 0f, y = available.y)
+        }
+    }
 
     ModalBottomSheet(
         onDismissRequest = onDismiss,
@@ -111,6 +170,7 @@ internal fun ImportProfileSheet(
                 .fillMaxWidth()
                 .imePadding()
                 .verticalScroll(rememberScrollState())
+                .animateContentSize()
                 .padding(horizontal = MaterialTheme.spacing.large)
                 .padding(bottom = MaterialTheme.spacing.large),
             verticalArrangement = Arrangement.spacedBy(MaterialTheme.spacing.medium),
@@ -129,6 +189,8 @@ internal fun ImportProfileSheet(
                             if (it) {
                                 format = entry
                                 formatPinned = true
+                                val nextText = if (entry == ProfileImportFormat.Link) linkText else jsonText
+                                syncAutofilledName(entry, nextText)
                             }
                         },
                         modifier = Modifier
@@ -152,10 +214,29 @@ internal fun ImportProfileSheet(
                 onValueChange = ::updateText,
                 label = { Text(format.fieldLabel()) },
                 placeholder = { Text(format.placeholder()) },
+                textStyle = LocalTextStyle.current.copy(fontFamily = FontFamily.Monospace),
                 minLines = if (format == ProfileImportFormat.Json) 4 else 1,
                 maxLines = if (format == ProfileImportFormat.Json) 8 else 4,
                 isError = shownError != null,
-                supportingText = shownError?.let { { Text(it) } },
+                supportingText = when {
+                    shownError != null -> { { Text(shownError) } }
+                    previewSupportingText != null -> {
+                        {
+                            Text(
+                                text = previewSupportingText,
+                                style = if (preview is ProfileImportPreview.Single) {
+                                    MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace)
+                                } else {
+                                    MaterialTheme.typography.bodySmall
+                                },
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                    }
+
+                    else -> null
+                },
                 keyboardOptions = KeyboardOptions(
                     keyboardType = if (format == ProfileImportFormat.Link) {
                         KeyboardType.Uri
@@ -165,67 +246,98 @@ internal fun ImportProfileSheet(
                     autoCorrectEnabled = false,
                 ),
                 trailingIcon = {
-                    IconButton(
-                        onClick = {
-                            scope.launch {
-                                val pasted = clipboard.getClipEntry()
-                                    ?.clipData
-                                    ?.takeIf { it.itemCount > 0 }
-                                    ?.getItemAt(0)
-                                    ?.coerceToText(context)
-                                    ?.toString()
-                                    ?.trim()
-                                    .orEmpty()
-                                if (pasted.isNotEmpty()) {
-                                    updateText(pasted)
+                    if (text.isNotEmpty()) {
+                        IconButton(onClick = ::clearText) {
+                            Icon(
+                                painter = painterResource(R.drawable.ic_close),
+                                contentDescription = stringResource(R.string.import_action_clear),
+                            )
+                        }
+                    } else {
+                        IconButton(
+                            onClick = {
+                                scope.launch {
+                                    val pasted = clipboard.getClipEntry()
+                                        ?.clipData
+                                        ?.takeIf { it.itemCount > 0 }
+                                        ?.getItemAt(0)
+                                        ?.coerceToText(context)
+                                        ?.toString()
+                                        ?.trim()
+                                        .orEmpty()
+                                    if (pasted.isNotEmpty()) {
+                                        updateText(pasted)
+                                    }
                                 }
-                            }
-                        },
-                    ) {
-                        Icon(
-                            painter = painterResource(R.drawable.ic_content_paste),
-                            contentDescription = stringResource(R.string.import_action_paste),
-                        )
+                            },
+                        ) {
+                            Icon(
+                                painter = painterResource(R.drawable.ic_content_paste),
+                                contentDescription = stringResource(R.string.import_action_paste),
+                            )
+                        }
                     }
                 },
-                modifier = Modifier.fillMaxWidth(),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .nestedScroll(blockSheetDismissScroll),
             )
-            OutlinedTextField(
-                value = name,
-                onValueChange = { name = it },
-                label = { Text(stringResource(R.string.import_field_name)) },
-                singleLine = true,
-                modifier = Modifier.fillMaxWidth(),
-            )
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(MaterialTheme.spacing.small, Alignment.End),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                TextButton(
-                    onClick = {
-                        scope.launch { sheetState.hide() }.invokeOnCompletion { onDismiss() }
+            AnimatedVisibility(visible = !isBatch) {
+                OutlinedTextField(
+                    value = name,
+                    onValueChange = {
+                        name = it
+                        nameEdited = it.isNotEmpty()
                     },
-                    enabled = !isImporting && !closing,
-                ) {
-                    Text(stringResource(R.string.action_cancel))
-                }
-                Button(
-                    onClick = {
-                        attemptedText = text
-                        attemptedFormat = format
-                        onImport(format, text, name)
-                    },
-                    enabled = text.isNotBlank() && !isImporting && !closing,
-                ) {
-                    if (isImporting) {
-                        CircularProgressIndicator(
-                            modifier = Modifier.size(ImportProgressSize),
-                            strokeWidth = 2.dp,
-                        )
+                    label = { Text(stringResource(R.string.import_field_name)) },
+                    singleLine = true,
+                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
+                    keyboardActions = KeyboardActions(
+                        onDone = {
+                            if (canSubmit) submit()
+                        },
+                    ),
+                    trailingIcon = if (name.isNotEmpty()) {
+                        {
+                            IconButton(
+                                onClick = {
+                                    name = ""
+                                    nameEdited = false
+                                },
+                            ) {
+                                Icon(
+                                    painter = painterResource(R.drawable.ic_close),
+                                    contentDescription = stringResource(R.string.import_action_clear_name),
+                                )
+                            }
+                        }
                     } else {
-                        Text(stringResource(R.string.import_action_import))
-                    }
+                        null
+                    },
+                    modifier = Modifier.fillMaxWidth(),
+                )
+            }
+            Button(
+                onClick = ::submit,
+                enabled = canSubmit,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(min = ImportButtonMinHeight),
+            ) {
+                if (isImporting) {
+                    CircularProgressIndicator(
+                        modifier = Modifier.size(ImportProgressSize),
+                        strokeWidth = 2.dp,
+                        color = LocalContentColor.current,
+                    )
+                } else {
+                    Text(
+                        text = if (batchCount != null) {
+                            pluralStringResource(R.plurals.import_action_import_many, batchCount, batchCount)
+                        } else {
+                            stringResource(R.string.import_action_import)
+                        },
+                    )
                 }
             }
         }

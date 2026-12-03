@@ -53,6 +53,25 @@ private fun ProfilesCardPreview(
                 onSelect = {},
                 onOpenConfig = {},
                 onPingAll = {},
+                onPingProfile = {},
+            )
+        }
+    }
+}
+
+@ProfilesCardPreviews
+@Composable
+private fun ProfilesCardEmptyBlueprintPreview() {
+    BedlamTheme {
+        Surface(color = MaterialTheme.colorScheme.background) {
+            ProfilesCard(
+                profiles = emptyList(),
+                activeProfileId = null,
+                latencies = emptyMap(),
+                onSelect = {},
+                onOpenConfig = {},
+                onPingAll = {},
+                onImport = {},
             )
         }
     }
@@ -79,9 +98,9 @@ private fun ProfilesCardMeasuredPreview() {
     ProfilesCardPreview(
         activeProfileId = "office",
         latencies = mapOf(
-            "home" to LatencyResult.Success(42),
-            "office" to LatencyResult.Success(180),
-            "travel" to LatencyResult.Success(640),
+            "home" to LatencyResult.Success(85),
+            "office" to LatencyResult.Success(220),
+            "travel" to LatencyResult.Success(480),
             "backup" to LatencyResult.Unreachable,
         ),
     )

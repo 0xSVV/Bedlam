@@ -58,17 +58,75 @@ fun RootContent(component: RootComponent, modifier: Modifier = Modifier) {
     } else {
         ContentMaxWidth
     }
+    TabNavigationChrome(
+        showNavigation = showBottomNavigation,
+        useRail = useRail,
+        activeTab = activeTab,
+        onTabSelected = component::onTabSelected,
+        modifier = modifier,
+    ) {
+        Children(
+            stack = stack,
+            modifier = Modifier
+                .widthIn(max = contentMaxWidth)
+                .fillMaxWidth()
+                .fillMaxHeight(),
+            animation = stackAnimation(fade()),
+        ) { created ->
+            when (val child = created.instance) {
+                is Child.Dashboard -> DashboardContainerContent(
+                    component = child.component,
+                    rootChrome = { content ->
+                        TabNavigationChrome(
+                            showNavigation = !showBottomNavigation,
+                            useRail = useRail,
+                            activeTab = Tab.Dashboard,
+                            onTabSelected = component::onTabSelected,
+                            content = content,
+                        )
+                    },
+                )
+
+                is Child.Settings -> SettingsContent(
+                    component = child.component,
+                    rootChrome = { content ->
+                        TabNavigationChrome(
+                            showNavigation = !showBottomNavigation,
+                            useRail = useRail,
+                            activeTab = Tab.Settings,
+                            onTabSelected = component::onTabSelected,
+                            content = content,
+                        )
+                    },
+                )
+
+                is Child.Logs -> LogsContent(child.component)
+                is Child.Update -> UpdateContent(child.component)
+            }
+        }
+    }
+}
+
+@Composable
+private fun TabNavigationChrome(
+    showNavigation: Boolean,
+    useRail: Boolean,
+    activeTab: Tab,
+    onTabSelected: (Tab) -> Unit,
+    modifier: Modifier = Modifier,
+    content: @Composable () -> Unit,
+) {
     Scaffold(
         modifier = modifier.fillMaxSize(),
         contentWindowInsets = WindowInsets(0, 0, 0, 0),
         bottomBar = {
-            if (showBottomNavigation && !useRail) {
+            if (showNavigation && !useRail) {
                 NavigationBar {
                     Tab.entries.forEach { tab ->
                         val label = stringResource(tab.labelRes())
                         NavigationBarItem(
                             selected = activeTab == tab,
-                            onClick = { component.onTabSelected(tab) },
+                            onClick = { onTabSelected(tab) },
                             icon = { TabIcon(tab) },
                             label = { Text(label) },
                             modifier = Modifier.semantics { contentDescription = label },
@@ -78,7 +136,7 @@ fun RootContent(component: RootComponent, modifier: Modifier = Modifier) {
             }
         },
     ) { padding ->
-        val showRail = showBottomNavigation && useRail
+        val showRail = showNavigation && useRail
         val railInsets = WindowInsets.systemBars.union(WindowInsets.displayCutout)
         Row(
             Modifier
@@ -95,7 +153,7 @@ fun RootContent(component: RootComponent, modifier: Modifier = Modifier) {
                         val label = stringResource(tab.labelRes())
                         NavigationRailItem(
                             selected = activeTab == tab,
-                            onClick = { component.onTabSelected(tab) },
+                            onClick = { onTabSelected(tab) },
                             icon = { TabIcon(tab) },
                             label = { Text(label) },
                             modifier = Modifier.semantics { contentDescription = label },
@@ -116,21 +174,7 @@ fun RootContent(component: RootComponent, modifier: Modifier = Modifier) {
                     ),
                 contentAlignment = Alignment.TopCenter,
             ) {
-                Children(
-                    stack = stack,
-                    modifier = Modifier
-                        .widthIn(max = contentMaxWidth)
-                        .fillMaxWidth()
-                        .fillMaxHeight(),
-                    animation = stackAnimation(fade()),
-                ) { created ->
-                    when (val child = created.instance) {
-                        is Child.Dashboard -> DashboardContainerContent(child.component)
-                        is Child.Settings -> SettingsContent(child.component)
-                        is Child.Logs -> LogsContent(child.component)
-                        is Child.Update -> UpdateContent(child.component)
-                    }
-                }
+                content()
             }
         }
     }

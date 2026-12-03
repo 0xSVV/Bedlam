@@ -60,7 +60,11 @@ import ru.shapovalov.bedlam.ui.theme.spacing
 
 @OptIn(ExperimentalDecomposeApi::class, ExperimentalMaterial3ExpressiveApi::class)
 @Composable
-fun SettingsContent(component: SettingsComponent, modifier: Modifier = Modifier) {
+fun SettingsContent(
+    component: SettingsComponent,
+    modifier: Modifier = Modifier,
+    rootChrome: @Composable (@Composable () -> Unit) -> Unit = { it() },
+) {
     Children(
         stack = component.childStack,
         modifier = modifier.fillMaxSize(),
@@ -71,7 +75,7 @@ fun SettingsContent(component: SettingsComponent, modifier: Modifier = Modifier)
         ),
     ) { created ->
         when (val child = created.instance) {
-            Child.Root -> {
+            Child.Root -> rootChrome {
                 val state by component.state.collectAsStateWithLifecycle()
                 SettingsRoot(
                     onOpenAppSelection = component::onOpenAppSelection,

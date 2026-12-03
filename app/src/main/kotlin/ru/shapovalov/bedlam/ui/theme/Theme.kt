@@ -6,6 +6,33 @@ import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.Immutable
+import androidx.compose.runtime.ReadOnlyComposable
+import androidx.compose.runtime.staticCompositionLocalOf
+import androidx.compose.ui.graphics.Color
+
+@Immutable
+data class ExtendedColors(
+    val statusGood: Color,
+    val statusWarning: Color,
+)
+
+private val lightExtendedColors = ExtendedColors(
+    statusGood = statusGoodLight,
+    statusWarning = statusWarningLight,
+)
+
+private val darkExtendedColors = ExtendedColors(
+    statusGood = statusGoodDark,
+    statusWarning = statusWarningDark,
+)
+
+val LocalExtendedColors = staticCompositionLocalOf { lightExtendedColors }
+
+val MaterialTheme.extendedColors: ExtendedColors
+    @Composable
+    @ReadOnlyComposable
+    get() = LocalExtendedColors.current
 
 private val lightScheme = lightColorScheme(
     primary = primaryLight,
@@ -88,7 +115,10 @@ fun BedlamTheme(
     darkTheme: Boolean = isSystemInDarkTheme(),
     content: @Composable () -> Unit,
 ) {
-    CompositionLocalProvider(LocalSpacing provides Spacing()) {
+    CompositionLocalProvider(
+        LocalSpacing provides Spacing(),
+        LocalExtendedColors provides if (darkTheme) darkExtendedColors else lightExtendedColors,
+    ) {
         MaterialTheme(
             colorScheme = if (darkTheme) darkScheme else lightScheme,
             typography = BedlamTypography,

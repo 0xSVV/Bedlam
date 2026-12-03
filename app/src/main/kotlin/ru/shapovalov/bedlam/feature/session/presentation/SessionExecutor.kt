@@ -4,7 +4,6 @@ import com.arkivanov.mvikotlin.extensions.coroutines.CoroutineExecutor
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 import ru.shapovalov.bedlam.feature.session.domain.repository.SessionInfoRepository
-import ru.shapovalov.hysteria.ConnectionState
 
 internal class SessionExecutor(
     private val repository: SessionInfoRepository,
@@ -15,56 +14,31 @@ internal class SessionExecutor(
 
     override fun executeAction(action: Action) {
         when (action) {
-            is Action.TunnelStateChanged -> onTunnelState(action.state)
+            Action.Load -> load(force = false)
+            Action.RouteChanged -> load(force = true)
         }
     }
 
     override fun executeIntent(intent: SessionStore.Intent) {
         when (intent) {
-            SessionStore.Intent.Refresh -> load()
+            SessionStore.Intent.Refresh -> load(force = false)
         }
     }
 
-    private fun onTunnelState(tunnel: ConnectionState) {
-        when (tunnel) {
-            is ConnectionState.Connected -> {
-                dispatch(Msg.TunnelUp)
-                if (state().info == null || state().isStale) {
-                    load()
-                }
-            }
-
-            is ConnectionState.Connecting, is ConnectionState.Reconnecting -> {
-                cancelInFlightLoad()
-                dispatch(Msg.TunnelWobbling)
-            }
-
-            is ConnectionState.Disconnected, is ConnectionState.Error -> {
-                cancelInFlightLoad()
-                dispatch(Msg.TunnelDown)
-            }
-        }
-    }
-
-    private fun cancelInFlightLoad() {
-        loadGeneration++
-        loadJob?.cancel()
-        loadJob = null
-    }
-
-    private fun load() {
-        if (state().isLoading || !state().tunnelUp) return
+    private fun load(force: Boolean) {
+        if (!force && state().isLoading) return
         val generation = ++loadGeneration
+        loadJob?.cancel()
         dispatch(Msg.LoadingStarted)
         loadJob = scope.launch {
             repository.fetch()
                 .onSuccess { info ->
-                    if (generation == loadGeneration && state().tunnelUp) {
+                    if (generation == loadGeneration) {
                         dispatch(Msg.LoadingSucceeded(info))
                     }
                 }
                 .onFailure { error ->
-                    if (generation == loadGeneration && state().tunnelUp) {
+                    if (generation == loadGeneration) {
                         dispatch(Msg.LoadingFailed(error.message))
                     }
                 }

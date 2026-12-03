@@ -13,6 +13,7 @@ import android.webkit.WebResourceResponse
 import android.webkit.WebSettings
 import android.webkit.WebView
 import android.webkit.WebViewClient
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -24,6 +25,7 @@ import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -85,11 +87,22 @@ private class SpeedTestWebViewClient(
 
 @SuppressLint("SetJavaScriptEnabled")
 @Composable
-internal fun SpeedTestWebView(modifier: Modifier = Modifier) {
+internal fun SpeedTestWebView(
+    modifier: Modifier = Modifier,
+    reloadToken: Int = 0,
+) {
     var failed by remember { mutableStateOf(false) }
     var loadingProgress by remember { mutableIntStateOf(0) }
     var pageReady by remember { mutableStateOf(false) }
     var webViewRef by remember { mutableStateOf<WebView?>(null) }
+
+    LaunchedEffect(reloadToken) {
+        if (reloadToken == 0) return@LaunchedEffect
+        failed = false
+        pageReady = false
+        loadingProgress = 0
+        webViewRef?.reload()
+    }
 
     LifecycleEventEffect(Lifecycle.Event.ON_RESUME) {
         webViewRef?.onResume()
@@ -160,8 +173,12 @@ internal fun SpeedTestWebView(modifier: Modifier = Modifier) {
             },
         )
         if (!pageReady) {
+            val animatedProgress by animateFloatAsState(
+                targetValue = (loadingProgress / 100f).coerceIn(0.05f, 1f),
+                label = "speed-test-progress",
+            )
             LinearProgressIndicator(
-                progress = { (loadingProgress / 100f).coerceIn(0.05f, 1f) },
+                progress = { animatedProgress },
                 modifier = Modifier
                     .fillMaxWidth()
                     .align(Alignment.TopCenter),

@@ -14,8 +14,6 @@ import ru.shapovalov.bedlam.testing.MainDispatcherExtension
 import ru.shapovalov.bedlam.testing.TestBootstrapper
 import ru.shapovalov.bedlam.testing.disposeAfter
 import ru.shapovalov.bedlam.testing.sessionInfo
-import ru.shapovalov.bedlam.testing.testConnected
-import ru.shapovalov.hysteria.ConnectionState
 import java.io.IOException
 
 @ExtendWith(MainDispatcherExtension::class)
@@ -32,12 +30,11 @@ class SessionExecutorTest {
     )
 
     @Test
-    fun `a connected tunnel loads session info once`() = runTest {
+    fun `initial load fetches session info even without a tunnel`() = runTest {
         val repository = FakeSessionInfoRepository()
-        val tunnel = TestBootstrapper<Action>()
-        store(repository, tunnel).disposeAfter { store ->
-            tunnel.send(Action.TunnelStateChanged(testConnected()))
-            tunnel.send(Action.TunnelStateChanged(testConnected()))
+        val actions = TestBootstrapper<Action>()
+        store(repository, actions).disposeAfter { store ->
+            actions.send(Action.Load)
 
             assertEquals(1, repository.fetchCount)
             assertEquals(sessionInfo(), store.state.info)
@@ -46,17 +43,16 @@ class SessionExecutorTest {
     }
 
     @Test
-    fun `a refresh or connect while loading does not fetch again`() = runTest {
+    fun `refresh while loading does not fetch again`() = runTest {
         val gate = CompletableDeferred<Unit>()
         val repository = FakeSessionInfoRepository()
         repository.gate = gate
-        val tunnel = TestBootstrapper<Action>()
-        store(repository, tunnel).disposeAfter { store ->
-            tunnel.send(Action.TunnelStateChanged(testConnected()))
+        val actions = TestBootstrapper<Action>()
+        store(repository, actions).disposeAfter { store ->
+            actions.send(Action.Load)
             assertTrue(store.state.isLoading)
 
             store.accept(SessionStore.Intent.Refresh)
-            tunnel.send(Action.TunnelStateChanged(testConnected()))
             assertEquals(1, repository.fetchCount)
 
             gate.complete(Unit)
@@ -68,40 +64,42 @@ class SessionExecutorTest {
     }
 
     @Test
-    fun `a reconnect marks info stale and the next connect reloads it`() = runTest {
+    fun `route change forces a fresh load`() = runTest {
         val repository = FakeSessionInfoRepository()
-        val tunnel = TestBootstrapper<Action>()
-        store(repository, tunnel).disposeAfter { store ->
-            tunnel.send(Action.TunnelStateChanged(testConnected()))
-            tunnel.send(Action.TunnelStateChanged(ConnectionState.Reconnecting(1, "timeout")))
-            assertTrue(store.state.isStale)
+        val actions = TestBootstrapper<Action>()
+        store(repository, actions).disposeAfter { store ->
+            actions.send(Action.Load)
+            assertEquals(1, repository.fetchCount)
 
             repository.result = Result.success(sessionInfo(ipv4 = "198.51.100.4"))
-            tunnel.send(Action.TunnelStateChanged(testConnected(since = 2_000L)))
+            actions.send(Action.RouteChanged)
 
             assertEquals(2, repository.fetchCount)
-            assertFalse(store.state.isStale)
             assertEquals("198.51.100.4", store.state.info?.ipv4)
         }
     }
 
     @Test
-    fun `refresh while the tunnel is down does nothing`() = runTest {
+    fun `refresh fetches again after a completed load`() = runTest {
         val repository = FakeSessionInfoRepository()
-        store(repository, TestBootstrapper()).disposeAfter { store ->
+        val actions = TestBootstrapper<Action>()
+        store(repository, actions).disposeAfter { store ->
+            actions.send(Action.Load)
+            repository.result = Result.success(sessionInfo(ipv4 = "198.51.100.9"))
+
             store.accept(SessionStore.Intent.Refresh)
 
-            assertEquals(0, repository.fetchCount)
-            assertEquals(SessionStore.State(), store.state)
+            assertEquals(2, repository.fetchCount)
+            assertEquals("198.51.100.9", store.state.info?.ipv4)
         }
     }
 
     @Test
     fun `a failed load reports its message`() = runTest {
         val repository = FakeSessionInfoRepository(Result.failure(IOException("offline")))
-        val tunnel = TestBootstrapper<Action>()
-        store(repository, tunnel).disposeAfter { store ->
-            tunnel.send(Action.TunnelStateChanged(testConnected()))
+        val actions = TestBootstrapper<Action>()
+        store(repository, actions).disposeAfter { store ->
+            actions.send(Action.Load)
 
             assertEquals("offline", store.state.errorMessage)
             assertFalse(store.state.isLoading)

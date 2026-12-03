@@ -15,6 +15,7 @@ import ru.shapovalov.bedlam.core.profile.domain.model.ProfileImportBatch
 import ru.shapovalov.bedlam.core.profile.domain.model.ProfileImportFailure
 import ru.shapovalov.bedlam.core.profile.domain.model.ProfileImportFormat
 import ru.shapovalov.bedlam.core.profile.domain.model.detectProfileImportFormat
+import ru.shapovalov.bedlam.core.profile.domain.model.filterImportPrefill
 import ru.shapovalov.bedlam.core.profile.domain.usecase.ImportProfileUseCase
 import ru.shapovalov.bedlam.core.profile.domain.usecase.SetActiveProfileUseCase
 import ru.shapovalov.hysteria.ConnectionState
@@ -128,7 +129,7 @@ internal class DashboardExecutor(
     }
 
     private fun openImport(prefill: String) {
-        val text = prefill.trim()
+        val text = filterImportPrefill(prefill)
         dispatch(
             Msg.ImportSheetOpened(
                 DashboardStore.ImportSheetSeed(text, detectProfileImportFormat(text))

@@ -1,6 +1,11 @@
 package ru.shapovalov.bedlam.feature.dashboard.ui
 
 import androidx.activity.compose.BackHandler
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -9,6 +14,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.WindowInsetsSides
+import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -20,7 +26,6 @@ import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
@@ -31,7 +36,6 @@ import androidx.compose.material3.Snackbar
 import androidx.compose.material3.SnackbarDuration
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
-import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -45,7 +49,6 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import kotlinx.coroutines.Job
@@ -102,6 +105,7 @@ fun DashboardContent(component: DashboardComponent, modifier: Modifier = Modifie
         }
     }
     val expanded = windowWidth() >= 840.dp
+    val showTopImportAction = state.profilesLoaded && state.profiles.isNotEmpty()
     val hero: @Composable () -> Unit = {
         ConnectionHero(
             connectionState = state.displayedConnectionState,
@@ -114,6 +118,8 @@ fun DashboardContent(component: DashboardComponent, modifier: Modifier = Modifie
             onConfirmSwitch = component::onConfirmSwitch,
             onCancelSwitch = component::onCancelSwitch,
             onOpenSession = component::onOpenSession,
+            onImport = onImport,
+            isImporting = state.isImporting,
         )
     }
     Box(
@@ -125,15 +131,13 @@ fun DashboardContent(component: DashboardComponent, modifier: Modifier = Modifie
     ) {
         if (expanded) {
             Column(modifier = Modifier.fillMaxSize()) {
-                DashboardTopBar(onImport = onImport, isImporting = state.isImporting)
-                when {
-                    !state.profilesLoaded -> Unit
-                    state.profiles.isEmpty() -> DashboardEmptyState(
-                        isImporting = state.isImporting,
-                        onImport = onImport,
-                    )
-
-                    else -> Row(
+                DashboardTopBar(
+                    showImportAction = showTopImportAction,
+                    onImport = onImport,
+                    isImporting = state.isImporting,
+                )
+                if (state.profilesLoaded) {
+                    Row(
                         modifier = Modifier
                             .fillMaxSize()
                             .padding(horizontal = spacing.large),
@@ -156,6 +160,9 @@ fun DashboardContent(component: DashboardComponent, modifier: Modifier = Modifie
                                 onSelect = component::onSelectProfile,
                                 onOpenConfig = component::onOpenProfileConfig,
                                 onPingAll = component::onPingAllProfiles,
+                                onPingProfile = component::onPingProfile,
+                                onImport = onImport,
+                                isImporting = state.isImporting,
                             )
                         }
                     }
@@ -168,34 +175,31 @@ fun DashboardContent(component: DashboardComponent, modifier: Modifier = Modifie
                 horizontalAlignment = Alignment.CenterHorizontally,
             ) {
                 item(key = "dashboard-top-bar", contentType = "top-bar") {
-                    DashboardTopBar(onImport = onImport, isImporting = state.isImporting)
+                    DashboardTopBar(
+                        showImportAction = showTopImportAction,
+                        onImport = onImport,
+                        isImporting = state.isImporting,
+                    )
                 }
-                when {
-                    !state.profilesLoaded -> Unit
-                    state.profiles.isEmpty() -> item(key = "dashboard-empty", contentType = "empty") {
-                        DashboardEmptyState(
-                            isImporting = state.isImporting,
-                            onImport = onImport,
-                        )
-                    }
-
-                    else -> {
-                        item(key = "dashboard-hero", contentType = "hero") {
-                            Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                                hero()
-                                Spacer(Modifier.height(spacing.xLarge))
-                            }
+                if (state.profilesLoaded) {
+                    item(key = "dashboard-hero", contentType = "hero") {
+                        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                            hero()
+                            Spacer(Modifier.height(spacing.xLarge))
                         }
-                        profilesCardItems(
-                            profiles = state.profiles,
-                            activeProfileId = state.activeProfileId,
-                            latencies = state.latencies,
-                            onSelect = component::onSelectProfile,
-                            onOpenConfig = component::onOpenProfileConfig,
-                            onPingAll = component::onPingAllProfiles,
-                            horizontalPadding = spacing.large,
-                        )
                     }
+                    profilesCardItems(
+                        profiles = state.profiles,
+                        activeProfileId = state.activeProfileId,
+                        latencies = state.latencies,
+                        onSelect = component::onSelectProfile,
+                        onOpenConfig = component::onOpenProfileConfig,
+                        onPingAll = component::onPingAllProfiles,
+                        onPingProfile = component::onPingProfile,
+                        horizontalPadding = spacing.large,
+                        onImport = onImport,
+                        isImporting = state.isImporting,
+                    )
                 }
             }
         }
@@ -219,38 +223,8 @@ fun DashboardContent(component: DashboardComponent, modifier: Modifier = Modifie
 }
 
 @Composable
-private fun DashboardEmptyState(
-    isImporting: Boolean,
-    onImport: () -> Unit,
-) {
-    val spacing = MaterialTheme.spacing
-    Column(
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(spacing.xxLarge),
-        horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.spacedBy(spacing.large),
-    ) {
-        Text(
-            text = stringResource(R.string.dashboard_empty_title),
-            style = MaterialTheme.typography.headlineMedium,
-            textAlign = TextAlign.Center,
-        )
-        Text(
-            text = stringResource(R.string.dashboard_empty_hint),
-            style = MaterialTheme.typography.bodyLarge,
-            textAlign = TextAlign.Center,
-        )
-        Button(onClick = onImport, enabled = !isImporting) {
-            Icon(painterResource(R.drawable.ic_add), contentDescription = null)
-            Spacer(Modifier.size(spacing.small))
-            Text(stringResource(R.string.dashboard_action_import_cd))
-        }
-    }
-}
-
-@Composable
 private fun DashboardTopBar(
+    showImportAction: Boolean,
     onImport: () -> Unit,
     isImporting: Boolean,
 ) {
@@ -258,28 +232,34 @@ private fun DashboardTopBar(
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(horizontal = spacing.large, vertical = spacing.medium),
-        horizontalArrangement = Arrangement.SpaceBetween,
+            .padding(horizontal = spacing.large, vertical = spacing.medium)
+            .defaultMinSize(minHeight = TopBarActionMinHeight),
+        horizontalArrangement = Arrangement.End,
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Text(stringResource(R.string.app_name), style = MaterialTheme.typography.titleLarge)
-        IconButton(
-            onClick = onImport,
-            enabled = !isImporting,
-            colors = IconButtonDefaults.iconButtonColors(
-                containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
-            ),
+        AnimatedVisibility(
+            visible = showImportAction,
+            enter = fadeIn() + scaleIn(initialScale = TopBarActionInitialScale),
+            exit = fadeOut() + scaleOut(targetScale = TopBarActionInitialScale),
         ) {
-            if (isImporting) {
-                CircularProgressIndicator(
-                    modifier = Modifier.size(SmallIconSize),
-                    strokeWidth = 2.dp,
-                )
-            } else {
-                Icon(
-                    painterResource(R.drawable.ic_add),
-                    contentDescription = stringResource(R.string.dashboard_action_import_cd),
-                )
+            IconButton(
+                onClick = onImport,
+                enabled = !isImporting,
+                colors = IconButtonDefaults.iconButtonColors(
+                    containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+                ),
+            ) {
+                if (isImporting) {
+                    CircularProgressIndicator(
+                        modifier = Modifier.size(SmallIconSize),
+                        strokeWidth = 2.dp,
+                    )
+                } else {
+                    Icon(
+                        painterResource(R.drawable.ic_add),
+                        contentDescription = stringResource(R.string.dashboard_action_import_cd),
+                    )
+                }
             }
         }
     }
@@ -307,3 +287,5 @@ private fun DashboardStore.ErrorReason.resolve(): String = when (this) {
 }
 
 private val SmallIconSize = 20.dp
+private val TopBarActionMinHeight = 48.dp
+private const val TopBarActionInitialScale = 0.85f

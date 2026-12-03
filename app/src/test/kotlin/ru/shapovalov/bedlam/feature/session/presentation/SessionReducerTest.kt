@@ -11,16 +11,13 @@ class SessionReducerTest {
 
     @Test
     fun `loading messages track the request`() {
-        val failed = SessionStore.State(tunnelUp = true, errorMessage = "old")
+        val failed = SessionStore.State(errorMessage = "old")
 
         val started = SessionReducer.reduceAll(failed, Msg.LoadingStarted)
-        assertEquals(SessionStore.State(tunnelUp = true, isLoading = true), started)
+        assertEquals(SessionStore.State(isLoading = true), started)
 
-        val succeeded = SessionReducer.reduceAll(
-            started.copy(isStale = true),
-            Msg.LoadingSucceeded(info),
-        )
-        assertEquals(SessionStore.State(info = info, tunnelUp = true), succeeded)
+        val succeeded = SessionReducer.reduceAll(started, Msg.LoadingSucceeded(info))
+        assertEquals(SessionStore.State(info = info), succeeded)
 
         val retried = SessionReducer.reduceAll(
             succeeded,
@@ -28,40 +25,8 @@ class SessionReducerTest {
             Msg.LoadingFailed("offline"),
         )
         assertEquals(
-            SessionStore.State(info = info, tunnelUp = true, errorMessage = "offline"),
+            SessionStore.State(info = info, errorMessage = "offline"),
             retried,
         )
-    }
-
-    @Test
-    fun `tunnel messages mark up stale and down`() {
-        assertEquals(
-            SessionStore.State(tunnelUp = true),
-            SessionReducer.reduceAll(SessionStore.State(), Msg.TunnelUp),
-        )
-
-        assertEquals(
-            SessionStore.State(),
-            SessionReducer.reduceAll(
-                SessionStore.State(tunnelUp = true, isLoading = true),
-                Msg.TunnelWobbling,
-            ),
-        )
-
-        assertEquals(
-            SessionStore.State(info = info, isStale = true),
-            SessionReducer.reduceAll(
-                SessionStore.State(info = info, tunnelUp = true, isLoading = true),
-                Msg.TunnelWobbling,
-            ),
-        )
-
-        val stale = SessionStore.State(
-            info = info,
-            tunnelUp = true,
-            isStale = true,
-            errorMessage = "x",
-        )
-        assertEquals(SessionStore.State(), SessionReducer.reduceAll(stale, Msg.TunnelDown))
     }
 }

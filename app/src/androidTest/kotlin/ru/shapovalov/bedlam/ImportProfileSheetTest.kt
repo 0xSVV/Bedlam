@@ -69,4 +69,52 @@ class ImportProfileSheetTest {
                 .fetchSemanticsNode().config[SemanticsProperties.EditableText].text,
         )
     }
+
+    @Test
+    fun autofillsNameFromLinkAndPreservesManualOverride() {
+        compose.setContent {
+            MaterialTheme {
+                ImportProfileSheet(
+                    DashboardStore.ImportSheetSeed(
+                        "hysteria2://pw@example.com:443/#SWAGA-NL",
+                        ProfileImportFormat.Link,
+                    ),
+                    isImporting = false, error = null, failures = emptyList(), closing = false,
+                    onDismiss = {},
+                ) { _, _, _ -> }
+            }
+        }
+        val nameField = compose.onNode(hasSetTextAction() and hasText("Name (optional)"))
+        assertEquals(
+            "SWAGA-NL",
+            nameField.fetchSemanticsNode().config[SemanticsProperties.EditableText].text,
+        )
+        nameField.performTextReplacement("Custom")
+        compose.onNode(hasSetTextAction() and hasText("hysteria2:// link"))
+            .performTextReplacement("hysteria2://pw@other.example.com:443/#Other")
+        assertEquals(
+            "Custom",
+            nameField.fetchSemanticsNode().config[SemanticsProperties.EditableText].text,
+        )
+    }
+
+    @Test
+    fun batchLinksHideNameFieldAndUpdateImportButtonLabel() {
+        val links = "hysteria2://pw@a.example.com:443/#A\nhysteria2://pw@b.example.com:443/#B"
+        compose.setContent {
+            MaterialTheme {
+                ImportProfileSheet(
+                    DashboardStore.ImportSheetSeed(links, ProfileImportFormat.Link),
+                    isImporting = false, error = null, failures = emptyList(), closing = false,
+                    onDismiss = {},
+                ) { _, _, _ -> }
+            }
+        }
+        compose.onNodeWithText("2 links detected").assertExists()
+        compose.onNodeWithText("Import 2 profiles").assertExists()
+        compose.onNodeWithText("Name (optional)").assertDoesNotExist()
+        compose.onNodeWithContentDescription("Clear").performClick()
+        compose.onNodeWithText("Name (optional)").assertExists()
+        compose.onNodeWithContentDescription("Paste").assertExists()
+    }
 }

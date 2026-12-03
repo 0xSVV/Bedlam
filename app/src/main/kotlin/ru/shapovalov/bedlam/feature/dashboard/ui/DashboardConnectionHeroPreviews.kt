@@ -24,6 +24,7 @@ private fun HeroPreview(
     connectionState: ConnectionState,
     connectedSinceMillis: Long? = null,
     hasActiveProfile: Boolean = true,
+    hasProfiles: Boolean = hasActiveProfile,
     pendingSwitchName: String? = null,
 ) {
     BedlamTheme {
@@ -32,11 +33,13 @@ private fun HeroPreview(
                 connectionState = connectionState,
                 connectedSinceMillis = connectedSinceMillis,
                 hasActiveProfile = hasActiveProfile,
+                hasProfiles = hasProfiles,
                 pendingSwitchName = pendingSwitchName,
                 onToggle = {},
                 onConfirmSwitch = {},
                 onCancelSwitch = {},
                 onOpenSession = {},
+                onImport = {},
             )
         }
     }
@@ -54,10 +57,21 @@ private fun previewConnected(connectedSince: Long) = ConnectionState.Connected(
 
 @HeroPreviews
 @Composable
-private fun ConnectionHeroDisconnectedNoProfilePreview() {
+private fun ConnectionHeroEmptyBlueprintPreview() {
     HeroPreview(
         connectionState = ConnectionState.Disconnected(DisconnectReason.NEVER_STARTED),
         hasActiveProfile = false,
+        hasProfiles = false,
+    )
+}
+
+@HeroPreviews
+@Composable
+private fun ConnectionHeroDisconnectedNoSelectionPreview() {
+    HeroPreview(
+        connectionState = ConnectionState.Disconnected(DisconnectReason.NEVER_STARTED),
+        hasActiveProfile = false,
+        hasProfiles = true,
     )
 }
 

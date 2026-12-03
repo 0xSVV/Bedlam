@@ -52,9 +52,16 @@
     <string name="dashboard_confirm_switch_title">Confirm profile switch?</string>
     <string name="dashboard_confirm_switch_cd">Switch to %1$s</string>
     <string name="dashboard_cancel_switch_cd">Cancel profile switch</string>
-    <string name="dashboard_empty_hint">Import a hysteria2:// link or a profile JSON to get started</string>
+    <string name="dashboard_empty_state_headline">No profile</string>
+    <string name="dashboard_empty_hero_subtitle">Import to enable connection</string>
+    <string name="dashboard_empty_import_title">Import your first profile</string>
+    <string name="dashboard_empty_import_subtitle">hysteria2:// link or JSON</string>
     <string name="dashboard_select_profile_hint">Select a profile to connect</string>
     <string name="dashboard_profiles_section">PROFILES</string>
+    <string name="dashboard_profiles_section_count">PROFILES · %1$d</string>
+    <string name="dashboard_ping_all">Ping all</string>
+    <string name="dashboard_ping_single">Ping</string>
+    <string name="dashboard_ping_profile_cd">Measure latency of %1$s</string>
 
     <string name="dashboard_state_disconnected">Disconnected</string>
     <string name="dashboard_state_connecting">Connecting…</string>
@@ -77,7 +84,17 @@
     <string name="import_placeholder_json">Paste a config copied from Bedlam</string>
     <string name="import_field_name">Name (optional)</string>
     <string name="import_action_paste">Paste</string>
+    <string name="import_action_clear">Clear</string>
+    <string name="import_action_clear_name">Clear name</string>
     <string name="import_action_import">Import</string>
+    <plurals name="import_action_import_many">
+        <item quantity="one">Import %1$d profile</item>
+        <item quantity="other">Import %1$d profiles</item>
+    </plurals>
+    <plurals name="import_links_detected">
+        <item quantity="one">%1$d link detected</item>
+        <item quantity="other">%1$d links detected</item>
+    </plurals>
     <string name="import_error_failed">Failed to import profile</string>
     <string name="import_link_failed">Link %1$d: %2$s</string>
     <string name="import_link_failed_unknown">Could not import link %1$d</string>
@@ -342,25 +359,19 @@
     <string name="session_title">Session</string>
     <string name="session_action_refresh_cd">Refresh</string>
     <string name="session_action_retry">Retry</string>
-    <string name="session_speed_test_error">The speed test could not load. Check that the tunnel is connected, then try again</string>
+    <string name="session_speed_test_error">The speed test could not load. Check your connection and try again</string>
     <string name="session_error_title">Could not load session</string>
-    <string name="session_error_unknown">Session lookup failed. Check the tunnel and try again</string>
-    <string name="session_disconnected_title">No tunnel</string>
-    <string name="session_disconnected_body">Connect first. These addresses are looked up through the tunnel, so there is nothing to report while it is down</string>
-    <string name="session_stale_explainer">Last reading through the tunnel. The tunnel is reconnecting, so this may be out of date</string>
-    <string name="session_ip_explainer">Reported by public lookup services through the active tunnel. IPv6 appears only when this route supports it</string>
+    <string name="session_error_unknown">Session lookup failed. Check your connection and try again</string>
+    <string name="session_ip_explainer">Reported by public lookup services over your current connection. IPv6 appears only when your route supports it</string>
     <string name="session_value_unavailable">Unavailable</string>
     <string name="session_value_unknown">Unknown</string>
+    <string name="session_value_copied">%1$s copied</string>
+    <string name="session_action_copy">Copy</string>
 
     <string name="session_field_ipv4">IPv4</string>
     <string name="session_field_ipv6">IPv6</string>
-    <string name="session_field_asn">ASN</string>
-    <string name="session_field_as_org">AS Organization</string>
-    <string name="session_field_country">Country</string>
-    <string name="session_field_city">City</string>
-    <string name="session_field_region">Region</string>
-    <string name="session_field_latitude">Latitude</string>
-    <string name="session_field_longitude">Longitude</string>
+    <string name="session_field_network">Network</string>
+    <string name="session_field_coordinates">Coordinates</string>
 
     <string name="session_speed_test_title">Speed Test</string>
     <string name="session_speed_test_subtitle">Test your Internet connection</string>
@@ -476,13 +487,12 @@
     <string name="dashboard_latency_measuring">Testing…</string>
     <string name="dashboard_latency_measuring_cd">Measuring latency</string>
     <string name="dashboard_latency_ms">%1$d ms</string>
-    <string name="dashboard_latency_unreachable">Test failed</string>
+    <string name="dashboard_latency_unreachable">Failed</string>
     <string name="dashboard_latency_unreachable_cd">HTTPS check failed; the tunnel may still work</string>
-    <string name="dashboard_latency_idle">Not tested</string>
-    <string name="dashboard_latency_timeout">Timed out</string>
-    <string name="dashboard_latency_no_network">Network unavailable</string>
-    <string name="dashboard_latency_connection_failed">Connection failed</string>
-    <string name="dashboard_latency_hint">HTTPS latency through each profile</string>
+    <string name="dashboard_latency_timeout">Timeout</string>
+    <string name="dashboard_latency_no_network">Offline</string>
+    <string name="dashboard_latency_connection_failed">Failed</string>
+    <string name="dashboard_latency_connection_failed_cd">Connection failed</string>
     <string name="routing_source_kind_cidr">CIDR</string>
     <string name="routing_source_kind_asn">ASN</string>
     <string name="routing_source_kind_domain">DOMAIN</string>
@@ -506,7 +516,6 @@
     <string name="routing_source_removed">Direct route deleted</string>
     <string name="routing_source_actions">Route actions</string>
     <string name="action_undo">Undo</string>
-    <string name="dashboard_empty_title">Add your first profile</string>
     <string name="dashboard_connected_for">Connected for %1$s</string>
     <string name="app_filter_all_description">Route every app through the VPN</string>
     <string name="app_filter_allowlist_description">Only selected apps use the VPN. Other apps connect directly</string>
