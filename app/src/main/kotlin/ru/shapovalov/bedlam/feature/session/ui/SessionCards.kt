@@ -23,6 +23,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Stable
+import androidx.compose.runtime.State
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -30,6 +31,7 @@ import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.LinearGradientShader
 import androidx.compose.ui.graphics.ShaderBrush
@@ -46,8 +48,10 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.toSize
 import ru.shapovalov.bedlam.R
 import ru.shapovalov.bedlam.feature.session.domain.model.SessionInfo
+import ru.shapovalov.bedlam.feature.session.domain.model.WorldMapData
 import ru.shapovalov.bedlam.ui.shimmer.ShimmerEffect
 import ru.shapovalov.bedlam.ui.shimmer.defaultShimmerTheme
 import ru.shapovalov.bedlam.ui.shimmer.rememberShimmerEffect
@@ -112,6 +116,16 @@ internal fun SkeletonInfoCard() {
                 drawContent()
             },
         ) {
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(SessionLocationMapHeight)
+                    .drawBehind {
+                        @Suppress("UNUSED_EXPRESSION")
+                        effect.progress
+                        drawRect(brush = cardState.brush)
+                    },
+            )
             Column(
                 modifier = Modifier.padding(
                     start = spacing.large,
@@ -249,7 +263,11 @@ internal fun ErrorCard(message: String, onRetry: () -> Unit) {
 @Composable
 internal fun InfoCard(
     info: SessionInfo,
+    mapData: WorldMapData? = null,
+    sharedRosePhase: State<Float>? = null,
+    onMapBoundsInRootChanged: ((Rect) -> Unit)? = null,
     onCopy: (label: String, value: String) -> Unit = { _, _ -> },
+    onOpenMap: (() -> Unit)? = null,
 ) {
     val spacing = MaterialTheme.spacing
     val colorScheme = MaterialTheme.colorScheme
@@ -257,9 +275,28 @@ internal fun InfoCard(
     val ipv4Label = stringResource(R.string.session_field_ipv4)
     val copyLabel = stringResource(R.string.session_action_copy)
     val location = info.locationLine()
+    val lat = info.latitude
+    val lon = info.longitude
 
     SessionSurface {
         Column {
+            if (lat != null && lon != null && lat.isFinite() && lon.isFinite()) {
+                SessionLocationMap(
+                    latitude = lat,
+                    longitude = lon,
+                    locationLabel = location,
+                    mapData = mapData,
+                    modifier = if (onMapBoundsInRootChanged != null) {
+                        Modifier.onGloballyPositioned { coords ->
+                            onMapBoundsInRootChanged(Rect(coords.positionInRoot(), coords.size.toSize()))
+                        }
+                    } else {
+                        Modifier
+                    },
+                    sharedRosePhase = sharedRosePhase,
+                    onClick = onOpenMap,
+                )
+            }
             Row(
                 modifier = Modifier
                     .fillMaxWidth()

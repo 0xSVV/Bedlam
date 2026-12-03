@@ -16,6 +16,7 @@ import androidx.compose.animation.scaleIn
 import androidx.compose.animation.scaleOut
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -41,24 +42,38 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.MotionDurationScale
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.platform.ClipEntry
 import androidx.compose.ui.platform.LocalClipboard
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalInspectionMode
 import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.unit.IntSize
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.launch
 import ru.shapovalov.bedlam.R
+import ru.shapovalov.bedlam.feature.session.data.WorldMapAssetLoader
+import ru.shapovalov.bedlam.feature.session.domain.model.WorldMapData
 import ru.shapovalov.bedlam.feature.session.presentation.SessionComponent
 import ru.shapovalov.bedlam.ui.theme.spacing
 
 private const val RefreshSpinDurationMs = 1000
+private const val SharedRoseCycleDurationMs = 14_000
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalMaterial3ExpressiveApi::class)
 @Composable
@@ -66,16 +81,51 @@ fun SessionContent(component: SessionComponent, modifier: Modifier = Modifier) {
     val state by component.state.collectAsStateWithLifecycle()
     val spacing = MaterialTheme.spacing
     val clipboard = LocalClipboard.current
+    val context = LocalContext.current
     val resources = LocalResources.current
     val scope = rememberCoroutineScope()
     val snackbarHostState = remember { SnackbarHostState() }
     var showSpeedTest by rememberSaveable { mutableStateOf(false) }
+    var isMapOpen by rememberSaveable { mutableStateOf(false) }
+    var isMapMounted by rememberSaveable { mutableStateOf(isMapOpen) }
     var speedTestReloadToken by remember { mutableIntStateOf(0) }
+    val worldMapData by produceState<WorldMapData?>(initialValue = null, context) {
+        value = WorldMapAssetLoader.load(context.assets)
+    }
+    val explorerAssets = rememberSessionMapExplorerAssets(worldMapData)
 
-    BackHandler(enabled = showSpeedTest) { showSpeedTest = false }
+    var rootPosInRoot by remember { mutableStateOf(Offset.Zero) }
+    var rootSize by remember { mutableStateOf(IntSize.Zero) }
+    var mapBoundsInRoot by remember { mutableStateOf<Rect?>(null) }
+
+    val isPreview = LocalInspectionMode.current
+    var motionEnabled by remember { mutableStateOf(true) }
+    LaunchedEffect(Unit) {
+        val motionScale = currentCoroutineContext()[MotionDurationScale] ?: return@LaunchedEffect
+        snapshotFlow { motionScale.scaleFactor > 0f }.collect { motionEnabled = it }
+    }
+    // Single shared rose phase passed without reading .value here so the card and fullscreen map
+    // stay rotationally locked across transitions with zero recomposition of SessionContent.
+    val sharedRosePhase = if (motionEnabled && !isPreview) {
+        rememberInfiniteTransition(label = "session-shared-rose").animateFloat(
+            initialValue = 0f,
+            targetValue = 1f,
+            animationSpec = infiniteRepeatable(
+                animation = tween(durationMillis = SharedRoseCycleDurationMs, easing = LinearEasing),
+                repeatMode = RepeatMode.Restart,
+            ),
+            label = "session-shared-rose-phase",
+        )
+    } else {
+        null
+    }
+
+    BackHandler(enabled = showSpeedTest || isMapOpen) {
+        if (isMapOpen) isMapOpen = false else showSpeedTest = false
+    }
 
     val unknownErrorText = stringResource(R.string.session_error_unknown)
-    val refreshError = state.errorMessage?.takeIf { state.info != null && !showSpeedTest }
+    val refreshError = state.errorMessage?.takeIf { state.info != null && !showSpeedTest && !isMapOpen }
     LaunchedEffect(refreshError, unknownErrorText) {
         val msg = refreshError ?: return@LaunchedEffect
         snackbarHostState.currentSnackbarData?.dismiss()
@@ -98,7 +148,14 @@ fun SessionContent(component: SessionComponent, modifier: Modifier = Modifier) {
         }
     }
 
-    val spinRotation = if (!showSpeedTest && state.isLoading) {
+    val onOpenMap: () -> Unit = remember {
+        {
+            isMapMounted = true
+            isMapOpen = true
+        }
+    }
+
+    val spinRotation = if (!showSpeedTest && !isMapOpen && state.isLoading) {
         rememberInfiniteTransition(label = "session-refresh-spin").animateFloat(
             initialValue = 0f,
             targetValue = 360f,
@@ -112,8 +169,16 @@ fun SessionContent(component: SessionComponent, modifier: Modifier = Modifier) {
         null
     }
 
-    Scaffold(
-        modifier = modifier.fillMaxSize(),
+    Box(
+        modifier = modifier
+            .fillMaxSize()
+            .onGloballyPositioned { coords ->
+                rootPosInRoot = coords.positionInRoot()
+                rootSize = coords.size
+            },
+    ) {
+        Scaffold(
+            modifier = Modifier.fillMaxSize(),
         snackbarHost = {
             SnackbarHost(hostState = snackbarHostState) { data -> Snackbar(snackbarData = data) }
         },
@@ -219,7 +284,16 @@ fun SessionContent(component: SessionComponent, modifier: Modifier = Modifier) {
                         onRetry = component::onRefresh,
                     )
 
-                    is CardState.Success -> InfoCard(info = target.info, onCopy = onCopy)
+                    is CardState.Success -> InfoCard(
+                        info = target.info,
+                        mapData = worldMapData,
+                        sharedRosePhase = sharedRosePhase,
+                        onMapBoundsInRootChanged = { bounds ->
+                            if (mapBoundsInRoot != bounds) mapBoundsInRoot = bounds
+                        },
+                        onCopy = onCopy,
+                        onOpenMap = onOpenMap,
+                    )
                 }
             }
 
@@ -233,6 +307,26 @@ fun SessionContent(component: SessionComponent, modifier: Modifier = Modifier) {
             SpeedTestCard(onOpen = { showSpeedTest = true })
 
             Spacer(Modifier.height(spacing.large))
+        }
+    }
+
+        if (isMapMounted) {
+            val currentInfo = state.info
+            val sourceBoundsInParent = mapBoundsInRoot?.translate(-rootPosInRoot.x, -rootPosInRoot.y)
+            SessionMapExplorer(
+                mapData = worldMapData,
+                markerLatitude = currentInfo?.latitude,
+                markerLongitude = currentInfo?.longitude,
+                isOpen = isMapOpen,
+                sourceBoundsInParent = sourceBoundsInParent,
+                parentSize = rootSize,
+                onRequestClose = { isMapOpen = false },
+                onDismissed = { isMapMounted = false },
+                precomputedRingPaths = explorerAssets.ringPaths,
+                precomputedLabelBoundsPx = explorerAssets.labelBoundsPx,
+                sharedRosePhase = sharedRosePhase,
+                modifier = Modifier.fillMaxSize(),
+            )
         }
     }
 }
