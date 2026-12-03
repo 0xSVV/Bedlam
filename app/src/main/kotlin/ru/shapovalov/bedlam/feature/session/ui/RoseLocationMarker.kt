@@ -5,6 +5,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.withTransform
+import kotlin.math.PI
 import kotlin.math.cos
 import kotlin.math.sin
 
@@ -12,14 +13,23 @@ private const val OuterPetalCount = 5
 private const val InnerFoldCount = 3
 private const val InnerCoreScale = 0.70f
 private const val FullCircleDegrees = 360f
+private const val TwoPi = (2.0 * PI).toFloat()
+private const val BreathCyclesPerRotation = 4f
+private const val OuterBreathBaseScale = 1.04f
+private const val OuterBreathAmplitude = 0.07f
+private const val MiddleBreathBaseScale = 1.00f
+private const val MiddleBreathAmplitude = 0.06f
+private const val MiddleBreathPhaseLagRad = 0.45f
 
 /**
  * Pre-built vector geometry for Bedlam's simplified geometric rose map marker.
  *
- * Splits the rose into two concentric paths around `(0, 0)`:
- * - [outerPetalsPath]: 5-fold outer rose petals (spins clockwise).
- * - [innerBudPath]: 3-fold inner crescent swirls + compact curved center core rotating together
- *   counter-clockwise so the inner core stays aligned with the middle-layer gaps.
+ * Splits the rose into three concentric paths around `(0, 0)`:
+ * - [outerPetalsPath]: 5-fold outer rose petals (spins clockwise and gently blooms).
+ * - [middlePetalsPath]: 3-fold second-layer crescent swirls (spins counter-clockwise and blooms
+ *   with a subtle phase lag behind the outer layer).
+ * - [innerCorePath]: compact curved center core rotating counter-clockwise in lockstep with the
+ *   middle layer so it stays aligned with the second-layer gaps.
  *
  * Constructed once inside `drawWithCache` so animation frames perform zero allocations and zero
  * offscreen `saveLayer` calls.
@@ -28,15 +38,17 @@ internal class RoseMarkerResources(
     outerRadiusPx: Float,
 ) {
     val outerPetalsPath: Path = buildOuterPetalsPath(outerRadiusPx)
-    val innerBudPath: Path = buildInnerBudPath(outerRadiusPx)
+    val middlePetalsPath: Path = buildMiddlePetalsPath(outerRadiusPx)
+    val innerCorePath: Path = buildInnerCorePath(outerRadiusPx)
 }
 
 /**
  * Draws the geometric rose marker centered directly on [center].
  *
- * When [phase] is non-null (`0f..1f`), the outer 5-petal layer rotates clockwise while the middle
- * 3-swirl layer and inner center core rotate together counter-clockwise. When [phase] is `null`
- * (reduced motion or preview), a static resting rose is rendered.
+ * When [phase] is non-null (`0f..1f`), the outer 5-petal layer rotates clockwise while the second
+ * 3-swirl layer and inner center core rotate together counter-clockwise, and both petal layers
+ * smoothly expand and contract in a calm breathing rhythm. When [phase] is `null` (reduced motion
+ * or preview), a static resting rose is rendered.
  */
 internal fun DrawScope.drawRoseLocationMarker(
     center: Offset,
@@ -44,12 +56,27 @@ internal fun DrawScope.drawRoseLocationMarker(
     color: Color,
     phase: Float?,
 ) {
-    val outerRotation = if (phase != null) phase * FullCircleDegrees else 0f
-    val innerRotation = if (phase != null) -phase * FullCircleDegrees else 0f
+    val outerRotation: Float
+    val innerRotation: Float
+    val outerScale: Float
+    val middleScale: Float
+    if (phase != null) {
+        outerRotation = phase * FullCircleDegrees
+        innerRotation = -phase * FullCircleDegrees
+        val breathAngle = phase * BreathCyclesPerRotation * TwoPi
+        outerScale = OuterBreathBaseScale - OuterBreathAmplitude * cos(breathAngle)
+        middleScale = MiddleBreathBaseScale - MiddleBreathAmplitude * cos(breathAngle - MiddleBreathPhaseLagRad)
+    } else {
+        outerRotation = 0f
+        innerRotation = 0f
+        outerScale = 1f
+        middleScale = 1f
+    }
 
     withTransform({
         translate(left = center.x, top = center.y)
         rotate(degrees = outerRotation, pivot = Offset.Zero)
+        scale(scaleX = outerScale, scaleY = outerScale, pivot = Offset.Zero)
     }) {
         drawPath(path = resources.outerPetalsPath, color = color)
     }
@@ -57,8 +84,16 @@ internal fun DrawScope.drawRoseLocationMarker(
     withTransform({
         translate(left = center.x, top = center.y)
         rotate(degrees = innerRotation, pivot = Offset.Zero)
+        scale(scaleX = middleScale, scaleY = middleScale, pivot = Offset.Zero)
     }) {
-        drawPath(path = resources.innerBudPath, color = color)
+        drawPath(path = resources.middlePetalsPath, color = color)
+    }
+
+    withTransform({
+        translate(left = center.x, top = center.y)
+        rotate(degrees = innerRotation, pivot = Offset.Zero)
+    }) {
+        drawPath(path = resources.innerCorePath, color = color)
     }
 }
 
@@ -66,8 +101,11 @@ private fun buildOuterPetalsPath(radius: Float): Path = Path().apply {
     addRotatedShape(radius = radius, count = OuterPetalCount, cubics = OuterPetalCubics)
 }
 
-private fun buildInnerBudPath(radius: Float): Path = Path().apply {
+private fun buildMiddlePetalsPath(radius: Float): Path = Path().apply {
     addRotatedShape(radius = radius, count = InnerFoldCount, cubics = MiddleSwirlCubics)
+}
+
+private fun buildInnerCorePath(radius: Float): Path = Path().apply {
     addInnerCore(radius * InnerCoreScale)
 }
 

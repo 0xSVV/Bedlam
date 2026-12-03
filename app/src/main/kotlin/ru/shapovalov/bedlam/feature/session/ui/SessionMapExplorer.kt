@@ -1048,7 +1048,7 @@ internal fun SessionMapExplorer(
                                 val phase = rosePhase?.value
                                 for (copy in copyOffsets) {
                                     val markerX = translateX + (markerPoint.x + copy) * scale
-                                    if (markerX in -32f..(w + 32f) && markerY in -32f..(h + 32f)) {
+                                    if (markerX in -48f..(w + 48f) && markerY in -48f..(h + 48f)) {
                                         drawRoseLocationMarker(
                                             center = Offset(markerX, markerY),
                                             resources = roseResources,
