@@ -10,6 +10,7 @@ class SessionComponent(
     componentContext: ComponentContext,
     storeFactory: SessionStoreFactory,
     private val onBack: OnBack,
+    private val onOpenSpeedTest: OnOpenSpeedTest,
 ) : ComponentContext by componentContext {
 
     private val store = instanceKeeper.getStore { storeFactory.create() }
@@ -19,8 +20,13 @@ class SessionComponent(
 
     fun onRefresh() = store.accept(SessionStore.Intent.Refresh)
     fun onBackPressed() = onBack.invoke()
+    fun onOpenSpeedTest() = onOpenSpeedTest.invoke()
 
     fun interface OnBack {
+        fun invoke()
+    }
+
+    fun interface OnOpenSpeedTest {
         fun invoke()
     }
 }

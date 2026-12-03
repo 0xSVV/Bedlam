@@ -72,6 +72,29 @@ class DashboardContainerComponentTest {
     }
 
     @Test
+    fun `opening the speed test pushes it over the session and back returns to the same session`() = runTest {
+        val graph = TestGraph()
+        withComponentContext { lifecycle, context ->
+            val container = graph.container(context)
+            lifecycle.resume()
+            container.home().onOpenSession()
+            val session = assertInstanceOf(Child.Session::class.java, container.activeChild()).component
+
+            session.onOpenSpeedTest()
+
+            val speedTest = assertInstanceOf(Child.SpeedTest::class.java, container.activeChild())
+            assertEquals(3, container.childStack.value.items.size)
+
+            speedTest.onBack()
+            speedTest.onBack()
+
+            val returnedSession = assertInstanceOf(Child.Session::class.java, container.activeChild()).component
+            assertSame(session, returnedSession)
+            assertEquals(2, container.childStack.value.items.size)
+        }
+    }
+
+    @Test
     fun `opening a profile pushes its editor for that profile`() = runTest {
         val graph = TestGraph()
         val profile = testProfile("p1", name = "Home")

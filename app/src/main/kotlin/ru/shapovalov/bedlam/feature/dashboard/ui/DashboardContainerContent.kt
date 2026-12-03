@@ -12,6 +12,7 @@ import ru.shapovalov.bedlam.feature.dashboard.presentation.DashboardContainerCom
 import ru.shapovalov.bedlam.feature.dashboard.presentation.DashboardContainerComponent.Child
 import ru.shapovalov.bedlam.feature.profileconfig.ui.ProfileConfigContent
 import ru.shapovalov.bedlam.feature.session.ui.SessionContent
+import ru.shapovalov.bedlam.feature.session.ui.SpeedTestScreen
 
 @OptIn(ExperimentalDecomposeApi::class)
 @Composable
@@ -32,6 +33,7 @@ fun DashboardContainerContent(
         when (val child = created.instance) {
             is Child.Root -> rootChrome { DashboardContent(child.component) }
             is Child.Session -> SessionContent(child.component)
+            is Child.SpeedTest -> SpeedTestScreen(onBack = child.onBack)
             is Child.ProfileConfig -> ProfileConfigContent(child.component)
         }
     }

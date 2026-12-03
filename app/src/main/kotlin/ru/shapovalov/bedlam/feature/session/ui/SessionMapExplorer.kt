@@ -92,6 +92,7 @@ import androidx.compose.ui.text.font.FontSynthesis
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.unit.Density
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.LayoutDirection
@@ -1071,7 +1072,7 @@ internal fun SessionMapExplorer(
                 },
         ) {
             // Top-left floating back button.
-            MapFloatingCircleButton(
+            SessionFloatingCircleButton(
                 onClick = onRequestClose,
                 iconRes = R.drawable.ic_arrow_back,
                 contentDescription = stringResource(R.string.action_back),
@@ -1094,7 +1095,7 @@ internal fun SessionMapExplorer(
 
             // Bottom-right recenter button: flies smoothly to the marker at maximum zoom.
             if (markerPoint != null) {
-                MapFloatingCircleButton(
+                SessionFloatingCircleButton(
                     onClick = {
                         camera.animateTo(
                             MapCameraSnapshot(
@@ -1118,12 +1119,13 @@ internal fun SessionMapExplorer(
 }
 
 @Composable
-private fun MapFloatingCircleButton(
+internal fun SessionFloatingCircleButton(
     onClick: () -> Unit,
     iconRes: Int,
     contentDescription: String,
     modifier: Modifier = Modifier,
     enabled: Boolean = true,
+    shadowElevation: Dp = 0.dp,
 ) {
     val colorScheme = MaterialTheme.colorScheme
     Surface(
@@ -1133,6 +1135,7 @@ private fun MapFloatingCircleButton(
         shape = CircleShape,
         color = colorScheme.surfaceContainerLow.copy(alpha = 0.92f),
         tonalElevation = 2.dp,
+        shadowElevation = shadowElevation,
     ) {
         Box(contentAlignment = Alignment.Center) {
             Icon(
@@ -1166,7 +1169,7 @@ private fun SessionMapZoomButtons(
         verticalArrangement = Arrangement.spacedBy(12.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
-        MapFloatingCircleButton(
+        SessionFloatingCircleButton(
             onClick = {
                 val mid = Offset(camera.canvasSize.width / 2f, camera.canvasSize.height / 2f)
                 camera.animateZoomAround(factor = 1.6f, focalPoint = mid)
@@ -1176,7 +1179,7 @@ private fun SessionMapZoomButtons(
             enabled = enabled && canZoomIn,
         )
 
-        MapFloatingCircleButton(
+        SessionFloatingCircleButton(
             onClick = {
                 val mid = Offset(camera.canvasSize.width / 2f, camera.canvasSize.height / 2f)
                 camera.animateZoomAround(factor = 1f / 1.6f, focalPoint = mid)

@@ -10,5 +10,6 @@ class SessionComponentFactory(
     fun create(
         componentContext: ComponentContext,
         onBack: SessionComponent.OnBack,
-    ): SessionComponent = SessionComponent(componentContext, storeFactory, onBack)
+        onOpenSpeedTest: SessionComponent.OnOpenSpeedTest,
+    ): SessionComponent = SessionComponent(componentContext, storeFactory, onBack, onOpenSpeedTest)
 }

@@ -6,6 +6,7 @@ import com.arkivanov.decompose.router.stack.StackNavigation
 import com.arkivanov.decompose.router.stack.childStack
 import com.arkivanov.decompose.router.stack.pop
 import com.arkivanov.decompose.router.stack.popTo
+import com.arkivanov.decompose.router.stack.popWhile
 import com.arkivanov.decompose.router.stack.pushNew
 import com.arkivanov.decompose.value.Value
 import kotlinx.serialization.Serializable
@@ -44,7 +45,15 @@ class DashboardContainerComponent(
                 )
 
                 Config.Session -> Child.Session(
-                    sessionFactory.create(ctx, SessionComponent.OnBack { navigation.pop() })
+                    sessionFactory.create(
+                        ctx,
+                        SessionComponent.OnBack { navigation.pop() },
+                        SessionComponent.OnOpenSpeedTest { navigation.pushNew(Config.SpeedTest) },
+                    )
+                )
+
+                Config.SpeedTest -> Child.SpeedTest(
+                    onBack = { navigation.popWhile { it is Config.SpeedTest } },
                 )
 
                 is Config.ProfileConfig -> Child.ProfileConfig(
@@ -70,6 +79,7 @@ class DashboardContainerComponent(
     sealed interface Child {
         data class Root(val component: DashboardComponent) : Child
         data class Session(val component: SessionComponent) : Child
+        data class SpeedTest(val onBack: () -> Unit) : Child
         data class ProfileConfig(val component: ProfileConfigComponent) : Child
     }
 
@@ -88,6 +98,9 @@ class DashboardContainerComponent(
 
         @Serializable
         data object Session : Config
+
+        @Serializable
+        data object SpeedTest : Config
 
         @Serializable
         data class ProfileConfig(val profileId: String) : Config

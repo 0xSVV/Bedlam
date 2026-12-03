@@ -40,7 +40,6 @@ import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
@@ -85,10 +84,8 @@ fun SessionContent(component: SessionComponent, modifier: Modifier = Modifier) {
     val resources = LocalResources.current
     val scope = rememberCoroutineScope()
     val snackbarHostState = remember { SnackbarHostState() }
-    var showSpeedTest by rememberSaveable { mutableStateOf(false) }
     var isMapOpen by rememberSaveable { mutableStateOf(false) }
     var isMapMounted by rememberSaveable { mutableStateOf(isMapOpen) }
-    var speedTestReloadToken by remember { mutableIntStateOf(0) }
     val worldMapData by produceState<WorldMapData?>(initialValue = null, context) {
         value = WorldMapAssetLoader.load(context.assets)
     }
@@ -120,12 +117,12 @@ fun SessionContent(component: SessionComponent, modifier: Modifier = Modifier) {
         null
     }
 
-    BackHandler(enabled = showSpeedTest || isMapOpen) {
-        if (isMapOpen) isMapOpen = false else showSpeedTest = false
+    BackHandler(enabled = isMapOpen) {
+        isMapOpen = false
     }
 
     val unknownErrorText = stringResource(R.string.session_error_unknown)
-    val refreshError = state.errorMessage?.takeIf { state.info != null && !showSpeedTest && !isMapOpen }
+    val refreshError = state.errorMessage?.takeIf { state.info != null && !isMapOpen }
     LaunchedEffect(refreshError, unknownErrorText) {
         val msg = refreshError ?: return@LaunchedEffect
         snackbarHostState.currentSnackbarData?.dismiss()
@@ -155,7 +152,7 @@ fun SessionContent(component: SessionComponent, modifier: Modifier = Modifier) {
         }
     }
 
-    val spinRotation = if (!showSpeedTest && !isMapOpen && state.isLoading) {
+    val spinRotation = if (!isMapOpen && state.isLoading) {
         rememberInfiniteTransition(label = "session-refresh-spin").animateFloat(
             initialValue = 0f,
             targetValue = 360f,
@@ -186,16 +183,12 @@ fun SessionContent(component: SessionComponent, modifier: Modifier = Modifier) {
             TopAppBar(
                 title = {
                     Text(
-                        stringResource(if (showSpeedTest) R.string.session_speed_test_title else R.string.session_title),
+                        stringResource(R.string.session_title),
                         style = MaterialTheme.typography.titleLargeEmphasized,
                     )
                 },
                 navigationIcon = {
-                    IconButton(
-                        onClick = {
-                            if (showSpeedTest) showSpeedTest = false else component.onBackPressed()
-                        },
-                    ) {
+                    IconButton(onClick = component::onBackPressed) {
                         Icon(
                             painterResource(R.drawable.ic_arrow_back),
                             contentDescription = stringResource(R.string.action_back),
@@ -203,38 +196,19 @@ fun SessionContent(component: SessionComponent, modifier: Modifier = Modifier) {
                     }
                 },
                 actions = {
-                    if (showSpeedTest) {
-                        IconButton(onClick = { speedTestReloadToken++ }) {
-                            Icon(
-                                painterResource(R.drawable.ic_refresh),
-                                contentDescription = stringResource(R.string.session_action_refresh_cd),
-                            )
-                        }
-                    } else {
-                        IconButton(onClick = component::onRefresh, enabled = !state.isLoading) {
-                            Icon(
-                                painterResource(R.drawable.ic_refresh),
-                                contentDescription = stringResource(R.string.session_action_refresh_cd),
-                                modifier = Modifier.graphicsLayer {
-                                    rotationZ = spinRotation?.value ?: 0f
-                                },
-                            )
-                        }
+                    IconButton(onClick = component::onRefresh, enabled = !state.isLoading) {
+                        Icon(
+                            painterResource(R.drawable.ic_refresh),
+                            contentDescription = stringResource(R.string.session_action_refresh_cd),
+                            modifier = Modifier.graphicsLayer {
+                                rotationZ = spinRotation?.value ?: 0f
+                            },
+                        )
                     }
                 },
             )
         },
     ) { padding ->
-        if (showSpeedTest) {
-            SpeedTestWebView(
-                reloadToken = speedTestReloadToken,
-                modifier = Modifier
-                    .fillMaxSize()
-                    .padding(padding),
-            )
-            return@Scaffold
-        }
-
         Column(
             modifier = Modifier
                 .fillMaxSize()
@@ -304,7 +278,7 @@ fun SessionContent(component: SessionComponent, modifier: Modifier = Modifier) {
                 modifier = Modifier.padding(horizontal = spacing.small),
             )
 
-            SpeedTestCard(onOpen = { showSpeedTest = true })
+            SpeedTestCard(onOpen = component::onOpenSpeedTest)
 
             Spacer(Modifier.height(spacing.large))
         }
