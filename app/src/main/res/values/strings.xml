@@ -106,21 +106,38 @@
         <item quantity="other">Imported %1$d profiles</item>
     </plurals>
 
+    <string name="settings_section_tunnel">Tunnel</string>
+    <string name="settings_section_system">System</string>
+    <string name="settings_section_app">App</string>
+
     <string name="settings_about_title">About</string>
     <string name="settings_about_subtitle">Version %1$s · GitHub · License · README</string>
     <string name="settings_about_version_app">App %1$s</string>
     <string name="settings_about_version_hysteria">Hysteria %1$s</string>
-    <string name="settings_about_copy_versions">Copy versions</string>
-    <string name="settings_about_copied">Versions copied</string>
     <string name="settings_about_github_title">GitHub</string>
     <string name="settings_about_github_subtitle">github.com/0xSVV/Bedlam</string>
     <string name="settings_about_license_title">License</string>
     <string name="settings_about_license_subtitle">GPL-3.0-or-later</string>
     <string name="settings_apps_title">Apps to proxy</string>
-    <string name="settings_apps_subtitle">Choose which apps route through the tunnel</string>
+    <string name="settings_apps_summary_allowlist_empty">Only selected apps · None</string>
+    <string name="settings_apps_summary_blocklist_empty">Exclude selected apps · None</string>
+    <plurals name="settings_apps_summary_allowlist">
+        <item quantity="one">Only %1$d app</item>
+        <item quantity="other">Only %1$d apps</item>
+    </plurals>
+    <plurals name="settings_apps_summary_blocklist">
+        <item quantity="one">Excluding %1$d app</item>
+        <item quantity="other">Excluding %1$d apps</item>
+    </plurals>
 
     <string name="settings_routing_title">Routing</string>
-    <string name="settings_routing_subtitle">LAN bypass, IPv6, DNS, direct routes by IP/ASN/domain</string>
+    <string name="settings_routing_summary_lan_bypass">LAN bypass</string>
+    <string name="settings_routing_summary_dns">%1$s DNS</string>
+    <string name="settings_routing_dns_adguard">AdGuard</string>
+    <plurals name="settings_routing_summary_direct_rules">
+        <item quantity="one">%1$d direct rule</item>
+        <item quantity="other">%1$d direct rules</item>
+    </plurals>
 
     <string name="settings_quick_tile_title">Quick settings tile</string>
     <string name="settings_quick_tile_subtitle_disabled">Tap to add a system shade toggle</string>
@@ -133,34 +150,33 @@
     <string name="settings_updates_subtitle_up_to_date">You have the latest version</string>
     <string name="settings_updates_subtitle_available">Version %1$s is available</string>
     <string name="settings_updates_subtitle_failed">Could not check for updates. Tap to try again</string>
+    <string name="settings_updates_badge">v%1$s</string>
 
     <string name="settings_reliability_title">Keep VPN alive</string>
     <string name="settings_reliability_subtitle_action">%1$s needs a reliability check</string>
     <string name="settings_reliability_subtitle_ok">%1$s looks good</string>
-    <string name="settings_reliability_risk_low">Looks good</string>
-    <string name="settings_reliability_risk_medium">Check recommended</string>
-    <string name="settings_reliability_risk_high">Action needed</string>
-    <string name="settings_reliability_hero_confirmed_title">Reliability checklist completed</string>
-    <string name="settings_reliability_hero_confirmed_body">Bedlam will remember this until the phone software changes. If %1$s resets battery settings after an update, this page will ask you to review it again</string>
-    <string name="settings_reliability_hero_high_title">This phone may stop Bedlam</string>
-    <string name="settings_reliability_hero_high_body">%1$s can apply extra battery rules beyond Android battery optimization. Review the checklist before relying on the tunnel with the screen off</string>
-    <string name="settings_reliability_hero_medium_title">A reliability check is recommended</string>
-    <string name="settings_reliability_hero_medium_body">%1$s may limit long-running background apps on some firmware builds. These settings make the tunnel less likely to be stopped</string>
-    <string name="settings_reliability_hero_low_title">This device looks normal</string>
-    <string name="settings_reliability_hero_low_body">%1$s is not known to need aggressive vendor workarounds. You can still enable Always-on VPN for easier recovery after reboots</string>
+    <string name="settings_reliability_badge_action">Action</string>
+    <string name="settings_reliability_badge_check">Check</string>
+    <string name="settings_reliability_hero_confirmed_title">Checklist completed</string>
+    <string name="settings_reliability_hero_confirmed_body">Saved for this %1$s build. You\'ll only be asked again after a system update</string>
+    <string name="settings_reliability_hero_high_title">%1$s may stop Bedlam</string>
+    <string name="settings_reliability_hero_high_body">Review the steps below so the tunnel stays up with the screen off</string>
+    <string name="settings_reliability_hero_medium_title">Quick check recommended</string>
+    <string name="settings_reliability_hero_medium_body">%1$s can limit background apps. Check the items below to prevent drops</string>
+    <string name="settings_reliability_hero_low_title">All set</string>
+    <string name="settings_reliability_hero_low_body">%1$s doesn\'t need extra battery tweaks. Enable Always-on VPN for automatic restart after reboots</string>
     <string name="settings_reliability_checklist_title">Checklist</string>
-    <string name="settings_reliability_checklist_body">These are the settings that matter for a foreground VPN service. Some can be opened directly; vendor battery pages still need a manual tap</string>
-    <string name="settings_reliability_check_battery_title">Android battery optimization</string>
-    <string name="settings_reliability_check_battery_body">Allows Bedlam to keep network access and its wake lock during Doze</string>
-    <string name="settings_reliability_check_vendor_title">Vendor background activity</string>
-    <string name="settings_reliability_check_vendor_body_risky">%1$s has an extra app battery policy that can stop VPNs even after Android battery optimization is allowed</string>
-    <string name="settings_reliability_check_vendor_body_normal">%1$s usually does not need an extra vendor-specific battery setting for a foreground VPN</string>
-    <string name="settings_reliability_check_restricted_title">Android background restriction</string>
-    <string name="settings_reliability_check_restricted_body">Current standby bucket: %1$s. Restricted apps may lose background work even when a service is visible</string>
+    <string name="settings_reliability_check_battery_title">Battery optimization</string>
+    <string name="settings_reliability_check_battery_body">stays active with screen off</string>
+    <string name="settings_reliability_check_vendor_title">Vendor battery policy</string>
+    <string name="settings_reliability_check_vendor_body_risky">extra %1$s rule can stop VPNs</string>
+    <string name="settings_reliability_check_vendor_body_normal">no extra tweaks on %1$s</string>
+    <string name="settings_reliability_check_restricted_title">Background access</string>
+    <string name="settings_reliability_check_restricted_body">standby bucket: %1$s</string>
     <string name="settings_reliability_check_notifications_title">VPN notification</string>
-    <string name="settings_reliability_check_notifications_body">Android requires Bedlam to keep a visible notification while the tunnel is active</string>
+    <string name="settings_reliability_check_notifications_body">required to keep tunnel running</string>
     <string name="settings_reliability_check_always_on_title">Always-on VPN</string>
-    <string name="settings_reliability_check_always_on_body">Lets Android restart Bedlam after boot or system restarts. Enable lockdown only if you want all traffic blocked until the tunnel is up</string>
+    <string name="settings_reliability_check_always_on_body">restarts after reboot; optional lockdown</string>
     <string name="settings_reliability_status_unrestricted">Unrestricted</string>
     <string name="settings_reliability_status_needs_action">Needs action</string>
     <string name="settings_reliability_status_not_needed">Not needed</string>
@@ -181,24 +197,24 @@
     <string name="settings_reliability_bucket_restricted">Restricted</string>
     <string name="settings_reliability_bucket_exempted">Exempted</string>
     <string name="settings_reliability_bucket_unknown">Unknown</string>
-    <string name="settings_reliability_action_allow">Allow battery optimization exception</string>
-    <string name="settings_reliability_action_app_info">Open Bedlam app info</string>
-    <string name="settings_reliability_action_notifications">Open notification settings</string>
-    <string name="settings_reliability_action_vpn_settings">Open VPN settings</string>
-    <string name="settings_reliability_action_vendor_manager">Open battery/autostart manager</string>
-    <string name="settings_reliability_action_mark_done">I changed these settings</string>
+    <string name="settings_reliability_action_allow">Allow unrestricted battery</string>
+    <string name="settings_reliability_action_app_info">Open app info</string>
+    <string name="settings_reliability_action_notifications">Notification settings</string>
+    <string name="settings_reliability_action_vpn_settings">VPN settings</string>
+    <string name="settings_reliability_action_vendor_manager">Battery manager</string>
+    <string name="settings_reliability_action_mark_done">Mark as done</string>
     <string name="settings_reliability_action_marked_done">Marked as done</string>
     <string name="settings_reliability_vendor_title">%1$s steps</string>
-    <string name="settings_reliability_vendor_body_oneplus">On OxygenOS, start with App info -> Battery usage, then also check Sleep standby optimization, Deep optimization, and Recents lock if the tunnel still stops</string>
-    <string name="settings_reliability_vendor_body_coloros">ColorOS and realme UI often split this into background activity, foreground activity, autostart, and Recents lock. Enable every one that is visible</string>
-    <string name="settings_reliability_vendor_body_xiaomi">MIUI and HyperOS often require both No restrictions and Autostart. Some builds also stop apps that are not locked in Recents</string>
-    <string name="settings_reliability_vendor_body_huawei">EMUI and MagicOS usually require manual app launch management. Enable every launch/background toggle for Bedlam</string>
-    <string name="settings_reliability_vendor_body_vivo">vivo and iQOO firmware commonly separates autostart from background power use. Bedlam needs both allowed</string>
-    <string name="settings_reliability_vendor_body_generic_aggressive">This vendor sometimes adds extra battery managers. Look for background activity, autostart, protected apps, or battery saver for Bedlam</string>
-    <string name="settings_reliability_vendor_body_samsung">Samsung is usually fine for foreground VPNs. Only use these steps if the phone starts sleeping Bedlam</string>
-    <string name="settings_reliability_vendor_body_normal">No special vendor setting was detected. Keep Android battery optimization allowed and use Always-on VPN if you want automatic restart</string>
-    <string name="settings_reliability_explain_title">Why Bedlam cannot do this automatically</string>
-    <string name="settings_reliability_explain_body">Android lets Bedlam request the standard battery exception, but many vendors add private battery managers with no public API. Bedlam can open nearby settings and explain the path; only you can approve the vendor-specific switch</string>
+    <string name="settings_reliability_vendor_body_oneplus">Start in App info → Battery usage, then disable Sleep standby or Deep optimization if needed</string>
+    <string name="settings_reliability_vendor_body_coloros">Enable background activity, auto-launch, and Recents lock where available</string>
+    <string name="settings_reliability_vendor_body_xiaomi">Set Battery saver to No restrictions and enable Autostart</string>
+    <string name="settings_reliability_vendor_body_huawei">Switch App launch to manual and allow all background toggles for Bedlam</string>
+    <string name="settings_reliability_vendor_body_vivo">Allow both Autostart and unrestricted background power usage</string>
+    <string name="settings_reliability_vendor_body_generic_aggressive">Allow background activity, autostart, and unrestricted battery for Bedlam</string>
+    <string name="settings_reliability_vendor_body_samsung">Only needed if Samsung starts putting Bedlam to sleep</string>
+    <string name="settings_reliability_vendor_body_normal">No vendor-specific tweaks needed. Keep battery unrestricted and notifications allowed</string>
+    <string name="settings_reliability_explain_title">Why manual steps?</string>
+    <string name="settings_reliability_explain_body">Android doesn\'t expose vendor battery managers to apps, so those switches must be changed in system settings</string>
 
     <string-array name="settings_reliability_steps_oneplus">
         <item>Open Bedlam app info</item>
@@ -255,29 +271,36 @@
     <string name="action_done">Done</string>
 
     <string name="routing_title">Routing</string>
+    <string name="routing_tab_routes">Routes</string>
+    <string name="routing_tab_dns">DNS</string>
+    <string name="routing_tab_advanced">Advanced</string>
 
     <string name="routing_bypass_lan_title">Bypass LAN</string>
-    <string name="routing_bypass_lan_subtitle">RFC1918, link-local and multicast skip the tunnel</string>
+    <string name="routing_bypass_lan_subtitle">Local Wi-Fi devices and your router skip the tunnel</string>
 
     <string name="routing_ipv6_title">IPv6</string>
-    <string name="routing_ipv6_enabled">Enabled</string>
+    <string name="routing_ipv6_enabled">Tunnel</string>
     <string name="routing_ipv6_disabled">Disabled</string>
-    <string name="routing_ipv6_bypass_only">Bypass-only</string>
-    <string name="routing_ipv6_direct_dns_hint">IPv6 lookups use Direct DNS outside the tunnel. Choose DNS over TLS or HTTPS there to hide these queries from your network.</string>
+    <string name="routing_ipv6_bypass_only">Direct</string>
+    <string name="routing_ipv6_enabled_hint">IPv6 traffic is routed through the VPN tunnel</string>
+    <string name="routing_ipv6_disabled_hint">IPv6 is blocked so traffic cannot leak outside the tunnel</string>
+    <string name="routing_ipv6_direct_dns_hint">IPv6 skips the tunnel and uses Direct DNS. Choose DNS over TLS or HTTPS on the DNS tab to encrypt these queries</string>
 
     <string name="routing_mtu_label">MTU</string>
+    <string name="routing_mtu_preset_auto">Auto</string>
     <string name="routing_mtu_auto_placeholder">Auto (%1$d)</string>
     <string name="routing_mtu_auto_suffix">auto</string>
-    <string name="routing_mtu_auto_hint" tools:ignore="PluralsCandidate">Auto uses %1$d bytes</string>
-    <string name="routing_mtu_hint">The largest packet that the tunnel interface accepts</string>
+    <string name="routing_mtu_hint">Maximum packet size accepted by the tunnel interface</string>
     <string name="routing_mtu_range_error" tools:ignore="PluralsCandidate">The MTU must be from %1$d to %2$d bytes</string>
-    <string name="routing_remote_dns_title">Remote DNS</string>
+    <string name="routing_remote_dns_title">Tunnel DNS</string>
+    <string name="routing_remote_dns_subtitle">Resolves domains inside the VPN tunnel</string>
     <string name="routing_dns_provider_title">Provider</string>
     <string name="routing_dns_system">System</string>
     <string name="routing_dns_cloudflare">Cloudflare</string>
     <string name="routing_dns_google">Google</string>
     <string name="routing_dns_opendns">OpenDNS</string>
     <string name="routing_dns_adguard">AdGuard (ad and tracker blocking)</string>
+    <string name="routing_dns_adguard_short">AdGuard</string>
     <string name="routing_dns_custom">Custom</string>
     <string name="routing_dns_system_warning">Uses your network\'s resolvers, queried through the tunnel — your carrier or ISP resolver still sees every lookup</string>
     <string name="routing_dns_custom_label">DNS servers</string>
@@ -300,23 +323,34 @@
     <string name="routing_dns_transport_http3">DNS over HTTP/3</string>
     <string name="routing_dns_transport_system_hint">System resolvers speak plain DNS — UDP or TCP only</string>
     <string name="routing_direct_dns_title">Direct DNS</string>
-    <string name="routing_direct_dns_hint">Used outside the tunnel to reach the server and resolve direct routes. DNS over TLS or HTTPS encrypts these queries. Save to apply changes.</string>
+    <string name="routing_direct_dns_hint">Resolves direct routes and connects to your server outside the tunnel</string>
     <string name="routing_direct_dns_bootstrap_label">Bootstrap IP addresses</string>
-    <string name="routing_direct_dns_bootstrap_hint">One line per hostname: hostname=IP, IP. These addresses reach your DNS server before DNS works; its certificate is still verified.</string>
-    <string name="routing_direct_dns_invalid">Enter valid DNS servers and bootstrap IP addresses for each encrypted server hostname.</string>
+    <string name="routing_direct_dns_bootstrap_needed">Needed for %1$s — format: hostname=IP, IP</string>
+    <string name="routing_direct_dns_error_empty">Enter at least one DNS server</string>
+    <string name="routing_direct_dns_error_server">Invalid DNS server: %1$s</string>
+    <string name="routing_direct_dns_error_bootstrap_format">Use one entry per line: hostname=IP, IP</string>
+    <string name="routing_direct_dns_error_bootstrap_duplicate">Duplicate bootstrap entry for %1$s</string>
+    <string name="routing_direct_dns_error_bootstrap_missing">Add a bootstrap IP for %1$s</string>
+    <string name="routing_direct_dns_error_bootstrap_ip">Invalid IP address for %1$s: %2$s</string>
     <string name="routing_dns_cache_title">Cache DNS responses</string>
     <string name="routing_dns_cache_hint">Reuse Bedlam DNS answers when enabled. Does not control Android, browser, or resolver caches</string>
 
     <string name="routing_sources_title">Direct routes</string>
-    <string name="routing_sources_hint">CIDRs, ASNs, or domains that skip the tunnel. ASNs are re-resolved daily</string>
-    <string name="routing_sources_empty">No direct routes yet. Add an IP/ASN/domain or pick a preset</string>
+    <string name="routing_sources_title_count">Direct routes (%1$d)</string>
+    <string name="routing_sources_hint">IPs, ASNs, or domains that skip the tunnel. ASNs refresh daily</string>
+    <string name="routing_sources_empty_title">No direct routes yet</string>
+    <string name="routing_sources_empty">Skip the tunnel for specific IPs, ASNs, or domains, or pick a curated preset</string>
+    <string name="routing_sources_add_action">Add route</string>
     <string name="routing_sources_add_cd">Add source</string>
     <string name="routing_sources_delete_cd">Delete source</string>
     <string name="routing_sources_add_title">Add direct route</string>
     <string name="routing_sources_add_value_label">Value</string>
     <string name="routing_sources_add_comment_label">Comment</string>
+    <string name="routing_sources_add_invalid_cidr">Enter a CIDR range like 10.0.0.0/8</string>
+    <string name="routing_sources_add_invalid_asn">Enter an ASN like AS13335</string>
+    <string name="routing_sources_add_invalid_domain">Enter a domain like example.com</string>
     <string name="routing_refresh_cd">Refresh all sources</string>
-    <string name="routing_presets_chip">Add preset…</string>
+    <string name="routing_presets_chip">Presets</string>
     <string name="routing_presets_title">Curated presets</string>
     <string name="routing_preset_asn_count">%1$d ASNs</string>
     <string name="routing_preset_partial" tools:ignore="PluralsCandidate">%1$d of %2$d already added — tap to add the rest</string>
@@ -349,6 +383,12 @@
     <string name="app_selection_search_hint">Search apps</string>
     <string name="app_selection_search_cd">Search</string>
     <string name="app_selection_clear_search_cd">Clear search</string>
+    <string name="app_selection_apps_section">Installed apps</string>
+    <plurals name="app_selection_apps_section_selected">
+        <item quantity="one">Installed apps · %1$d selected</item>
+        <item quantity="other">Installed apps · %1$d selected</item>
+    </plurals>
+    <string name="app_selection_action_clear">Clear</string>
 
     <string name="app_filter_mode_all">All apps</string>
     <string name="app_filter_mode_allowlist">Only selected apps</string>

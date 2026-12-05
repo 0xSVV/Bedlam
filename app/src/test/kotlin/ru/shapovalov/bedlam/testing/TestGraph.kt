@@ -10,6 +10,7 @@ import ru.shapovalov.bedlam.core.appfilter.data.AppIconLoader
 import ru.shapovalov.bedlam.core.appfilter.domain.usecase.GetInstalledAppsUseCase
 import ru.shapovalov.bedlam.core.appfilter.domain.usecase.ObserveAppFilterUseCase
 import ru.shapovalov.bedlam.core.appfilter.domain.usecase.SetAppFilterModeUseCase
+import ru.shapovalov.bedlam.core.appfilter.domain.usecase.SetAppFilterPackagesUseCase
 import ru.shapovalov.bedlam.core.appfilter.domain.usecase.ToggleAppFilterPackageUseCase
 import ru.shapovalov.bedlam.core.latency.PingProfileUseCase
 import ru.shapovalov.bedlam.core.profile.domain.usecase.DeleteProfileUseCase
@@ -80,6 +81,7 @@ class TestGraph(
             GetInstalledAppsUseCase(installedApps),
             SetAppFilterModeUseCase(appFilter),
             ToggleAppFilterPackageUseCase(appFilter),
+            SetAppFilterPackagesUseCase(appFilter),
         ),
         AppIconLoader(android),
     )
@@ -103,6 +105,8 @@ class TestGraph(
             tile,
             ObserveAvailableVersionUseCase(updates),
             FetchUpdateUseCase(updates),
+            ObserveAppFilterUseCase(appFilter),
+            routing,
         ),
     )
 

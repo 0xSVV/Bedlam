@@ -6,6 +6,7 @@ import me.tatarka.inject.annotations.Inject
 import ru.shapovalov.bedlam.core.appfilter.domain.usecase.GetInstalledAppsUseCase
 import ru.shapovalov.bedlam.core.appfilter.domain.usecase.ObserveAppFilterUseCase
 import ru.shapovalov.bedlam.core.appfilter.domain.usecase.SetAppFilterModeUseCase
+import ru.shapovalov.bedlam.core.appfilter.domain.usecase.SetAppFilterPackagesUseCase
 import ru.shapovalov.bedlam.core.appfilter.domain.usecase.ToggleAppFilterPackageUseCase
 
 @Inject
@@ -15,6 +16,7 @@ class AppSelectionStoreFactory(
     private val getInstalledApps: GetInstalledAppsUseCase,
     private val setMode: SetAppFilterModeUseCase,
     private val togglePackage: ToggleAppFilterPackageUseCase,
+    private val setPackages: SetAppFilterPackagesUseCase,
 ) {
     fun create(): AppSelectionStore =
         object : AppSelectionStore,
@@ -23,7 +25,7 @@ class AppSelectionStoreFactory(
                 name = "AppSelectionStore",
                 initialState = AppSelectionStore.State(),
                 bootstrapper = AppSelectionBootstrapper(observeAppFilter, getInstalledApps),
-                executorFactory = { AppSelectionExecutor(setMode, togglePackage) },
+                executorFactory = { AppSelectionExecutor(setMode, togglePackage, setPackages) },
                 reducer = AppSelectionReducer,
             ) {}
 }

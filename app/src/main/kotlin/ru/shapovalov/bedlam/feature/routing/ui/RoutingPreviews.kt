@@ -3,6 +3,8 @@ package ru.shapovalov.bedlam.feature.routing.ui
 import android.content.res.Configuration
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.runtime.Composable
@@ -107,14 +109,48 @@ private fun SettingsCardsCustomDnsPreview() {
 
 @RoutingPreviews
 @Composable
-private fun SourcesHeaderCardPreview() {
-    RoutingPreview { SourcesHeaderCard(onAdd = {}, onPresets = {}) }
+private fun RoutesTabEmptyPreview() {
+    RoutingPreview {
+        RoutesTabContent(
+            config = RoutingConfig(),
+            isRefreshing = false,
+            listState = rememberLazyListState(),
+            onSetBypassLan = {},
+            onAddSource = {},
+            onOpenPresets = {},
+            onToggleSource = { _, _ -> },
+            onDeleteSource = {},
+        )
+    }
 }
 
 @RoutingPreviews
 @Composable
-private fun EmptySourcesRowPreview() {
-    RoutingPreview { EmptySourcesRow() }
+private fun DnsTabDefaultsPreview() {
+    RoutingPreview {
+        DnsTabContent(
+            config = RoutingConfig(),
+            scrollState = rememberScrollState(),
+            onSetDnsMode = {},
+            onSetDnsTransport = {},
+            onSetCustomDns = {},
+            onSetDirectDns = { _, _, _, _ -> },
+            onSetDnsCacheEnabled = {},
+        )
+    }
+}
+
+@RoutingPreviews
+@Composable
+private fun AdvancedTabPreview() {
+    RoutingPreview {
+        AdvancedTabContent(
+            config = RoutingConfig(ipv6Mode = Ipv6Mode.BypassOnly, mtu = 1400),
+            scrollState = rememberScrollState(),
+            onSetIpv6Mode = {},
+            onSetMtu = {},
+        )
+    }
 }
 
 @Composable

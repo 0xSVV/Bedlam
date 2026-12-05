@@ -12,11 +12,20 @@ import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.extension.ExtendWith
 import org.junit.jupiter.params.ParameterizedTest
 import org.junit.jupiter.params.provider.ValueSource
+import ru.shapovalov.bedlam.core.appfilter.domain.model.AppFilter
+import ru.shapovalov.bedlam.core.appfilter.domain.model.AppFilterMode
+import ru.shapovalov.bedlam.core.appfilter.domain.usecase.ObserveAppFilterUseCase
+import ru.shapovalov.bedlam.core.routing.domain.model.DirectRouteSource
+import ru.shapovalov.bedlam.core.routing.domain.model.DnsMode
+import ru.shapovalov.bedlam.feature.settings.presentation.SettingsStore.State.AppFilterSummary
+import ru.shapovalov.bedlam.feature.settings.presentation.SettingsStore.State.RoutingSummary
 import ru.shapovalov.bedlam.feature.settings.presentation.SettingsStore.State.UpdateCheck
 import ru.shapovalov.bedlam.feature.update.domain.usecase.FetchUpdateUseCase
 import ru.shapovalov.bedlam.feature.update.domain.usecase.ObserveAvailableVersionUseCase
+import ru.shapovalov.bedlam.testing.FakeAppFilterRepository
 import ru.shapovalov.bedlam.testing.FakePowerReliabilityRepository
 import ru.shapovalov.bedlam.testing.FakeQuickSettingsTileRepository
+import ru.shapovalov.bedlam.testing.FakeRoutingRepository
 import ru.shapovalov.bedlam.testing.FakeUpdateRepository
 import ru.shapovalov.bedlam.testing.MainDispatcherExtension
 import ru.shapovalov.bedlam.testing.appUpdate
@@ -31,12 +40,16 @@ class SettingsExecutorTest {
     private fun store(
         power: FakePowerReliabilityRepository = FakePowerReliabilityRepository(),
         updates: FakeUpdateRepository = FakeUpdateRepository(),
+        appFilter: FakeAppFilterRepository = FakeAppFilterRepository(),
+        routing: FakeRoutingRepository = FakeRoutingRepository(),
     ): SettingsStore = SettingsStoreFactory(
         DefaultStoreFactory(),
         power,
         FakeQuickSettingsTileRepository(),
         ObserveAvailableVersionUseCase(updates),
         FetchUpdateUseCase(updates),
+        ObserveAppFilterUseCase(appFilter),
+        routing,
     ).create()
 
     private fun SettingsStore.showBatteryScreen(shown: Boolean, visibilityFirst: Boolean) {
@@ -155,6 +168,64 @@ class SettingsExecutorTest {
 
             assertEquals(UpdateCheck.UpToDate, store.state.updateCheck)
             assertEquals(1, updates.fetches)
+        }
+    }
+
+    @Test
+    fun `the apps summary tracks filter mode and package count`() = runTest {
+        val appFilter = FakeAppFilterRepository()
+        store(appFilter = appFilter).disposeAfter { store ->
+            assertEquals(
+                AppFilterSummary(mode = AppFilterMode.All, selectedCount = 0),
+                store.state.appFilterSummary,
+            )
+
+            appFilter.filter.value = AppFilter(
+                mode = AppFilterMode.Blocklist,
+                packages = setOf("a", "b"),
+            )
+
+            assertEquals(
+                AppFilterSummary(mode = AppFilterMode.Blocklist, selectedCount = 2),
+                store.state.appFilterSummary,
+            )
+        }
+    }
+
+    @Test
+    fun `the routing summary tracks lan bypass, dns mode, and enabled direct rules`() = runTest {
+        val routing = FakeRoutingRepository()
+        store(routing = routing).disposeAfter { store ->
+            assertEquals(
+                RoutingSummary(bypassLan = true, dnsMode = DnsMode.Cloudflare, activeDirectRulesCount = 0),
+                store.state.routingSummary,
+            )
+
+            routing.setBypassLan(false)
+            routing.setDnsMode(DnsMode.AdGuard)
+            routing.upsertSource(
+                DirectRouteSource.Domain(
+                    id = "1",
+                    hostname = "example.com",
+                    comment = "",
+                    enabled = true,
+                    orderIndex = 0,
+                )
+            )
+            routing.upsertSource(
+                DirectRouteSource.Domain(
+                    id = "2",
+                    hostname = "disabled.example",
+                    comment = "",
+                    enabled = false,
+                    orderIndex = 1,
+                )
+            )
+
+            assertEquals(
+                RoutingSummary(bypassLan = false, dnsMode = DnsMode.AdGuard, activeDirectRulesCount = 1),
+                store.state.routingSummary,
+            )
         }
     }
 }

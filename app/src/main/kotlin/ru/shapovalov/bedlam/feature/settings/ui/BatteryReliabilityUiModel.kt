@@ -2,7 +2,6 @@ package ru.shapovalov.bedlam.feature.settings.ui
 
 import ru.shapovalov.bedlam.R
 import ru.shapovalov.bedlam.core.power.domain.model.AlwaysOnVpnState
-import ru.shapovalov.bedlam.core.power.domain.model.PowerRiskLevel
 import ru.shapovalov.bedlam.core.power.domain.model.PowerVendor
 import ru.shapovalov.bedlam.core.power.domain.model.StandbyBucket
 
@@ -12,13 +11,7 @@ internal data class VendorGuide(
     val stepsArrayRes: Int,
 )
 
-internal enum class CheckTone { Good, Info, Warning }
-
-internal fun PowerRiskLevel.labelRes(): Int = when (this) {
-    PowerRiskLevel.Low -> R.string.settings_reliability_risk_low
-    PowerRiskLevel.Medium -> R.string.settings_reliability_risk_medium
-    PowerRiskLevel.High -> R.string.settings_reliability_risk_high
-}
+internal enum class CheckTone { Good, Info, Warning, Error }
 
 internal fun AlwaysOnVpnState.labelRes(): Int = when (this) {
     AlwaysOnVpnState.Enabled -> R.string.settings_reliability_status_enabled

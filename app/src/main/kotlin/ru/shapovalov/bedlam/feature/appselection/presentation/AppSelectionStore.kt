@@ -9,6 +9,7 @@ interface AppSelectionStore : Store<AppSelectionStore.Intent, AppSelectionStore.
     sealed interface Intent {
         data class ChangeMode(val mode: AppFilterMode) : Intent
         data class TogglePackage(val pkg: String) : Intent
+        data object ClearSelection : Intent
         data class UpdateQuery(val query: String) : Intent
     }
 

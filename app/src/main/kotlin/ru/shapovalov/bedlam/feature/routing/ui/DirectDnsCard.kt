@@ -1,13 +1,19 @@
 package ru.shapovalov.bedlam.feature.routing.ui
 
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.Button
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
@@ -15,6 +21,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.res.stringResource
@@ -24,6 +31,7 @@ import ru.shapovalov.bedlam.core.routing.domain.model.DnsMode
 import ru.shapovalov.bedlam.core.routing.domain.model.DnsPresets
 import ru.shapovalov.bedlam.core.routing.domain.model.RoutingConfig
 import ru.shapovalov.bedlam.feature.routing.presentation.DirectDnsInput
+import ru.shapovalov.bedlam.feature.routing.presentation.DirectDnsValidation
 import ru.shapovalov.bedlam.ui.theme.spacing
 import ru.shapovalov.hysteria.api.DnsTransport
 
@@ -44,9 +52,10 @@ private fun DirectDnsEditor(
     onSave: (DnsMode, DnsTransport, List<String>, Map<String, List<String>>) -> Unit,
     modifier: Modifier,
 ) {
+    val spacing = MaterialTheme.spacing
     val initialServers = config.directCustomDns.joinToString("\n")
-    val initialBootstrap = config.directDnsBootstrap.entries.joinToString("\n") { (key, value) ->
-        "$key=${value.joinToString(", ")}"
+    val initialBootstrap = config.directDnsBootstrap.entries.joinToString("\n") { (host, ips) ->
+        "$host=${ips.joinToString(", ")}"
     }
     var modeName by rememberSaveable { mutableStateOf(config.directDnsMode.name) }
     var transportName by rememberSaveable { mutableStateOf(config.directDnsTransport.name) }
@@ -55,88 +64,186 @@ private fun DirectDnsEditor(
     val mode = DnsMode.valueOf(modeName)
     val transport = DnsTransport.valueOf(transportName)
     val transports = directTransports(mode)
-    val parsed = remember(mode, transport, servers, bootstrap) {
-        runCatching { DirectDnsInput.parse(mode, transport, servers, bootstrap) }.getOrNull()
+    val requiredBootstrapHosts = remember(mode, transport, servers) {
+        DirectDnsInput.requiredBootstrapHosts(mode, transport, servers)
+    }
+    val validation = remember(mode, transport, servers, bootstrap) {
+        DirectDnsInput.validate(mode, transport, servers, bootstrap)
     }
     val changed = (mode != config.directDnsMode) || (transport != config.directDnsTransport) ||
         (servers != initialServers) || (bootstrap != initialBootstrap)
     val focus = LocalFocusManager.current
+
     RoutingCard(modifier) {
-        CardTitle(stringResource(R.string.routing_direct_dns_title))
+        CardHeader(
+            title = stringResource(R.string.routing_direct_dns_title),
+            subtitle = stringResource(R.string.routing_direct_dns_hint),
+        )
         DropdownRow(
             title = stringResource(R.string.routing_dns_provider_title),
-            value = mode.label(),
+            value = mode.shortLabel(),
+            selected = mode,
             options = DnsMode.entries,
             renderLabel = { it.label() },
-            onPick = {
-                modeName = it.name
-                if (transport !in directTransports(it)) {
-                    transportName = if (it == DnsMode.System) DnsTransport.Tcp.name
-                    else directTransports(it).last().name
+            onPick = { picked ->
+                val nextTransport = if (transport in directTransports(picked)) {
+                    transport
+                } else if (picked == DnsMode.System) {
+                    DnsTransport.Tcp
+                } else {
+                    directTransports(picked).last()
+                }
+                modeName = picked.name
+                transportName = nextTransport.name
+                if (picked != DnsMode.Custom) {
+                    focus.clearFocus()
+                    onSave(picked, nextTransport, config.directCustomDns, config.directDnsBootstrap)
                 }
             },
         )
         DropdownRow(
             title = stringResource(R.string.routing_dns_transport_title),
             value = transport.label(),
+            selected = transport,
+            subtitle = if (mode == DnsMode.System) {
+                stringResource(R.string.routing_dns_transport_system_hint)
+            } else {
+                null
+            },
             options = transports,
             renderLabel = { it.label() },
-            onPick = { transportName = it.name },
+            onPick = { pickedTransport ->
+                transportName = pickedTransport.name
+                if (mode != DnsMode.Custom) {
+                    focus.clearFocus()
+                    onSave(mode, pickedTransport, config.directCustomDns, config.directDnsBootstrap)
+                }
+            },
         )
-        Column(Modifier.padding(horizontal = MaterialTheme.spacing.large, vertical = MaterialTheme.spacing.small)) {
-            Text(
-                stringResource(R.string.routing_direct_dns_hint),
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-            if (mode == DnsMode.Custom) {
+        AnimatedVisibility(visible = mode == DnsMode.Custom) {
+            Column(
+                modifier = Modifier.padding(horizontal = spacing.large, vertical = spacing.small),
+                verticalArrangement = Arrangement.spacedBy(spacing.small),
+            ) {
+                val serverError = if (changed) {
+                    when (validation) {
+                        DirectDnsValidation.EmptyServers ->
+                            stringResource(R.string.routing_direct_dns_error_empty)
+
+                        is DirectDnsValidation.InvalidServer ->
+                            stringResource(R.string.routing_direct_dns_error_server, validation.raw)
+
+                        else -> null
+                    }
+                } else {
+                    null
+                }
+
+                @Suppress("DEPRECATION")
                 OutlinedTextField(
                     value = servers,
                     onValueChange = { servers = it },
+                    shape = MaterialTheme.shapes.medium,
                     label = { Text(stringResource(R.string.routing_dns_custom_label)) },
                     placeholder = { Text(transport.placeholder()) },
-                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri, autoCorrectEnabled = false),
-                    modifier = Modifier.fillMaxWidth().padding(top = MaterialTheme.spacing.small),
+                    supportingText = { Text(serverError ?: transport.hint()) },
+                    isError = serverError != null,
+                    keyboardOptions = KeyboardOptions(
+                        keyboardType = KeyboardType.Uri,
+                        autoCorrectEnabled = false,
+                    ),
+                    modifier = Modifier.fillMaxWidth(),
                     minLines = 1,
                     maxLines = 4,
                 )
-                if ((transport == DnsTransport.Tls) || (transport == DnsTransport.Https)) {
+
+                AnimatedVisibility(visible = requiredBootstrapHosts.isNotEmpty()) {
+                    val bootstrapError = if (changed) {
+                        when (validation) {
+                            DirectDnsValidation.InvalidBootstrapFormat ->
+                                stringResource(R.string.routing_direct_dns_error_bootstrap_format)
+
+                            is DirectDnsValidation.DuplicateBootstrapHost ->
+                                stringResource(
+                                    R.string.routing_direct_dns_error_bootstrap_duplicate,
+                                    validation.host,
+                                )
+
+                            is DirectDnsValidation.MissingBootstrap ->
+                                stringResource(
+                                    R.string.routing_direct_dns_error_bootstrap_missing,
+                                    validation.host,
+                                )
+
+                            is DirectDnsValidation.InvalidBootstrapIp ->
+                                stringResource(
+                                    R.string.routing_direct_dns_error_bootstrap_ip,
+                                    validation.host,
+                                    validation.rawIp,
+                                )
+
+                            else -> null
+                        }
+                    } else {
+                        null
+                    }
+                    val placeholderHost = requiredBootstrapHosts.firstOrNull() ?: "dns.example"
+                    @Suppress("DEPRECATION")
                     OutlinedTextField(
                         value = bootstrap,
                         onValueChange = { bootstrap = it },
+                        shape = MaterialTheme.shapes.medium,
                         label = { Text(stringResource(R.string.routing_direct_dns_bootstrap_label)) },
-                        placeholder = { Text("dns.example=192.0.2.1, 2001:db8::53") },
-                        supportingText = { Text(stringResource(R.string.routing_direct_dns_bootstrap_hint)) },
-                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri, autoCorrectEnabled = false),
-                        modifier = Modifier.fillMaxWidth().padding(top = MaterialTheme.spacing.small),
+                        placeholder = { Text("$placeholderHost=192.0.2.1") },
+                        supportingText = {
+                            Text(
+                                bootstrapError ?: stringResource(
+                                    R.string.routing_direct_dns_bootstrap_needed,
+                                    requiredBootstrapHosts.joinToString(", "),
+                                ),
+                            )
+                        },
+                        isError = bootstrapError != null,
+                        keyboardOptions = KeyboardOptions(
+                            keyboardType = KeyboardType.Uri,
+                            autoCorrectEnabled = false,
+                        ),
+                        modifier = Modifier.fillMaxWidth(),
                         minLines = 1,
                         maxLines = 4,
                     )
                 }
-                if (changed && (parsed == null)) {
-                    Text(
-                        stringResource(R.string.routing_direct_dns_invalid),
-                        color = MaterialTheme.colorScheme.error,
-                        style = MaterialTheme.typography.bodySmall,
-                        modifier = Modifier.padding(top = MaterialTheme.spacing.small),
-                    )
-                }
-            }
-            Button(
-                enabled = changed && (parsed != null),
-                onClick = {
-                    with(parsed ?: return@Button) {
-                        focus.clearFocus()
-                        onSave(
-                            mode, transport,
-                            if (mode == DnsMode.Custom) this.servers else config.directCustomDns,
-                            if (mode == DnsMode.Custom) this.bootstrap else config.directDnsBootstrap,
-                        )
+
+                AnimatedVisibility(visible = changed) {
+                    val validConfig = (validation as? DirectDnsValidation.Valid)?.config
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Button(
+                            enabled = validConfig != null,
+                            onClick = {
+                                val valid = validConfig ?: return@Button
+                                focus.clearFocus()
+                                onSave(mode, transport, valid.servers, valid.bootstrap)
+                            },
+                        ) {
+                            Text(stringResource(R.string.action_save))
+                        }
+                        Spacer(Modifier.width(spacing.small))
+                        TextButton(
+                            onClick = {
+                                focus.clearFocus()
+                                modeName = config.directDnsMode.name
+                                transportName = config.directDnsTransport.name
+                                servers = initialServers
+                                bootstrap = initialBootstrap
+                            },
+                        ) {
+                            Text(stringResource(R.string.action_cancel))
+                        }
                     }
-                },
-                modifier = Modifier.padding(top = MaterialTheme.spacing.small),
-            ) {
-                Text(stringResource(R.string.action_save))
+                }
             }
         }
     }

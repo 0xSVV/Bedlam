@@ -1,20 +1,18 @@
 package ru.shapovalov.bedlam.feature.settings.ui
 
 import android.app.Activity
-import android.content.ClipData
-import android.content.ClipboardManager
 import android.content.Context
 import android.content.ContextWrapper
-import android.os.Build
-import android.widget.Toast
-import androidx.compose.animation.animateColorAsState
-import androidx.compose.animation.core.animateFloatAsState
+import androidx.annotation.DrawableRes
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.WindowInsetsSides
 import androidx.compose.foundation.layout.asPaddingValues
@@ -22,18 +20,25 @@ import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
@@ -46,9 +51,12 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shadow
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.layout
@@ -59,6 +67,7 @@ import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
@@ -87,7 +96,6 @@ fun AboutContent(onBack: () -> Unit, modifier: Modifier = Modifier) {
         readme = readme,
         onBack = onBack,
         onOpenUrl = remember(context) { { url: String -> context.openUrl(url) } },
-        onCopyVersions = remember(context) { { versions: String -> context.copyVersions(versions) } },
         modifier = modifier,
     )
 }
@@ -100,26 +108,37 @@ internal fun AboutPage(
     readme: List<MarkdownBlock>,
     onBack: () -> Unit,
     onOpenUrl: (String) -> Unit,
-    onCopyVersions: (String) -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val spacing = MaterialTheme.spacing
     val density = LocalDensity.current
     val listState = rememberLazyListState()
-    val topBarBottom = WindowInsets.safeDrawing.getTop(density) +
-            with(density) { TopAppBarDefaults.TopAppBarExpandedHeight.roundToPx() }
-    val headerScrolledAway by remember(listState, topBarBottom) {
+    val topBarBottomPx = WindowInsets.safeDrawing.getTop(density) +
+        with(density) { TopAppBarDefaults.TopAppBarExpandedHeight.roundToPx() }
+    val fadeDistancePx = with(density) { AboutTopBarFadeDistance.toPx() }
+    val collapseProgressState = remember(listState, topBarBottomPx, fadeDistancePx) {
         derivedStateOf {
-            listState.firstVisibleItemIndex > 0 ||
-                    listState.layoutInfo.visibleItemsInfo.firstOrNull()
-                        ?.let { it.offset + it.size <= topBarBottom } == true
+            if (listState.firstVisibleItemIndex > 0) {
+                1f
+            } else {
+                val headerItem = listState.layoutInfo.visibleItemsInfo.firstOrNull()
+                if (headerItem == null) {
+                    0f
+                } else {
+                    val headerBottom = headerItem.offset + headerItem.size
+                    ((topBarBottomPx + fadeDistancePx - headerBottom) / fadeDistancePx)
+                        .coerceIn(0f, 1f)
+                }
+            }
         }
+    }
+    val isLightTopBar = MaterialTheme.colorScheme.surfaceContainer.luminance() > 0.5f
+    val darkStatusBarIcons by remember(collapseProgressState, isLightTopBar) {
+        derivedStateOf { isLightTopBar && collapseProgressState.value > 0.5f }
     }
     val bottomInset = WindowInsets.safeDrawing.only(WindowInsetsSides.Bottom).asPaddingValues()
 
-    StatusBarIconsEffect(
-        darkIcons = headerScrolledAway && MaterialTheme.colorScheme.surfaceContainer.luminance() > 0.5f,
-    )
+    StatusBarIconsEffect(darkIcons = darkStatusBarIcons)
 
     Box(modifier = modifier.fillMaxSize()) {
         LazyColumn(
@@ -131,30 +150,7 @@ internal fun AboutPage(
                 AboutHeader(
                     appVersion = appVersion,
                     hysteriaVersion = hysteriaVersion,
-                    onCopyVersions = onCopyVersions,
                 )
-            }
-            item(key = "links", contentType = "links") {
-                Column(
-                    modifier = Modifier.windowInsetsPadding(
-                        WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal)
-                    ),
-                ) {
-                    SettingsRow(
-                        title = stringResource(R.string.settings_about_github_title),
-                        subtitle = stringResource(R.string.settings_about_github_subtitle),
-                        trailingIcon = R.drawable.ic_open_in_new,
-                        onClick = { onOpenUrl(SOURCE_URL) },
-                    )
-                    SettingsDivider()
-                    SettingsRow(
-                        title = stringResource(R.string.settings_about_license_title),
-                        subtitle = stringResource(R.string.settings_about_license_subtitle),
-                        trailingIcon = R.drawable.ic_open_in_new,
-                        onClick = { onOpenUrl(LICENSE_URL) },
-                    )
-                    SettingsDivider()
-                }
             }
             itemsIndexed(
                 items = readme,
@@ -169,11 +165,117 @@ internal fun AboutPage(
                         .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal))
                         .fillMaxWidth()
                         .padding(horizontal = spacing.large)
-                        .padding(top = if (index == 0) spacing.xLarge else markdownBlockSpacing(block)),
+                        .padding(top = if (index == 0) spacing.large else markdownBlockSpacing(block)),
                 )
             }
+            item(key = "links", contentType = "links") {
+                Column(
+                    modifier = Modifier
+                        .windowInsetsPadding(
+                            WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal)
+                        )
+                        .fillMaxWidth()
+                        .padding(horizontal = spacing.large)
+                        .padding(top = spacing.xLarge),
+                    verticalArrangement = Arrangement.spacedBy(AboutLinkGap),
+                ) {
+                    AboutLinkItem(
+                        icon = R.drawable.ic_code,
+                        title = stringResource(R.string.settings_about_github_title),
+                        subtitle = stringResource(R.string.settings_about_github_subtitle),
+                        isFirst = true,
+                        isLast = false,
+                        onClick = { onOpenUrl(SOURCE_URL) },
+                    )
+                    AboutLinkItem(
+                        icon = R.drawable.ic_balance,
+                        title = stringResource(R.string.settings_about_license_title),
+                        subtitle = stringResource(R.string.settings_about_license_subtitle),
+                        isFirst = false,
+                        isLast = true,
+                        onClick = { onOpenUrl(LICENSE_URL) },
+                    )
+                }
+            }
         }
-        AboutTopBar(headerScrolledAway = headerScrolledAway, onBack = onBack)
+        AboutTopBar(
+            collapseProgress = { collapseProgressState.value },
+            onBack = onBack,
+        )
+    }
+}
+
+@OptIn(ExperimentalMaterial3ExpressiveApi::class)
+@Composable
+private fun AboutLinkItem(
+    @DrawableRes icon: Int,
+    title: String,
+    subtitle: String,
+    isFirst: Boolean,
+    isLast: Boolean,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val spacing = MaterialTheme.spacing
+    val colorScheme = MaterialTheme.colorScheme
+    val topRadius = if (isFirst) AboutLinkOuterRadius else AboutLinkInnerRadius
+    val bottomRadius = if (isLast) AboutLinkOuterRadius else AboutLinkInnerRadius
+    Surface(
+        modifier = modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(
+            topStart = topRadius,
+            topEnd = topRadius,
+            bottomStart = bottomRadius,
+            bottomEnd = bottomRadius,
+        ),
+        color = colorScheme.surfaceContainerLow,
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .heightIn(min = AboutLinkMinHeight)
+                .clickable(role = Role.Button, onClick = onClick)
+                .padding(horizontal = spacing.large, vertical = spacing.medium),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(AboutLinkBadgeSize)
+                    .clip(CircleShape)
+                    .background(colorScheme.secondaryContainer),
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(
+                    painter = painterResource(icon),
+                    contentDescription = null,
+                    tint = colorScheme.onSecondaryContainer,
+                    modifier = Modifier.size(AboutLinkBadgeIconSize),
+                )
+            }
+            Spacer(Modifier.width(spacing.large))
+            Column(
+                modifier = Modifier.weight(1f),
+                verticalArrangement = Arrangement.spacedBy(AboutLinkSubtitleGap),
+            ) {
+                Text(
+                    text = title,
+                    style = MaterialTheme.typography.titleMediumEmphasized,
+                    color = colorScheme.onSurface,
+                )
+                Text(
+                    text = subtitle,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = colorScheme.onSurfaceVariant,
+                )
+            }
+            Spacer(Modifier.width(spacing.small))
+            Icon(
+                painter = painterResource(R.drawable.ic_open_in_new),
+                contentDescription = null,
+                tint = colorScheme.onSurfaceVariant,
+                modifier = Modifier.size(AboutLinkTrailingIconSize),
+            )
+        }
     }
 }
 
@@ -181,10 +283,11 @@ internal fun AboutPage(
 private fun AboutHeader(
     appVersion: String,
     hysteriaVersion: String,
-    onCopyVersions: (String) -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val spacing = MaterialTheme.spacing
+    val backgroundColor = MaterialTheme.colorScheme.background
+    val isDarkSurface = backgroundColor.luminance() < 0.5f
     val appLabel = stringResource(R.string.settings_about_version_app, appVersion)
     val hysteriaLabel = stringResource(R.string.settings_about_version_hysteria, hysteriaVersion)
     val labelStyle = MaterialTheme.typography.labelLarge.copy(shadow = AboutHeaderTextShadow)
@@ -222,15 +325,23 @@ private fun AboutHeader(
                     contentScale = ContentScale.Crop,
                 )
             }
+            if (isDarkSurface) {
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.BottomCenter)
+                        .fillMaxWidth()
+                        .height(AboutHeaderBottomFadeHeight)
+                        .background(
+                            Brush.verticalGradient(
+                                colors = listOf(Color.Transparent, backgroundColor),
+                            )
+                        ),
+                )
+            }
             Column(
                 modifier = Modifier
                     .align(Alignment.BottomStart)
-                    .padding(spacing.small)
-                    .clip(MaterialTheme.shapes.small)
-                    .clickable(onClickLabel = stringResource(R.string.settings_about_copy_versions)) {
-                        onCopyVersions("$appLabel\n$hysteriaLabel")
-                    }
-                    .padding(horizontal = spacing.small, vertical = spacing.xSmall),
+                    .padding(start = spacing.large, bottom = spacing.xLarge),
             ) {
                 Text(text = appLabel, color = AboutHeaderContentColor, style = labelStyle)
                 Text(
@@ -266,41 +377,57 @@ private fun StatusBarIconsEffect(darkIcons: Boolean) {
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalMaterial3ExpressiveApi::class)
 @Composable
-private fun AboutTopBar(headerScrolledAway: Boolean, onBack: () -> Unit) {
+private fun AboutTopBar(
+    collapseProgress: () -> Float,
+    onBack: () -> Unit,
+) {
     val colors = MaterialTheme.colorScheme
-    val containerColor by animateColorAsState(
-        targetValue = if (headerScrolledAway) colors.surfaceContainer else Color.Transparent,
-        label = "about-top-bar-container",
-    )
-    val navigationIconColor by animateColorAsState(
-        targetValue = if (headerScrolledAway) colors.onSurface else AboutHeaderContentColor,
-        label = "about-top-bar-icon",
-    )
-    val titleAlpha = animateFloatAsState(
-        targetValue = if (headerScrolledAway) 1f else 0f,
-        label = "about-top-bar-title",
-    )
+    val surfaceContainer = colors.surfaceContainer
+    val titleSlidePx = with(LocalDensity.current) { AboutTopBarTitleSlide.toPx() }
+
     TopAppBar(
+        modifier = Modifier.drawBehind {
+            val progress = collapseProgress()
+            if (progress > 0f) {
+                drawRect(surfaceContainer.copy(alpha = progress))
+            }
+        },
         title = {
             Text(
                 text = stringResource(R.string.settings_about_title),
-                modifier = Modifier.graphicsLayer { alpha = titleAlpha.value },
+                modifier = Modifier.graphicsLayer {
+                    val progress = collapseProgress()
+                    alpha = progress
+                    translationY = (1f - progress) * titleSlidePx
+                },
                 style = MaterialTheme.typography.titleLargeEmphasized,
             )
         },
         navigationIcon = {
             IconButton(onClick = onBack) {
-                Icon(
-                    painterResource(R.drawable.ic_arrow_back),
-                    contentDescription = stringResource(R.string.action_back),
+                AboutBackIcon(
+                    collapseProgress = collapseProgress,
+                    collapsedColor = colors.onSurface,
                 )
             }
         },
         colors = TopAppBarDefaults.topAppBarColors(
-            containerColor = containerColor,
-            navigationIconContentColor = navigationIconColor,
+            containerColor = Color.Transparent,
             titleContentColor = colors.onSurface,
         ),
+    )
+}
+
+@Composable
+private fun AboutBackIcon(
+    collapseProgress: () -> Float,
+    collapsedColor: Color,
+) {
+    val tint = lerp(AboutHeaderContentColor, collapsedColor, collapseProgress())
+    Icon(
+        painter = painterResource(R.drawable.ic_arrow_back),
+        contentDescription = stringResource(R.string.action_back),
+        tint = tint,
     )
 }
 
@@ -318,14 +445,6 @@ private fun Context.readReadme(): List<MarkdownBlock> = runCatching {
     assets.open(README_ASSET).bufferedReader().use { MarkdownParser(README_URL).parse(it.readText()) }
 }.getOrDefault(emptyList())
 
-private fun Context.copyVersions(versions: String) {
-    val clipboard = getSystemService(ClipboardManager::class.java) ?: return
-    clipboard.setPrimaryClip(ClipData.newPlainText(getString(R.string.app_name), versions))
-    if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) {
-        Toast.makeText(this, R.string.settings_about_copied, Toast.LENGTH_SHORT).show()
-    }
-}
-
 private const val SOURCE_URL = "https://github.com/0xSVV/Bedlam"
 private const val LICENSE_URL = "$SOURCE_URL/blob/master/LICENSE"
 internal const val README_URL = "$SOURCE_URL/blob/master/README.md"
@@ -334,6 +453,17 @@ private const val ABOUT_HEADER_ASPECT_RATIO = 2f
 private const val ABOUT_HEADER_MAX_WINDOW_FRACTION = 0.5f
 private const val SECONDARY_VERSION_ALPHA = 0.72f
 private val AboutHeaderMaxHeight = 320.dp
+private val AboutHeaderBottomFadeHeight = 28.dp
+private val AboutTopBarFadeDistance = 72.dp
+private val AboutTopBarTitleSlide = 8.dp
 private val AboutHeaderBackdrop = Color(0xFF030003)
 private val AboutHeaderContentColor = Color.White
 private val AboutHeaderTextShadow = Shadow(color = Color.Black.copy(alpha = 0.6f), blurRadius = 8f)
+private val AboutLinkOuterRadius = 20.dp
+private val AboutLinkInnerRadius = 4.dp
+private val AboutLinkGap = 2.dp
+private val AboutLinkMinHeight = 68.dp
+private val AboutLinkBadgeSize = 40.dp
+private val AboutLinkBadgeIconSize = 22.dp
+private val AboutLinkTrailingIconSize = 20.dp
+private val AboutLinkSubtitleGap = 2.dp

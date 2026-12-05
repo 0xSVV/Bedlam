@@ -1,6 +1,7 @@
 package ru.shapovalov.bedlam.feature.routing.ui
 
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.expandVertically
@@ -27,12 +28,12 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
-import androidx.compose.material3.ElevatedCard
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
 import androidx.compose.material3.SwipeToDismissBox
 import androidx.compose.material3.SwipeToDismissBoxValue
 import androidx.compose.material3.Text
@@ -119,9 +120,10 @@ internal fun SwipeableSourceCard(
 
     var expanded by remember { mutableStateOf(false) }
 
-    ElevatedCard(
+    Surface(
         modifier = modifier.fillMaxWidth(),
         shape = SourceCardShape,
+        color = MaterialTheme.colorScheme.surfaceContainerLow,
     ) {
         SwipeToDismissBox(
             state = state,
@@ -220,6 +222,14 @@ internal fun SourceRowContent(
         animationSpec = tween(220),
         label = "chevron-rotation",
     )
+    val indicatorColor by animateColorAsState(
+        targetValue = if (resolved.source.enabled) {
+            MaterialTheme.colorScheme.primary
+        } else {
+            MaterialTheme.colorScheme.outline.copy(alpha = 0.4f)
+        },
+        label = "source-indicator-color",
+    )
     Column(
         modifier = Modifier
             .fillMaxWidth()
@@ -249,10 +259,7 @@ internal fun SourceRowContent(
                 modifier = Modifier
                     .size(SourceIndicatorSize)
                     .clip(CircleShape)
-                    .background(
-                        if (resolved.source.enabled) MaterialTheme.colorScheme.primary
-                        else MaterialTheme.colorScheme.outline.copy(alpha = 0.4f)
-                    ),
+                    .background(indicatorColor),
             )
             Spacer(Modifier.width(spacing.medium))
             Column(modifier = Modifier.weight(1f)) {

@@ -1,6 +1,7 @@
 package ru.shapovalov.bedlam.feature.appselection.ui
 
 import android.content.res.Configuration
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.MaterialTheme
@@ -11,6 +12,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.tooling.preview.Preview
 import ru.shapovalov.bedlam.core.appfilter.domain.model.AppFilterMode
+import ru.shapovalov.bedlam.core.appfilter.domain.model.InstalledApp
 import ru.shapovalov.bedlam.ui.theme.BedlamTheme
 import ru.shapovalov.bedlam.ui.theme.spacing
 
@@ -100,4 +102,34 @@ private fun ModeChoicesAllowlistPreview() {
 @Composable
 private fun AppSelectionLoadingPreview() {
     AppSelectionPreview { LoadingBox() }
+}
+
+@AppSelectionPartPreviews
+@Composable
+private fun AppsListSectionPreview() {
+    val spacing = MaterialTheme.spacing
+    val apps = listOf(
+        InstalledApp(packageName = "org.mozilla.firefox", label = "Firefox", isSystem = false),
+        InstalledApp(packageName = "org.telegram.messenger", label = "Telegram", isSystem = false),
+        InstalledApp(packageName = "com.spotify.music", label = "Spotify", isSystem = false),
+    )
+    AppSelectionPreview {
+        Column(modifier = Modifier.fillMaxWidth()) {
+            AppsSectionHeader(
+                selectedCount = 1,
+                onClear = {},
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = spacing.large, vertical = spacing.xSmall),
+            )
+            apps.forEachIndexed { index, app ->
+                AppListRow(
+                    app = app,
+                    icon = null,
+                    isSelected = index == 0,
+                    onToggle = {},
+                )
+            }
+        }
+    }
 }

@@ -2,7 +2,11 @@ package ru.shapovalov.bedlam.feature.settings.presentation
 
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Test
+import ru.shapovalov.bedlam.core.appfilter.domain.model.AppFilterMode
 import ru.shapovalov.bedlam.core.power.domain.model.PowerRiskLevel
+import ru.shapovalov.bedlam.core.routing.domain.model.DnsMode
+import ru.shapovalov.bedlam.feature.settings.presentation.SettingsStore.State.AppFilterSummary
+import ru.shapovalov.bedlam.feature.settings.presentation.SettingsStore.State.RoutingSummary
 import ru.shapovalov.bedlam.testing.powerSnapshot
 import ru.shapovalov.bedlam.testing.reduceAll
 
@@ -13,7 +17,7 @@ class SettingsReducerTest {
     @Test
     fun `each message updates only its field`() {
         assertEquals(
-            initial.copy(quickSettingsTileAdded = true),
+            initial.copy(quickSettingsTileAdded = true, quickSettingsTileLoaded = true),
             SettingsReducer.reduceAll(initial, Msg.QuickSettingsTileAddedChanged(true)),
         )
 
@@ -39,6 +43,22 @@ class SettingsReducerTest {
                 initial,
                 Msg.UpdateCheckChanged(SettingsStore.State.UpdateCheck.Failed),
             ),
+        )
+
+        val appFilterSummary = AppFilterSummary(mode = AppFilterMode.Allowlist, selectedCount = 3)
+        assertEquals(
+            initial.copy(appFilterSummary = appFilterSummary),
+            SettingsReducer.reduceAll(initial, Msg.AppFilterSummaryChanged(appFilterSummary)),
+        )
+
+        val routingSummary = RoutingSummary(
+            bypassLan = false,
+            dnsMode = DnsMode.Google,
+            activeDirectRulesCount = 2,
+        )
+        assertEquals(
+            initial.copy(routingSummary = routingSummary),
+            SettingsReducer.reduceAll(initial, Msg.RoutingSummaryChanged(routingSummary)),
         )
     }
 

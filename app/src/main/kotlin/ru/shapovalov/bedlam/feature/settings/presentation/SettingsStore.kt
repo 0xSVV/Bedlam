@@ -1,7 +1,9 @@
 package ru.shapovalov.bedlam.feature.settings.presentation
 
 import com.arkivanov.mvikotlin.core.store.Store
+import ru.shapovalov.bedlam.core.appfilter.domain.model.AppFilterMode
 import ru.shapovalov.bedlam.core.power.domain.model.PowerReliabilitySnapshot
+import ru.shapovalov.bedlam.core.routing.domain.model.DnsMode
 import ru.shapovalov.bedlam.feature.update.domain.model.AppUpdate
 
 interface SettingsStore : Store<SettingsStore.Intent, SettingsStore.State, SettingsStore.Label> {
@@ -20,11 +22,25 @@ interface SettingsStore : Store<SettingsStore.Intent, SettingsStore.State, Setti
 
     data class State(
         val quickSettingsTileAdded: Boolean = false,
+        val quickSettingsTileLoaded: Boolean = false,
         val reliabilitySnapshot: PowerReliabilitySnapshot? = null,
         val confirmedReliabilityFingerprint: String? = null,
         val availableVersion: String? = null,
         val updateCheck: UpdateCheck = UpdateCheck.Idle,
+        val appFilterSummary: AppFilterSummary? = null,
+        val routingSummary: RoutingSummary? = null,
     ) {
         enum class UpdateCheck { Idle, Checking, UpToDate, Failed }
+
+        data class AppFilterSummary(
+            val mode: AppFilterMode,
+            val selectedCount: Int,
+        )
+
+        data class RoutingSummary(
+            val bypassLan: Boolean,
+            val dnsMode: DnsMode,
+            val activeDirectRulesCount: Int,
+        )
     }
 }

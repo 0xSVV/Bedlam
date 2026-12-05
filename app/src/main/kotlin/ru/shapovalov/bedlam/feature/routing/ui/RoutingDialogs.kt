@@ -108,6 +108,7 @@ internal fun AddSourceDialog(
                         }
                     }
                 }
+                @Suppress("DEPRECATION")
                 OutlinedTextField(
                     value = value,
                     onValueChange = { value = it },
@@ -120,10 +121,15 @@ internal fun AddSourceDialog(
                             { Text(stringResource(R.string.routing_sources_add_duplicate)) }
                         }
 
+                        value.isNotEmpty() && parsed == null -> {
+                            { Text(kind.invalidHint()) }
+                        }
+
                         else -> null
                     },
                     modifier = Modifier.fillMaxWidth(),
                 )
+                @Suppress("DEPRECATION")
                 OutlinedTextField(
                     value = comment,
                     onValueChange = { comment = it },
@@ -260,6 +266,15 @@ private fun SourceKind.placeholder(): String = when (this) {
     SourceKind.ASN -> "AS13335"
     SourceKind.DOMAIN -> "example.com"
 }
+
+@Composable
+private fun SourceKind.invalidHint(): String = stringResource(
+    when (this) {
+        SourceKind.CIDR -> R.string.routing_sources_add_invalid_cidr
+        SourceKind.ASN -> R.string.routing_sources_add_invalid_asn
+        SourceKind.DOMAIN -> R.string.routing_sources_add_invalid_domain
+    }
+)
 
 private val PresetDotSize = 8.dp
 private val PresetCheckIconSize = 16.dp

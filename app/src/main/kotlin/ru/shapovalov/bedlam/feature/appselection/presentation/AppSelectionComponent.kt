@@ -26,6 +26,7 @@ class AppSelectionComponent(
         store.accept(AppSelectionStore.Intent.ChangeMode(mode))
 
     fun onTogglePackage(pkg: String) = store.accept(AppSelectionStore.Intent.TogglePackage(pkg))
+    fun onClearSelection() = store.accept(AppSelectionStore.Intent.ClearSelection)
     fun onQueryChanged(query: String) = store.accept(AppSelectionStore.Intent.UpdateQuery(query))
     fun onBackPressed() = onBack.invoke()
 

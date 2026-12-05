@@ -1,5 +1,7 @@
 package ru.shapovalov.bedlam.feature.settings.ui
 
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -16,11 +18,10 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Button
-import androidx.compose.material3.ElevatedCard
+import androidx.compose.material3.CircularWavyProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.FilledTonalButton
-import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -28,17 +29,22 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringArrayResource
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.withStyle
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import ru.shapovalov.bedlam.R
 import ru.shapovalov.bedlam.core.power.PowerSettingsLauncher
@@ -46,6 +52,7 @@ import ru.shapovalov.bedlam.core.power.domain.model.AlwaysOnVpnState
 import ru.shapovalov.bedlam.core.power.domain.model.PowerReliabilitySnapshot
 import ru.shapovalov.bedlam.core.power.domain.model.PowerRiskLevel
 import ru.shapovalov.bedlam.core.power.domain.model.StandbyBucket
+import ru.shapovalov.bedlam.ui.theme.extendedColors
 import ru.shapovalov.bedlam.ui.theme.spacing
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalMaterial3ExpressiveApi::class)
@@ -82,18 +89,28 @@ fun BatteryReliabilityContent(
             )
         },
     ) { padding ->
+        if (snapshot == null) {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(padding),
+                contentAlignment = Alignment.Center,
+            ) {
+                CircularWavyProgressIndicator()
+            }
+            return@Scaffold
+        }
+
         LazyColumn(
             modifier = Modifier
                 .fillMaxSize()
                 .padding(padding),
             contentPadding = PaddingValues(
                 horizontal = spacing.large,
-                vertical = spacing.medium,
+                vertical = spacing.small,
             ),
-            verticalArrangement = Arrangement.spacedBy(spacing.medium),
+            verticalArrangement = Arrangement.spacedBy(spacing.large),
         ) {
-            if (snapshot == null) return@LazyColumn
-
             item(key = "hero", contentType = "hero") {
                 ReliabilityHero(
                     snapshot = snapshot,
@@ -103,7 +120,7 @@ fun BatteryReliabilityContent(
             }
 
             item(key = "checklist", contentType = "checklist") {
-                ChecklistCard(
+                ChecklistSection(
                     snapshot = snapshot,
                     confirmed = confirmed,
                     onOpenBatteryOptimization = {
@@ -134,84 +151,79 @@ fun BatteryReliabilityContent(
             }
 
             item(key = "explain", contentType = "explain") {
-                ExplanationCard(modifier = Modifier.animateItem())
+                ExplanationNote(modifier = Modifier.animateItem())
             }
 
             item(key = "trailing-space", contentType = "trailing-space") {
-                Spacer(Modifier.height(spacing.large))
+                Spacer(Modifier.height(spacing.small))
             }
         }
     }
 }
 
+@OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 private fun ReliabilityHero(
     snapshot: PowerReliabilitySnapshot,
     confirmed: Boolean,
     modifier: Modifier = Modifier,
 ) {
-    val titleRes = when {
-        confirmed && snapshot.vendor.needsManualBackgroundAccess ->
-            R.string.settings_reliability_hero_confirmed_title
-
+    val spacing = MaterialTheme.spacing
+    val vendorConfirmed = confirmed && snapshot.vendor.needsManualBackgroundAccess
+    val title = when {
+        vendorConfirmed -> stringResource(R.string.settings_reliability_hero_confirmed_title)
         snapshot.riskLevel == PowerRiskLevel.High ->
-            R.string.settings_reliability_hero_high_title
+            stringResource(R.string.settings_reliability_hero_high_title, snapshot.vendor.displayName)
 
         snapshot.riskLevel == PowerRiskLevel.Medium ->
-            R.string.settings_reliability_hero_medium_title
+            stringResource(R.string.settings_reliability_hero_medium_title)
 
-        else -> R.string.settings_reliability_hero_low_title
+        else -> stringResource(R.string.settings_reliability_hero_low_title)
     }
-    val bodyRes = when {
-        confirmed && snapshot.vendor.needsManualBackgroundAccess ->
-            R.string.settings_reliability_hero_confirmed_body
+    val body = when {
+        vendorConfirmed ->
+            stringResource(R.string.settings_reliability_hero_confirmed_body, snapshot.vendor.displayName)
 
         snapshot.riskLevel == PowerRiskLevel.High ->
-            R.string.settings_reliability_hero_high_body
+            stringResource(R.string.settings_reliability_hero_high_body)
 
         snapshot.riskLevel == PowerRiskLevel.Medium ->
-            R.string.settings_reliability_hero_medium_body
+            stringResource(R.string.settings_reliability_hero_medium_body, snapshot.vendor.displayName)
 
-        else -> R.string.settings_reliability_hero_low_body
+        else ->
+            stringResource(R.string.settings_reliability_hero_low_body, snapshot.vendor.displayName)
     }
-
-    ElevatedCard(modifier = modifier.fillMaxWidth(), shape = MaterialTheme.shapes.extraLarge) {
-        Column(modifier = Modifier.padding(MaterialTheme.spacing.large)) {
-            StatusPill(
-                text = stringResource(
-                    if (confirmed && snapshot.vendor.needsManualBackgroundAccess) {
-                        R.string.settings_reliability_status_marked_done
-                    } else {
-                        snapshot.riskLevel.labelRes()
-                    },
-                ),
-                tone = if (confirmed && snapshot.vendor.needsManualBackgroundAccess) {
-                    CheckTone.Good
-                } else {
-                    when (snapshot.riskLevel) {
-                        PowerRiskLevel.Low -> CheckTone.Good
-                        PowerRiskLevel.Medium -> CheckTone.Info
-                        PowerRiskLevel.High -> CheckTone.Warning
-                    }
-                },
-            )
-            Spacer(Modifier.height(MaterialTheme.spacing.medium))
-            Text(
-                text = stringResource(titleRes),
-                style = MaterialTheme.typography.headlineSmall,
-            )
-            Spacer(Modifier.height(MaterialTheme.spacing.xSmall))
-            Text(
-                text = stringResource(bodyRes, snapshot.vendor.displayName),
-                style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-        }
+    Column(
+        modifier = modifier
+            .fillMaxWidth()
+            .padding(horizontal = spacing.xSmall, vertical = spacing.xSmall),
+        verticalArrangement = Arrangement.spacedBy(spacing.xSmall),
+    ) {
+        Text(
+            text = title,
+            style = MaterialTheme.typography.titleLargeEmphasized,
+            color = MaterialTheme.colorScheme.onSurface,
+        )
+        Text(
+            text = body,
+            style = MaterialTheme.typography.bodyMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
     }
 }
 
+private data class CheckItemData(
+    val title: String,
+    val status: String,
+    val detail: String,
+    val tone: CheckTone,
+    val actionLabel: String?,
+    val onAction: (() -> Unit)?,
+)
+
+@OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
-private fun ChecklistCard(
+private fun ChecklistSection(
     snapshot: PowerReliabilitySnapshot,
     confirmed: Boolean,
     onOpenBatteryOptimization: () -> Unit,
@@ -220,117 +232,282 @@ private fun ChecklistCard(
     onOpenVpnSettings: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    ElevatedCard(modifier = modifier.fillMaxWidth(), shape = MaterialTheme.shapes.extraLarge) {
-        Column {
-            SectionHeader(
-                title = stringResource(R.string.settings_reliability_checklist_title),
-                body = stringResource(R.string.settings_reliability_checklist_body),
-            )
-            HorizontalDivider()
-            CheckRow(
-                title = stringResource(R.string.settings_reliability_check_battery_title),
-                body = stringResource(R.string.settings_reliability_check_battery_body),
-                status = stringResource(
-                    if (snapshot.batteryUnrestricted) {
-                        R.string.settings_reliability_status_unrestricted
-                    } else {
-                        R.string.settings_reliability_status_needs_action
-                    },
-                ),
-                tone = if (snapshot.batteryUnrestricted) CheckTone.Good else CheckTone.Warning,
-                actionLabel = if (snapshot.batteryUnrestricted) null
-                else stringResource(R.string.settings_reliability_action_allow),
-                onAction = onOpenBatteryOptimization,
-            )
-            HorizontalDivider()
-            CheckRow(
-                title = stringResource(R.string.settings_reliability_check_vendor_title),
-                body = stringResource(
-                    if (snapshot.vendor.needsManualBackgroundAccess) {
-                        R.string.settings_reliability_check_vendor_body_risky
-                    } else {
-                        R.string.settings_reliability_check_vendor_body_normal
-                    },
-                    snapshot.vendor.displayName,
-                ),
-                status = stringResource(
-                    when {
-                        !snapshot.vendor.needsManualBackgroundAccess ->
-                            R.string.settings_reliability_status_not_needed
-
-                        confirmed -> R.string.settings_reliability_status_marked_done
-                        else -> R.string.settings_reliability_status_review
-                    },
-                ),
-                tone = when {
-                    !snapshot.vendor.needsManualBackgroundAccess || confirmed -> CheckTone.Good
-                    else -> CheckTone.Warning
-                },
-                actionLabel = stringResource(R.string.settings_reliability_action_app_info),
-                onAction = onOpenAppInfo,
-            )
-            HorizontalDivider()
-            CheckRow(
-                title = stringResource(R.string.settings_reliability_check_restricted_title),
-                body = stringResource(
-                    R.string.settings_reliability_check_restricted_body,
-                    stringResource(snapshot.standbyBucket.labelRes()),
-                ),
-                status = stringResource(
-                    if (snapshot.isBackgroundRestricted()) {
-                        R.string.settings_reliability_status_restricted
-                    } else {
-                        R.string.settings_reliability_status_allowed
-                    },
-                ),
-                tone = if (snapshot.isBackgroundRestricted()) {
-                    CheckTone.Warning
+    val spacing = MaterialTheme.spacing
+    val items = listOf(
+        CheckItemData(
+            title = stringResource(R.string.settings_reliability_check_battery_title),
+            status = stringResource(
+                if (snapshot.batteryUnrestricted) {
+                    R.string.settings_reliability_status_unrestricted
                 } else {
-                    CheckTone.Good
+                    R.string.settings_reliability_status_needs_action
                 },
-                actionLabel = if (snapshot.isBackgroundRestricted()) {
-                    stringResource(R.string.settings_reliability_action_app_info)
-                } else {
-                    null
-                },
-                onAction = onOpenAppInfo,
-            )
-            HorizontalDivider()
-            CheckRow(
-                title = stringResource(R.string.settings_reliability_check_notifications_title),
-                body = stringResource(R.string.settings_reliability_check_notifications_body),
-                status = stringResource(
-                    if (snapshot.notificationsAllowed) {
-                        R.string.settings_reliability_status_allowed
-                    } else {
-                        R.string.settings_reliability_status_blocked
-                    },
-                ),
-                tone = if (snapshot.notificationsAllowed) CheckTone.Good else CheckTone.Warning,
-                actionLabel = if (snapshot.notificationsAllowed) null
-                else stringResource(R.string.settings_reliability_action_notifications),
-                onAction = onOpenNotifications,
-            )
-            HorizontalDivider()
-            CheckRow(
-                title = stringResource(R.string.settings_reliability_check_always_on_title),
-                body = stringResource(R.string.settings_reliability_check_always_on_body),
-                status = stringResource(snapshot.alwaysOnVpnState.labelRes()),
-                tone = when (snapshot.alwaysOnVpnState) {
-                    AlwaysOnVpnState.Enabled,
-                    AlwaysOnVpnState.EnabledWithLockdown -> CheckTone.Good
+            ),
+            detail = stringResource(R.string.settings_reliability_check_battery_body),
+            tone = if (snapshot.batteryUnrestricted) CheckTone.Good else CheckTone.Warning,
+            actionLabel = if (snapshot.batteryUnrestricted) {
+                null
+            } else {
+                stringResource(R.string.settings_reliability_action_allow)
+            },
+            onAction = if (snapshot.batteryUnrestricted) null else onOpenBatteryOptimization,
+        ),
+        CheckItemData(
+            title = stringResource(R.string.settings_reliability_check_vendor_title),
+            status = stringResource(
+                when {
+                    !snapshot.vendor.needsManualBackgroundAccess ->
+                        R.string.settings_reliability_status_not_needed
 
-                    AlwaysOnVpnState.OtherVpn -> CheckTone.Warning
-                    AlwaysOnVpnState.Disabled,
-                    AlwaysOnVpnState.Unknown -> CheckTone.Info
+                    confirmed -> R.string.settings_reliability_status_marked_done
+                    else -> R.string.settings_reliability_status_review
                 },
-                actionLabel = stringResource(R.string.settings_reliability_action_vpn_settings),
-                onAction = onOpenVpnSettings,
-            )
+            ),
+            detail = stringResource(
+                if (snapshot.vendor.needsManualBackgroundAccess) {
+                    R.string.settings_reliability_check_vendor_body_risky
+                } else {
+                    R.string.settings_reliability_check_vendor_body_normal
+                },
+                snapshot.vendor.displayName,
+            ),
+            tone = when {
+                !snapshot.vendor.needsManualBackgroundAccess || confirmed -> CheckTone.Good
+                snapshot.vendor.defaultRisk == PowerRiskLevel.High -> CheckTone.Error
+                else -> CheckTone.Warning
+            },
+            actionLabel = if (snapshot.vendor.needsManualBackgroundAccess) {
+                stringResource(R.string.settings_reliability_action_app_info)
+            } else {
+                null
+            },
+            onAction = if (snapshot.vendor.needsManualBackgroundAccess) onOpenAppInfo else null,
+        ),
+        CheckItemData(
+            title = stringResource(R.string.settings_reliability_check_restricted_title),
+            status = stringResource(
+                if (snapshot.isBackgroundRestricted()) {
+                    R.string.settings_reliability_status_restricted
+                } else {
+                    R.string.settings_reliability_status_allowed
+                },
+            ),
+            detail = stringResource(
+                R.string.settings_reliability_check_restricted_body,
+                stringResource(snapshot.standbyBucket.labelRes()),
+            ),
+            tone = if (snapshot.isBackgroundRestricted()) CheckTone.Error else CheckTone.Good,
+            actionLabel = if (snapshot.isBackgroundRestricted()) {
+                stringResource(R.string.settings_reliability_action_app_info)
+            } else {
+                null
+            },
+            onAction = if (snapshot.isBackgroundRestricted()) onOpenAppInfo else null,
+        ),
+        CheckItemData(
+            title = stringResource(R.string.settings_reliability_check_notifications_title),
+            status = stringResource(
+                if (snapshot.notificationsAllowed) {
+                    R.string.settings_reliability_status_allowed
+                } else {
+                    R.string.settings_reliability_status_blocked
+                },
+            ),
+            detail = stringResource(R.string.settings_reliability_check_notifications_body),
+            tone = if (snapshot.notificationsAllowed) CheckTone.Good else CheckTone.Error,
+            actionLabel = if (snapshot.notificationsAllowed) {
+                null
+            } else {
+                stringResource(R.string.settings_reliability_action_notifications)
+            },
+            onAction = if (snapshot.notificationsAllowed) null else onOpenNotifications,
+        ),
+        CheckItemData(
+            title = stringResource(R.string.settings_reliability_check_always_on_title),
+            status = stringResource(snapshot.alwaysOnVpnState.labelRes()),
+            detail = stringResource(R.string.settings_reliability_check_always_on_body),
+            tone = when (snapshot.alwaysOnVpnState) {
+                AlwaysOnVpnState.Enabled,
+                AlwaysOnVpnState.EnabledWithLockdown -> CheckTone.Good
+
+                AlwaysOnVpnState.OtherVpn -> CheckTone.Warning
+                AlwaysOnVpnState.Disabled,
+                AlwaysOnVpnState.Unknown -> CheckTone.Info
+            },
+            actionLabel = stringResource(R.string.settings_reliability_action_vpn_settings),
+            onAction = onOpenVpnSettings,
+        ),
+    )
+
+    Column(modifier = modifier.fillMaxWidth()) {
+        Text(
+            text = stringResource(R.string.settings_reliability_checklist_title),
+            style = MaterialTheme.typography.labelLargeEmphasized,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.padding(start = spacing.xSmall, bottom = spacing.small),
+        )
+        Column(verticalArrangement = Arrangement.spacedBy(SegmentedItemGap)) {
+            items.forEachIndexed { index, item ->
+                CheckRow(
+                    item = item,
+                    isFirst = index == 0,
+                    isLast = index == items.lastIndex,
+                )
+            }
         }
     }
 }
 
+@OptIn(ExperimentalMaterial3ExpressiveApi::class)
+@Composable
+private fun CheckRow(
+    item: CheckItemData,
+    isFirst: Boolean,
+    isLast: Boolean,
+) {
+    val spacing = MaterialTheme.spacing
+    val colorScheme = MaterialTheme.colorScheme
+    val topRadius = if (isFirst) ReliabilityCardRadius else SegmentedInnerRadius
+    val bottomRadius = if (isLast) ReliabilityCardRadius else SegmentedInnerRadius
+    val statusColor = item.tone.textColor()
+    val trailingColor = when (item.tone) {
+        CheckTone.Warning, CheckTone.Error -> statusColor
+        CheckTone.Good, CheckTone.Info -> colorScheme.onSurfaceVariant
+    }
+
+    Surface(
+        modifier = Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(
+            topStart = topRadius,
+            topEnd = topRadius,
+            bottomStart = bottomRadius,
+            bottomEnd = bottomRadius,
+        ),
+        color = colorScheme.surfaceContainerLow,
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .then(
+                    if (item.onAction != null) {
+                        Modifier.clickable(
+                            role = Role.Button,
+                            onClickLabel = item.actionLabel,
+                            onClick = item.onAction,
+                        )
+                    } else {
+                        Modifier
+                    }
+                )
+                .padding(horizontal = spacing.large, vertical = spacing.medium),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            ToneIconBadge(
+                tone = item.tone,
+                containerSize = CheckBadgeSize,
+                iconSize = CheckBadgeIconSize,
+            )
+            Spacer(Modifier.width(spacing.large))
+            Column(
+                modifier = Modifier.weight(1f),
+                verticalArrangement = Arrangement.spacedBy(RowSubtitleGap),
+            ) {
+                Text(
+                    text = item.title,
+                    style = MaterialTheme.typography.titleSmallEmphasized,
+                    color = colorScheme.onSurface,
+                )
+                Text(
+                    text = buildAnnotatedString {
+                        withStyle(
+                            SpanStyle(
+                                color = statusColor,
+                                fontWeight = FontWeight.Medium,
+                            )
+                        ) {
+                            append(item.status)
+                        }
+                        append(STATUS_DETAIL_SEPARATOR)
+                        append(item.detail)
+                    },
+                    style = MaterialTheme.typography.bodySmall,
+                    color = colorScheme.onSurfaceVariant,
+                )
+            }
+            if (item.onAction != null) {
+                Spacer(Modifier.width(spacing.small))
+                Icon(
+                    painter = painterResource(R.drawable.ic_open_in_new),
+                    contentDescription = null,
+                    tint = trailingColor,
+                    modifier = Modifier.size(TrailingOpenIconSize),
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun ToneIconBadge(
+    tone: CheckTone,
+    containerSize: Dp,
+    iconSize: Dp,
+) {
+    val colors = MaterialTheme.colorScheme
+    val extended = MaterialTheme.extendedColors
+    val container: Color
+    val content: Color
+    val iconRes: Int
+    when (tone) {
+        CheckTone.Good -> {
+            container = extended.statusGood.copy(alpha = StatusGoodAlpha)
+            content = extended.statusGood
+            iconRes = R.drawable.ic_check
+        }
+
+        CheckTone.Info -> {
+            container = colors.surfaceContainerHighest
+            content = colors.onSurfaceVariant
+            iconRes = R.drawable.ic_remove
+        }
+
+        CheckTone.Warning -> {
+            container = extended.statusWarning.copy(alpha = StatusWarningAlpha)
+            content = extended.statusWarning
+            iconRes = R.drawable.ic_priority_high
+        }
+
+        CheckTone.Error -> {
+            container = colors.errorContainer
+            content = colors.onErrorContainer
+            iconRes = R.drawable.ic_priority_high
+        }
+    }
+    Box(
+        modifier = Modifier
+            .size(containerSize)
+            .clip(CircleShape)
+            .background(container),
+        contentAlignment = Alignment.Center,
+    ) {
+        Icon(
+            painter = painterResource(iconRes),
+            contentDescription = null,
+            tint = content,
+            modifier = Modifier.size(iconSize),
+        )
+    }
+}
+
+@Composable
+private fun CheckTone.textColor(): Color = when (this) {
+    CheckTone.Good -> MaterialTheme.extendedColors.statusGood
+    CheckTone.Info -> MaterialTheme.colorScheme.onSurfaceVariant
+    CheckTone.Warning -> MaterialTheme.extendedColors.statusWarning
+    CheckTone.Error -> MaterialTheme.colorScheme.error
+}
+
+@OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 private fun VendorGuideCard(
     snapshot: PowerReliabilitySnapshot,
@@ -340,119 +517,130 @@ private fun VendorGuideCard(
     onConfirm: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
+    val spacing = MaterialTheme.spacing
     val guide = snapshot.vendor.guide()
     val steps = stringArrayResource(guide.stepsArrayRes)
-    ElevatedCard(modifier = modifier.fillMaxWidth(), shape = MaterialTheme.shapes.extraLarge) {
-        Column(modifier = Modifier.padding(MaterialTheme.spacing.large)) {
+    val requiresManualAction = snapshot.vendor.needsManualBackgroundAccess
+
+    Surface(
+        modifier = modifier.fillMaxWidth(),
+        shape = ReliabilityCardShape,
+        color = MaterialTheme.colorScheme.surfaceContainerLow,
+    ) {
+        Column(modifier = Modifier.padding(spacing.large)) {
             Text(
                 text = stringResource(guide.titleRes, snapshot.vendor.displayName),
                 style = MaterialTheme.typography.titleMediumEmphasized,
+                color = MaterialTheme.colorScheme.onSurface,
             )
-            Spacer(Modifier.height(MaterialTheme.spacing.xSmall))
+            Spacer(Modifier.height(spacing.xSmall))
             Text(
                 text = stringResource(guide.bodyRes),
-                style = MaterialTheme.typography.bodyMedium,
+                style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
-            Spacer(Modifier.height(MaterialTheme.spacing.medium))
+            Spacer(Modifier.height(spacing.large))
             steps.forEachIndexed { index, step ->
                 StepRow(index = index + 1, text = step)
-                if (index != steps.lastIndex) Spacer(Modifier.height(MaterialTheme.spacing.small))
+                if (index != steps.lastIndex) Spacer(Modifier.height(spacing.medium))
             }
-            Spacer(Modifier.height(MaterialTheme.spacing.large))
-            Button(onClick = onOpenAppInfo, modifier = Modifier.fillMaxWidth()) {
-                Text(stringResource(R.string.settings_reliability_action_app_info))
+            Spacer(Modifier.height(spacing.large))
+            if (requiresManualAction) {
+                Button(onClick = onOpenAppInfo, modifier = Modifier.fillMaxWidth()) {
+                    Text(stringResource(R.string.settings_reliability_action_app_info))
+                    Spacer(Modifier.width(spacing.small))
+                    Icon(
+                        painter = painterResource(R.drawable.ic_open_in_new),
+                        contentDescription = null,
+                        modifier = Modifier.size(ButtonIconSize),
+                    )
+                }
+            } else {
+                FilledTonalButton(onClick = onOpenAppInfo, modifier = Modifier.fillMaxWidth()) {
+                    Text(stringResource(R.string.settings_reliability_action_app_info))
+                    Spacer(Modifier.width(spacing.small))
+                    Icon(
+                        painter = painterResource(R.drawable.ic_open_in_new),
+                        contentDescription = null,
+                        modifier = Modifier.size(ButtonIconSize),
+                    )
+                }
             }
             if (snapshot.vendor.needsAutostart) {
-                Spacer(Modifier.height(MaterialTheme.spacing.small))
+                Spacer(Modifier.height(spacing.small))
                 FilledTonalButton(
                     onClick = onOpenVendorManager,
                     modifier = Modifier.fillMaxWidth(),
                 ) {
                     Text(stringResource(R.string.settings_reliability_action_vendor_manager))
+                    Spacer(Modifier.width(spacing.small))
+                    Icon(
+                        painter = painterResource(R.drawable.ic_open_in_new),
+                        contentDescription = null,
+                        modifier = Modifier.size(ButtonIconSize),
+                    )
                 }
             }
-            Spacer(Modifier.height(MaterialTheme.spacing.small))
-            OutlinedButton(
-                onClick = onConfirm,
-                enabled = !confirmed,
-                modifier = Modifier.fillMaxWidth(),
-            ) {
-                Text(
-                    stringResource(
-                        if (confirmed) {
-                            R.string.settings_reliability_action_marked_done
-                        } else {
-                            R.string.settings_reliability_action_mark_done
-                        },
-                    ),
-                )
+            if (requiresManualAction) {
+                Spacer(Modifier.height(spacing.small))
+                OutlinedButton(
+                    onClick = onConfirm,
+                    enabled = !confirmed,
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    if (confirmed) {
+                        Icon(
+                            painter = painterResource(R.drawable.ic_check),
+                            contentDescription = null,
+                            modifier = Modifier.size(ButtonIconSize),
+                        )
+                        Spacer(Modifier.width(spacing.small))
+                    }
+                    Text(
+                        stringResource(
+                            if (confirmed) {
+                                R.string.settings_reliability_action_marked_done
+                            } else {
+                                R.string.settings_reliability_action_mark_done
+                            },
+                        ),
+                    )
+                }
             }
         }
     }
 }
 
 @Composable
-private fun ExplanationCard(modifier: Modifier = Modifier) {
-    ElevatedCard(modifier = modifier.fillMaxWidth(), shape = MaterialTheme.shapes.extraLarge) {
-        Column(modifier = Modifier.padding(MaterialTheme.spacing.large)) {
+private fun ExplanationNote(modifier: Modifier = Modifier) {
+    val spacing = MaterialTheme.spacing
+    val colorScheme = MaterialTheme.colorScheme
+    Row(
+        modifier = modifier
+            .fillMaxWidth()
+            .padding(horizontal = spacing.xSmall),
+        verticalAlignment = Alignment.Top,
+    ) {
+        Icon(
+            painter = painterResource(R.drawable.ic_info_i),
+            contentDescription = null,
+            tint = colorScheme.onSurfaceVariant,
+            modifier = Modifier
+                .padding(top = ExplanationIconTopPadding)
+                .size(ExplanationIconSize),
+        )
+        Spacer(Modifier.width(spacing.small))
+        Column(verticalArrangement = Arrangement.spacedBy(ExplanationGap)) {
             Text(
                 text = stringResource(R.string.settings_reliability_explain_title),
-                style = MaterialTheme.typography.titleMediumEmphasized,
+                style = MaterialTheme.typography.labelLarge,
+                color = colorScheme.onSurfaceVariant,
             )
-            Spacer(Modifier.height(MaterialTheme.spacing.xSmall))
             Text(
                 text = stringResource(R.string.settings_reliability_explain_body),
-                style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                style = MaterialTheme.typography.bodySmall,
+                color = colorScheme.onSurfaceVariant,
             )
-        }
-    }
-}
-
-@Composable
-private fun SectionHeader(title: String, body: String) {
-    Column(modifier = Modifier.padding(MaterialTheme.spacing.large)) {
-        Text(text = title, style = MaterialTheme.typography.titleMediumEmphasized)
-        Spacer(Modifier.height(MaterialTheme.spacing.xSmall))
-        Text(
-            text = body,
-            style = MaterialTheme.typography.bodyMedium,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-        )
-    }
-}
-
-@Composable
-private fun CheckRow(
-    title: String,
-    body: String,
-    status: String,
-    tone: CheckTone,
-    actionLabel: String?,
-    onAction: () -> Unit,
-) {
-    Column(modifier = Modifier.padding(MaterialTheme.spacing.large)) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Text(
-                text = title,
-                style = MaterialTheme.typography.titleSmallEmphasized,
-                modifier = Modifier.weight(1f),
-            )
-            Spacer(Modifier.width(MaterialTheme.spacing.medium))
-            StatusPill(text = status, tone = tone)
-        }
-        Spacer(Modifier.height(MaterialTheme.spacing.medium))
-        Text(
-            text = body,
-            style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-        )
-        if (actionLabel != null) {
-            Spacer(Modifier.height(MaterialTheme.spacing.xSmall))
-            TextButton(onClick = onAction, contentPadding = PaddingValues(horizontal = 0.dp)) {
-                Text(actionLabel)
-            }
         }
     }
 }
@@ -461,10 +649,10 @@ private fun CheckRow(
 private fun StepRow(index: Int, text: String) {
     Row(verticalAlignment = Alignment.Top) {
         Surface(
-            modifier = Modifier.size(28.dp),
+            modifier = Modifier.size(StepBadgeSize),
             shape = CircleShape,
-            color = MaterialTheme.colorScheme.primaryContainer,
-            contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
+            color = MaterialTheme.colorScheme.secondaryContainer,
+            contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
         ) {
             Box(contentAlignment = Alignment.Center) {
                 Text(
@@ -474,48 +662,32 @@ private fun StepRow(index: Int, text: String) {
                 )
             }
         }
-        Spacer(Modifier.size(MaterialTheme.spacing.medium))
+        Spacer(Modifier.width(MaterialTheme.spacing.medium))
         Text(
             text = text,
             style = MaterialTheme.typography.bodyMedium,
+            color = MaterialTheme.colorScheme.onSurface,
             modifier = Modifier.weight(1f),
-        )
-    }
-}
-
-@Composable
-private fun StatusPill(text: String, tone: CheckTone) {
-    val colors = MaterialTheme.colorScheme
-    val container: Color
-    val content: Color
-    when (tone) {
-        CheckTone.Good -> {
-            container = colors.primaryContainer
-            content = colors.onPrimaryContainer
-        }
-
-        CheckTone.Info -> {
-            container = colors.secondaryContainer
-            content = colors.onSecondaryContainer
-        }
-
-        CheckTone.Warning -> {
-            container = colors.errorContainer
-            content = colors.onErrorContainer
-        }
-    }
-    Surface(
-        shape = RoundedCornerShape(percent = 50),
-        color = container,
-        contentColor = content,
-    ) {
-        Text(
-            text = text,
-            style = MaterialTheme.typography.labelSmall,
-            modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
         )
     }
 }
 
 private fun PowerReliabilitySnapshot.isBackgroundRestricted(): Boolean =
     backgroundRestricted || standbyBucket == StandbyBucket.Restricted
+
+private const val STATUS_DETAIL_SEPARATOR = " · "
+private val ReliabilityCardRadius = 20.dp
+private val ReliabilityCardShape = RoundedCornerShape(ReliabilityCardRadius)
+private val SegmentedInnerRadius = 4.dp
+private val SegmentedItemGap = 2.dp
+private val CheckBadgeSize = 36.dp
+private val CheckBadgeIconSize = 18.dp
+private val TrailingOpenIconSize = 18.dp
+private val RowSubtitleGap = 2.dp
+private val StepBadgeSize = 26.dp
+private val ButtonIconSize = 18.dp
+private val ExplanationIconSize = 16.dp
+private val ExplanationIconTopPadding = 2.dp
+private val ExplanationGap = 2.dp
+private const val StatusGoodAlpha = 0.14f
+private const val StatusWarningAlpha = 0.16f

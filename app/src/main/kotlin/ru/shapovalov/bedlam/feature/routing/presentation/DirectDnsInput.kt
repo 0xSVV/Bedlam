@@ -1,13 +1,27 @@
 package ru.shapovalov.bedlam.feature.routing.presentation
 
+import ru.shapovalov.bedlam.core.routing.domain.model.Cidr
 import ru.shapovalov.bedlam.core.routing.domain.model.DnsMode
+import ru.shapovalov.bedlam.core.routing.domain.model.DnsServer
 import ru.shapovalov.bedlam.core.routing.domain.model.RoutingConfig
 import ru.shapovalov.bedlam.core.routing.engine.DirectDnsPlanner
 import ru.shapovalov.hysteria.api.DirectDnsConfig
 import ru.shapovalov.hysteria.api.DnsTransport
+import java.net.URI
+
+internal sealed interface DirectDnsValidation {
+    data class Valid(val config: DirectDnsConfig) : DirectDnsValidation
+    data object EmptyServers : DirectDnsValidation
+    data class InvalidServer(val raw: String) : DirectDnsValidation
+    data object InvalidBootstrapFormat : DirectDnsValidation
+    data class DuplicateBootstrapHost(val host: String) : DirectDnsValidation
+    data class MissingBootstrap(val host: String) : DirectDnsValidation
+    data class InvalidBootstrapIp(val host: String, val rawIp: String) : DirectDnsValidation
+}
 
 /** Parses an unsaved editor draft, using the same validation as VPN startup. */
 internal object DirectDnsInput {
+
     fun parse(mode: DnsMode, transport: DnsTransport, servers: String, bootstrap: String): DirectDnsConfig {
         val addresses = buildMap {
             if (mode == DnsMode.Custom && transport in listOf(DnsTransport.Tls, DnsTransport.Https)) {
@@ -29,5 +43,86 @@ internal object DirectDnsInput {
             ),
             systemServers = emptyList(),
         )
+    }
+
+    fun requiredBootstrapHosts(
+        mode: DnsMode,
+        transport: DnsTransport,
+        servers: String,
+    ): List<String> {
+        if (mode != DnsMode.Custom) return emptyList()
+        if (transport != DnsTransport.Tls && transport != DnsTransport.Https) return emptyList()
+        return servers.split(',', '\n')
+            .map(String::trim)
+            .filter(String::isNotEmpty)
+            .mapNotNull { raw ->
+                val endpoint = DnsServer.normalizeOrNull(raw, transport) ?: return@mapNotNull null
+                if (DnsServer.literalHostOf(endpoint) != null) return@mapNotNull null
+                extractHost(endpoint)
+            }
+            .distinct()
+    }
+
+    fun validate(
+        mode: DnsMode,
+        transport: DnsTransport,
+        servers: String,
+        bootstrap: String,
+    ): DirectDnsValidation {
+        if (mode != DnsMode.Custom) {
+            return DirectDnsValidation.Valid(parse(mode, transport, servers, bootstrap))
+        }
+        val rawServers = servers.split(',', '\n').map(String::trim).filter(String::isNotEmpty)
+        if (rawServers.isEmpty()) return DirectDnsValidation.EmptyServers
+
+        val normalized = mutableListOf<String>()
+        for (raw in rawServers) {
+            val endpoint = DnsServer.normalizeOrNull(raw, transport)
+                ?: return DirectDnsValidation.InvalidServer(raw)
+            normalized += endpoint
+        }
+
+        val requiredHosts = if (transport == DnsTransport.Tls || transport == DnsTransport.Https) {
+            normalized.mapNotNull { endpoint ->
+                if (DnsServer.literalHostOf(endpoint) != null) null else extractHost(endpoint)
+            }.distinct()
+        } else {
+            emptyList()
+        }
+
+        if (requiredHosts.isEmpty()) {
+            return DirectDnsValidation.Valid(parse(mode, transport, servers, ""))
+        }
+
+        val parsedBootstrap = linkedMapOf<String, List<String>>()
+        for (line in bootstrap.lineSequence().map(String::trim).filter(String::isNotEmpty)) {
+            val parts = line.split('=', limit = 2)
+            if (parts.size != 2) return DirectDnsValidation.InvalidBootstrapFormat
+            val host = parts[0].trim().lowercase()
+            if (host.isEmpty()) return DirectDnsValidation.InvalidBootstrapFormat
+            if (host in parsedBootstrap) return DirectDnsValidation.DuplicateBootstrapHost(host)
+            parsedBootstrap[host] = parts[1].split(',', ' ', '\t').filter(String::isNotBlank)
+        }
+
+        for (host in requiredHosts) {
+            val ips = parsedBootstrap[host].orEmpty()
+            if (ips.isEmpty()) return DirectDnsValidation.MissingBootstrap(host)
+            for (rawIp in ips) {
+                val ip = rawIp.trim().removePrefix("[").removeSuffix("]")
+                if (!isValidIpLiteral(ip)) return DirectDnsValidation.InvalidBootstrapIp(host, rawIp)
+            }
+        }
+
+        return DirectDnsValidation.Valid(parse(mode, transport, servers, bootstrap))
+    }
+
+    private fun extractHost(endpoint: String): String? = runCatching {
+        URI(if (endpoint.startsWith("https://")) endpoint else "tls://$endpoint").host?.lowercase()
+    }.getOrNull()
+
+    private fun isValidIpLiteral(ip: String): Boolean {
+        if (ip.isEmpty()) return false
+        val suffix = if (':' in ip) "/128" else "/32"
+        return Cidr.parseOrNull("$ip$suffix") != null
     }
 }

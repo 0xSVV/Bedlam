@@ -5,21 +5,25 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.tooling.preview.Preview
+import ru.shapovalov.bedlam.core.appfilter.domain.model.AppFilterMode
 import ru.shapovalov.bedlam.core.power.domain.model.AlwaysOnVpnState
 import ru.shapovalov.bedlam.core.power.domain.model.PowerReliabilitySnapshot
 import ru.shapovalov.bedlam.core.power.domain.model.PowerRiskLevel
 import ru.shapovalov.bedlam.core.power.domain.model.PowerVendor
 import ru.shapovalov.bedlam.core.power.domain.model.StandbyBucket
+import ru.shapovalov.bedlam.core.routing.domain.model.DnsMode
+import ru.shapovalov.bedlam.feature.settings.presentation.SettingsStore.State.AppFilterSummary
+import ru.shapovalov.bedlam.feature.settings.presentation.SettingsStore.State.RoutingSummary
 import ru.shapovalov.bedlam.feature.settings.presentation.SettingsStore.State.UpdateCheck
 import ru.shapovalov.bedlam.ui.markdown.MarkdownParser
 import ru.shapovalov.bedlam.ui.theme.BedlamTheme
 
-@Preview(name = "Light", showBackground = true, widthDp = 360, heightDp = 640)
+@Preview(name = "Light", showBackground = true, widthDp = 360, heightDp = 760)
 @Preview(
     name = "Dark",
     showBackground = true,
     widthDp = 360,
-    heightDp = 640,
+    heightDp = 760,
     uiMode = Configuration.UI_MODE_NIGHT_YES,
 )
 private annotation class SettingsScreenPreviews
@@ -75,6 +79,34 @@ private val healthyGeneric = PowerReliabilitySnapshot(
     buildFingerprint = PreviewFingerprint,
 )
 
+private val mediumWarningSamsung = healthyGeneric.copy(
+    vendor = PowerVendor.Samsung,
+    batteryUnrestricted = false,
+    riskLevel = PowerRiskLevel.Medium,
+)
+
+private val defaultAppFilterSummary = AppFilterSummary(
+    mode = AppFilterMode.All,
+    selectedCount = 0,
+)
+
+private val blocklistAppFilterSummary = AppFilterSummary(
+    mode = AppFilterMode.Blocklist,
+    selectedCount = 4,
+)
+
+private val defaultRoutingSummary = RoutingSummary(
+    bypassLan = true,
+    dnsMode = DnsMode.Cloudflare,
+    activeDirectRulesCount = 0,
+)
+
+private val customRoutingSummary = RoutingSummary(
+    bypassLan = true,
+    dnsMode = DnsMode.AdGuard,
+    activeDirectRulesCount = 3,
+)
+
 @Composable
 private fun SettingsPreview(content: @Composable () -> Unit) {
     BedlamTheme {
@@ -88,6 +120,8 @@ private fun SettingsRootPreview(
     reliabilitySnapshot: PowerReliabilitySnapshot?,
     availableVersion: String? = null,
     updateCheck: UpdateCheck = UpdateCheck.Idle,
+    appFilterSummary: AppFilterSummary? = defaultAppFilterSummary,
+    routingSummary: RoutingSummary? = defaultRoutingSummary,
 ) {
     SettingsPreview {
         SettingsRoot(
@@ -95,13 +129,15 @@ private fun SettingsRootPreview(
             onOpenRouting = {},
             onOpenBatteryReliability = {},
             onOpenAbout = {},
-            quickSettingsTileAdded = quickSettingsTileAdded,
+            showQuickSettingsTile = !quickSettingsTileAdded,
             onQuickSettingsTileAdded = {},
             reliabilitySnapshot = reliabilitySnapshot,
             confirmedReliabilityFingerprint = null,
             availableVersion = availableVersion,
             updateCheck = updateCheck,
             onCheckForUpdates = {},
+            appFilterSummary = appFilterSummary,
+            routingSummary = routingSummary,
         )
     }
 }
@@ -109,7 +145,12 @@ private fun SettingsRootPreview(
 @SettingsScreenPreviews
 @Composable
 private fun SettingsRootLoadingPreview() {
-    SettingsRootPreview(quickSettingsTileAdded = true, reliabilitySnapshot = null)
+    SettingsRootPreview(
+        quickSettingsTileAdded = true,
+        reliabilitySnapshot = null,
+        appFilterSummary = null,
+        routingSummary = null,
+    )
 }
 
 @AboutScreenPreviews
@@ -122,7 +163,6 @@ private fun AboutPreview() {
             readme = MarkdownParser().parse(PreviewReadme),
             onBack = {},
             onOpenUrl = {},
-            onCopyVersions = {},
         )
     }
 }
@@ -152,7 +192,22 @@ private val PreviewReadme = """
 @SettingsScreenPreviews
 @Composable
 private fun SettingsRootNeedsAttentionPreview() {
-    SettingsRootPreview(quickSettingsTileAdded = false, reliabilitySnapshot = restrictedXiaomi)
+    SettingsRootPreview(
+        quickSettingsTileAdded = false,
+        reliabilitySnapshot = restrictedXiaomi,
+        appFilterSummary = blocklistAppFilterSummary,
+        routingSummary = customRoutingSummary,
+    )
+}
+
+@SettingsScreenPreviews
+@Composable
+private fun SettingsRootMediumWarningPreview() {
+    SettingsRootPreview(
+        quickSettingsTileAdded = true,
+        reliabilitySnapshot = mediumWarningSamsung,
+        updateCheck = UpdateCheck.Checking,
+    )
 }
 
 @SettingsScreenPreviews
@@ -168,6 +223,18 @@ private fun SettingsRootUpdateAvailablePreview() {
         quickSettingsTileAdded = true,
         reliabilitySnapshot = healthyGeneric,
         availableVersion = "1.6.3",
+        appFilterSummary = blocklistAppFilterSummary,
+        routingSummary = customRoutingSummary,
+    )
+}
+
+@SettingsScreenPreviews
+@Composable
+private fun SettingsRootUpdateFailedPreview() {
+    SettingsRootPreview(
+        quickSettingsTileAdded = true,
+        reliabilitySnapshot = healthyGeneric,
+        updateCheck = UpdateCheck.Failed,
     )
 }
 

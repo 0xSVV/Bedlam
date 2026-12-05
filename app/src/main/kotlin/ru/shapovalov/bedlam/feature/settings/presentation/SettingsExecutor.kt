@@ -31,6 +31,12 @@ internal class SettingsExecutor(
 
             is Action.AvailableVersionChanged ->
                 dispatch(Msg.AvailableVersionChanged(action.version))
+
+            is Action.AppFilterSummaryChanged ->
+                dispatch(Msg.AppFilterSummaryChanged(action.summary))
+
+            is Action.RoutingSummaryChanged ->
+                dispatch(Msg.RoutingSummaryChanged(action.summary))
         }
     }
 

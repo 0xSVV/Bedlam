@@ -1,5 +1,6 @@
 package ru.shapovalov.bedlam.feature.appselection.ui
 
+import android.graphics.Bitmap
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
@@ -11,11 +12,15 @@ import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.consumeWindowInsets
+import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
@@ -28,6 +33,7 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.selection.toggleable
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.input.TextFieldLineLimits
 import androidx.compose.foundation.text.input.rememberTextFieldState
@@ -38,16 +44,15 @@ import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
-import androidx.compose.material3.ListItem
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
-import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
@@ -58,17 +63,20 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import kotlinx.coroutines.delay
 import ru.shapovalov.bedlam.R
 import ru.shapovalov.bedlam.core.appfilter.domain.model.AppFilterMode
@@ -81,6 +89,7 @@ import ru.shapovalov.bedlam.ui.theme.spacing
 @Composable
 fun AppSelectionContent(component: AppSelectionComponent, modifier: Modifier = Modifier) {
     val state by component.state.collectAsStateWithLifecycle()
+    val spacing = MaterialTheme.spacing
     var searchVisible by rememberSaveable { mutableStateOf(false) }
     val focusRequester = remember { FocusRequester() }
     val isAllMode = state.mode == AppFilterMode.All
@@ -124,6 +133,7 @@ fun AppSelectionContent(component: AppSelectionComponent, modifier: Modifier = M
                 .padding(padding)
                 .consumeWindowInsets(padding)
                 .imePadding(),
+            contentPadding = PaddingValues(bottom = spacing.xLarge),
         ) {
             if (!searchVisible) {
                 item(key = "mode", contentType = "mode") {
@@ -133,8 +143,8 @@ fun AppSelectionContent(component: AppSelectionComponent, modifier: Modifier = M
                         modifier = Modifier
                             .fillMaxWidth()
                             .padding(
-                                horizontal = MaterialTheme.spacing.large,
-                                vertical = MaterialTheme.spacing.small,
+                                horizontal = spacing.large,
+                                vertical = spacing.small,
                             ),
                     )
                 }
@@ -144,26 +154,56 @@ fun AppSelectionContent(component: AppSelectionComponent, modifier: Modifier = M
                 state.isLoading -> item(key = "loading", contentType = "loading") {
                     LoadingBox(Modifier.fillParentMaxWidth().heightIn(min = 160.dp))
                 }
-                state.filteredApps.isEmpty() -> item(key = "no-results", contentType = "no-results") {
-                    Box(
-                        modifier = Modifier.fillParentMaxWidth().padding(MaterialTheme.spacing.large),
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        Text(
-                            text = stringResource(R.string.app_selection_no_results, state.query),
-                            textAlign = TextAlign.Center,
-                        )
+
+                else -> {
+                    if (state.apps.isNotEmpty()) {
+                        item(key = "apps-header", contentType = "apps-header") {
+                            AppsSectionHeader(
+                                selectedCount = state.selectedPackages.size,
+                                onClear = component::onClearSelection,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(
+                                        start = spacing.large,
+                                        end = spacing.large,
+                                        top = if (searchVisible) 0.dp else spacing.small,
+                                        bottom = spacing.xSmall,
+                                    ),
+                            )
+                        }
                     }
-                }
-                else -> items(state.filteredApps, key = InstalledApp::packageName, contentType = { "app" }) { app ->
-                    AppRow(
-                        app = app,
-                        isSelected = app.packageName in state.selectedPackages,
-                        iconCache = component.iconCache,
-                        iconSizePx = iconSizePx,
-                        onToggle = { component.onTogglePackage(app.packageName) },
-                        modifier = Modifier.animateItem(),
-                    )
+                    if (state.filteredApps.isEmpty()) {
+                        item(key = "no-results", contentType = "no-results") {
+                            Box(
+                                modifier = Modifier
+                                    .fillParentMaxWidth()
+                                    .padding(horizontal = spacing.large, vertical = spacing.xLarge),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                Text(
+                                    text = stringResource(R.string.app_selection_no_results, state.query),
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    textAlign = TextAlign.Center,
+                                )
+                            }
+                        }
+                    } else {
+                        items(
+                            items = state.filteredApps,
+                            key = InstalledApp::packageName,
+                            contentType = { "app" },
+                        ) { app ->
+                            AppRow(
+                                app = app,
+                                isSelected = app.packageName in state.selectedPackages,
+                                iconCache = component.iconCache,
+                                iconSizePx = iconSizePx,
+                                onToggle = { component.onTogglePackage(app.packageName) },
+                                modifier = Modifier.animateItem(),
+                            )
+                        }
+                    }
                 }
             }
         }
@@ -197,10 +237,10 @@ internal fun AppSelectionTopBar(
                 transitionSpec = {
                     if (targetState) {
                         (fadeIn() + slideInHorizontally { it / 3 }) togetherWith
-                                (fadeOut() + slideOutHorizontally { -it / 3 })
+                            (fadeOut() + slideOutHorizontally { -it / 3 })
                     } else {
                         (fadeIn() + slideInHorizontally { -it / 3 }) togetherWith
-                                (fadeOut() + slideOutHorizontally { it / 3 })
+                            (fadeOut() + slideOutHorizontally { it / 3 })
                     }
                 },
                 label = "search-toggle",
@@ -278,7 +318,6 @@ internal fun AppSelectionTopBar(
     )
 }
 
-@OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 internal fun ModeChoices(
     selected: AppFilterMode?,
@@ -290,7 +329,11 @@ internal fun ModeChoices(
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .selectable(selected = selected == mode, role = Role.RadioButton, onClick = { onSelect(mode) })
+                    .selectable(
+                        selected = selected == mode,
+                        role = Role.RadioButton,
+                        onClick = { onSelect(mode) },
+                    )
                     .padding(horizontal = MaterialTheme.spacing.small, vertical = MaterialTheme.spacing.small),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
@@ -311,13 +354,53 @@ internal fun ModeChoices(
 
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
+internal fun AppsSectionHeader(
+    selectedCount: Int,
+    onClear: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val spacing = MaterialTheme.spacing
+    val label = if (selectedCount > 0) {
+        pluralStringResource(R.plurals.app_selection_apps_section_selected, selectedCount, selectedCount)
+    } else {
+        stringResource(R.string.app_selection_apps_section)
+    }
+    Row(
+        modifier = modifier.defaultMinSize(minHeight = SectionHeaderMinHeight),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(
+            text = label,
+            style = MaterialTheme.typography.labelLargeEmphasized,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        AnimatedVisibility(
+            visible = selectedCount > 0,
+            enter = fadeIn(),
+            exit = fadeOut(),
+        ) {
+            TextButton(
+                onClick = onClear,
+                contentPadding = PaddingValues(horizontal = spacing.small, vertical = spacing.xSmall),
+            ) {
+                Text(
+                    text = stringResource(R.string.app_selection_action_clear),
+                    style = MaterialTheme.typography.labelMedium,
+                )
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3ExpressiveApi::class)
+@Composable
 internal fun LoadingBox(modifier: Modifier = Modifier) {
     Box(modifier = modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
         CircularWavyProgressIndicator()
     }
 }
 
-@OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 private fun AppRow(
     app: InstalledApp,
@@ -335,9 +418,67 @@ private fun AppRow(
         value = iconCache.load(app.packageName, iconSizePx)
     }
 
-    @Suppress("DEPRECATION")
-    ListItem(
-        headlineContent = {
+    AppListRow(
+        app = app,
+        icon = icon,
+        isSelected = isSelected,
+        onToggle = onToggle,
+        modifier = modifier,
+    )
+}
+
+@OptIn(ExperimentalMaterial3ExpressiveApi::class)
+@Composable
+internal fun AppListRow(
+    app: InstalledApp,
+    icon: Bitmap?,
+    isSelected: Boolean,
+    onToggle: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val spacing = MaterialTheme.spacing
+    val colorScheme = MaterialTheme.colorScheme
+
+    Row(
+        modifier = modifier
+            .fillMaxWidth()
+            .toggleable(
+                value = isSelected,
+                role = Role.Checkbox,
+                onValueChange = { onToggle() },
+            )
+            .padding(
+                start = spacing.large,
+                end = spacing.medium,
+                top = spacing.medium,
+                bottom = spacing.medium,
+            ),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Box(
+            modifier = Modifier.size(AppIconSize),
+            contentAlignment = Alignment.Center,
+        ) {
+            if (icon != null) {
+                Image(
+                    bitmap = remember(icon) { icon.asImageBitmap() },
+                    contentDescription = null,
+                    modifier = Modifier.size(AppIconSize),
+                )
+            } else {
+                Box(
+                    modifier = Modifier
+                        .size(AppIconSize)
+                        .clip(CircleShape)
+                        .background(colorScheme.surfaceContainerHighest),
+                )
+            }
+        }
+        Spacer(Modifier.width(spacing.large))
+        Column(
+            modifier = Modifier.weight(1f),
+            verticalArrangement = Arrangement.spacedBy(SubtitleSpacing),
+        ) {
             Text(
                 text = app.label,
                 style = if (isSelected) {
@@ -345,42 +486,26 @@ private fun AppRow(
                 } else {
                     MaterialTheme.typography.titleMedium
                 },
+                color = colorScheme.onSurface,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )
-        },
-        supportingContent = {
             Text(
                 text = app.packageName,
                 style = MaterialTheme.typography.labelSmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                color = colorScheme.onSurfaceVariant,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )
-        },
-        leadingContent = {
-            Box(modifier = Modifier.size(AppIconSize), contentAlignment = Alignment.Center) {
-                icon?.let { bitmap ->
-                    Image(
-                        bitmap = remember(bitmap) { bitmap.asImageBitmap() },
-                        contentDescription = null,
-                        modifier = Modifier.size(AppIconSize),
-                    )
-                }
-            }
-        },
-        trailingContent = {
-            Checkbox(checked = isSelected, onCheckedChange = null)
-        },
-        modifier = modifier.toggleable(
-            value = isSelected,
-            role = Role.Checkbox,
-            onValueChange = { onToggle() },
-        ),
-    )
+        }
+        Spacer(Modifier.width(spacing.small))
+        Checkbox(checked = isSelected, onCheckedChange = null)
+    }
 }
 
 private val AppIconSize = 40.dp
+private val SubtitleSpacing = 2.dp
+private val SectionHeaderMinHeight = 36.dp
 
 private fun AppFilterMode.labelRes(): Int = when (this) {
     AppFilterMode.All -> R.string.app_filter_mode_all

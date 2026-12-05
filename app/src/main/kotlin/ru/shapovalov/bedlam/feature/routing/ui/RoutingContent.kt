@@ -1,7 +1,23 @@
 package ru.shapovalov.bedlam.feature.routing.ui
 
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
+import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.ScrollState
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -12,13 +28,22 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.union
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.items
-import androidx.compose.material3.AssistChip
-import androidx.compose.material3.ElevatedCard
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.selectableGroup
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.Button
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
+import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -28,11 +53,12 @@ import androidx.compose.material3.SnackbarDuration
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.SnackbarResult
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
-import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -40,19 +66,43 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.PathEffect
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import ru.shapovalov.bedlam.R
 import ru.shapovalov.bedlam.core.routing.data.RoutePresets
 import ru.shapovalov.bedlam.core.routing.domain.model.DirectRouteSource
+import ru.shapovalov.bedlam.core.routing.domain.model.DnsMode
+import ru.shapovalov.bedlam.core.routing.domain.model.Ipv6Mode
+import ru.shapovalov.bedlam.core.routing.domain.model.RoutingConfig
 import ru.shapovalov.bedlam.feature.routing.presentation.RoutingComponent
 import ru.shapovalov.bedlam.ui.theme.spacing
+import ru.shapovalov.hysteria.api.DnsTransport
+
+internal enum class RoutingTab {
+    Routes,
+    Dns,
+    Advanced,
+}
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 fun RoutingContent(component: RoutingComponent, modifier: Modifier = Modifier) {
     val state by component.state.collectAsStateWithLifecycle()
-    val spacing = MaterialTheme.spacing
     val snackbarHostState = remember { SnackbarHostState() }
     val removedMessage = stringResource(R.string.routing_source_removed)
     val undoLabel = stringResource(R.string.action_undo)
@@ -69,8 +119,13 @@ fun RoutingContent(component: RoutingComponent, modifier: Modifier = Modifier) {
             SnackbarResult.Dismissed -> component.onDismissRemoval(removed.source.id)
         }
     }
+
+    var selectedTab by rememberSaveable { mutableStateOf(RoutingTab.Routes) }
     var showAddSource by rememberSaveable { mutableStateOf(false) }
     var showPresets by rememberSaveable { mutableStateOf(false) }
+    val routesListState = rememberLazyListState()
+    val dnsScrollState = rememberScrollState()
+    val advancedScrollState = rememberScrollState()
 
     val presetStatuses = remember(state.config.sources) {
         val existingAsns = state.config.sources
@@ -82,130 +137,107 @@ fun RoutingContent(component: RoutingComponent, modifier: Modifier = Modifier) {
         }
     }
 
+    val showRefreshAction = selectedTab == RoutingTab.Routes && state.config.sources.isNotEmpty()
+    val refreshSpin = if (showRefreshAction && state.isRefreshing) {
+        rememberInfiniteTransition(label = "routing-refresh-spin").animateFloat(
+            initialValue = 0f,
+            targetValue = 360f,
+            animationSpec = infiniteRepeatable(
+                animation = tween(durationMillis = RefreshSpinDurationMs, easing = LinearEasing),
+                repeatMode = RepeatMode.Restart,
+            ),
+            label = "routing-refresh-rotation",
+        )
+    } else {
+        null
+    }
+
     Scaffold(
         modifier = modifier.fillMaxSize(),
         snackbarHost = { SnackbarHost(snackbarHostState) },
         contentWindowInsets = ScaffoldDefaults.contentWindowInsets.union(WindowInsets.ime),
         topBar = {
-            TopAppBar(
-                title = {
-                    Text(
-                        text = stringResource(R.string.routing_title),
-                        style = MaterialTheme.typography.titleLargeEmphasized,
-                    )
-                },
-                navigationIcon = {
-                    IconButton(onClick = component::onBackPressed) {
-                        Icon(
-                            painterResource(R.drawable.ic_arrow_back),
-                            contentDescription = stringResource(R.string.action_back),
+            Column {
+                TopAppBar(
+                    title = {
+                        Text(
+                            text = stringResource(R.string.routing_title),
+                            style = MaterialTheme.typography.titleLargeEmphasized,
                         )
-                    }
-                },
-                actions = {
-                    IconButton(
-                        onClick = component::onRefreshAll,
-                        enabled = !state.isRefreshing && state.config.sources.isNotEmpty(),
-                    ) {
-                        Icon(
-                            painterResource(R.drawable.ic_refresh),
-                            contentDescription = stringResource(R.string.routing_refresh_cd),
-                        )
-                    }
-                },
-            )
+                    },
+                    navigationIcon = {
+                        IconButton(onClick = component::onBackPressed) {
+                            Icon(
+                                painterResource(R.drawable.ic_arrow_back),
+                                contentDescription = stringResource(R.string.action_back),
+                            )
+                        }
+                    },
+                    actions = {
+                        AnimatedVisibility(
+                            visible = showRefreshAction,
+                            enter = fadeIn() + scaleIn(),
+                            exit = fadeOut() + scaleOut(),
+                        ) {
+                            IconButton(
+                                onClick = component::onRefreshAll,
+                                enabled = !state.isRefreshing,
+                            ) {
+                                Icon(
+                                    painter = painterResource(R.drawable.ic_refresh),
+                                    contentDescription = stringResource(R.string.routing_refresh_cd),
+                                    modifier = Modifier.graphicsLayer {
+                                        rotationZ = refreshSpin?.value ?: 0f
+                                    },
+                                )
+                            }
+                        }
+                    },
+                )
+                RoutingTabBar(
+                    selectedTab = selectedTab,
+                    onSelectTab = { selectedTab = it },
+                )
+            }
         },
     ) { padding ->
-        LazyColumn(
+        AnimatedContent(
+            targetState = selectedTab,
+            transitionSpec = { fadeIn(tween(180)) togetherWith fadeOut(tween(120)) },
             modifier = Modifier
                 .fillMaxSize()
                 .padding(padding),
-            contentPadding = PaddingValues(
-                horizontal = spacing.large,
-                vertical = spacing.medium,
-            ),
-            verticalArrangement = Arrangement.spacedBy(spacing.medium),
-        ) {
-            item(key = "bypass-lan", contentType = "bypass-lan") {
-                BypassLanCard(
-                    bypassLan = state.config.bypassLan,
-                    onSetBypassLan = component::onSetBypassLan,
-                    modifier = Modifier.animateItem(),
-                )
-            }
-            item(key = "ipv6", contentType = "ipv6") {
-                Ipv6Card(
-                    ipv6Mode = state.config.ipv6Mode,
-                    onSetIpv6Mode = component::onSetIpv6Mode,
-                    modifier = Modifier.animateItem(),
-                )
-            }
-            item(key = "mtu", contentType = "mtu") {
-                MtuCard(
-                    mtu = state.config.mtu,
-                    onSetMtu = component::onSetMtu,
-                    modifier = Modifier.animateItem(),
-                )
-            }
-            item(key = "direct-dns", contentType = "direct-dns") {
-                DirectDnsCard(
+            label = "routing-tab-content",
+        ) { tab ->
+            when (tab) {
+                RoutingTab.Routes -> RoutesTabContent(
                     config = state.config,
-                    onSave = component::onSetDirectDns,
-                    modifier = Modifier.animateItem(),
+                    isRefreshing = state.isRefreshing,
+                    listState = routesListState,
+                    onSetBypassLan = component::onSetBypassLan,
+                    onAddSource = { showAddSource = true },
+                    onOpenPresets = { showPresets = true },
+                    onToggleSource = component::onSetSourceEnabled,
+                    onDeleteSource = component::onRemoveSource,
                 )
-            }
-            item(key = "remote-dns", contentType = "remote-dns") {
-                RemoteDnsCard(
-                    dnsMode = state.config.dnsMode,
-                    dnsTransport = state.config.dnsTransport,
-                    customDns = state.config.customDns,
+
+                RoutingTab.Dns -> DnsTabContent(
+                    config = state.config,
+                    scrollState = dnsScrollState,
                     onSetDnsMode = component::onSetDnsMode,
                     onSetDnsTransport = component::onSetDnsTransport,
                     onSetCustomDns = component::onSetCustomDns,
-                    modifier = Modifier.animateItem(),
+                    onSetDirectDns = component::onSetDirectDns,
+                    onSetDnsCacheEnabled = component::onSetDnsCacheEnabled,
+                )
+
+                RoutingTab.Advanced -> AdvancedTabContent(
+                    config = state.config,
+                    scrollState = advancedScrollState,
+                    onSetIpv6Mode = component::onSetIpv6Mode,
+                    onSetMtu = component::onSetMtu,
                 )
             }
-            item(key = "dns-cache", contentType = "dns-cache") {
-                DnsCacheCard(
-                    enabled = state.config.dnsCacheEnabled,
-                    onSetEnabled = component::onSetDnsCacheEnabled,
-                    modifier = Modifier.animateItem(),
-                )
-            }
-
-            item(key = "sources-header", contentType = "sources-header") {
-                SourcesHeaderCard(
-                    modifier = Modifier.animateItem(),
-                    onAdd = { showAddSource = true },
-                    onPresets = { showPresets = true },
-                )
-            }
-
-            if (state.config.sources.isEmpty()) {
-                item(key = "sources-empty", contentType = "sources-empty") {
-                    EmptySourcesRow(modifier = Modifier.animateItem())
-                }
-            } else {
-                items(
-                    items = state.config.sources,
-                    key = { it.source.id },
-                    contentType = { "route-source" },
-                ) { resolved ->
-                    SwipeableSourceCard(
-                        modifier = Modifier.animateItem(
-                            fadeInSpec = tween(220),
-                            fadeOutSpec = tween(180),
-                            placementSpec = tween(220),
-                        ),
-                        resolved = resolved,
-                        isRefreshing = state.isRefreshing,
-                        onToggle = component::onSetSourceEnabled,
-                        onDelete = component::onRemoveSource,
-                    )
-                }
-            }
-
-            item(key = "trailing-space", contentType = "trailing-space") { Spacer(Modifier.height(spacing.large)) }
         }
     }
 
@@ -234,61 +266,389 @@ fun RoutingContent(component: RoutingComponent, modifier: Modifier = Modifier) {
     }
 }
 
+@OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
-internal fun SourcesHeaderCard(
+private fun RoutingTabBar(
+    selectedTab: RoutingTab,
+    onSelectTab: (RoutingTab) -> Unit,
     modifier: Modifier = Modifier,
-    onAdd: () -> Unit,
-    onPresets: () -> Unit,
 ) {
     val spacing = MaterialTheme.spacing
-    ElevatedCard(modifier = modifier.fillMaxWidth(), shape = MaterialTheme.shapes.extraLarge) {
-        Column(modifier = Modifier.padding(vertical = spacing.small)) {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = spacing.large, vertical = spacing.small),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                        text = stringResource(R.string.routing_sources_title),
-                        style = MaterialTheme.typography.titleMediumEmphasized,
-                    )
-                    Spacer(Modifier.height(spacing.xSmall))
-                    Text(
-                        text = stringResource(R.string.routing_sources_hint),
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                }
-                IconButton(onClick = onAdd) {
-                    Icon(
-                        painterResource(R.drawable.ic_add),
-                        contentDescription = stringResource(R.string.routing_sources_add_cd),
-                    )
-                }
-            }
-            Row(
-                modifier = Modifier.padding(horizontal = spacing.large, vertical = spacing.xSmall),
-                horizontalArrangement = Arrangement.spacedBy(spacing.small),
-            ) {
-                AssistChip(
-                    onClick = onPresets,
-                    label = { Text(stringResource(R.string.routing_presets_chip)) },
+    val colorScheme = MaterialTheme.colorScheme
+    Surface(
+        modifier = modifier
+            .fillMaxWidth()
+            .padding(horizontal = spacing.large, vertical = spacing.small),
+        shape = CircleShape,
+        color = colorScheme.surfaceContainerLow,
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .selectableGroup()
+                .padding(TabBarInnerPadding),
+            horizontalArrangement = Arrangement.spacedBy(TabBarInnerPadding),
+        ) {
+            RoutingTab.entries.forEach { tab ->
+                val selected = selectedTab == tab
+                val containerColor by animateColorAsState(
+                    targetValue = if (selected) colorScheme.secondaryContainer else Color.Transparent,
+                    label = "routing-tab-container",
                 )
+                val contentColor by animateColorAsState(
+                    targetValue = if (selected) {
+                        colorScheme.onSecondaryContainer
+                    } else {
+                        colorScheme.onSurfaceVariant
+                    },
+                    label = "routing-tab-content-color",
+                )
+                Surface(
+                    modifier = Modifier
+                        .weight(1f)
+                        .clip(CircleShape)
+                        .selectable(
+                            selected = selected,
+                            role = Role.Tab,
+                            onClick = { onSelectTab(tab) },
+                        ),
+                    shape = CircleShape,
+                    color = containerColor,
+                    contentColor = contentColor,
+                ) {
+                    Box(
+                        modifier = Modifier.padding(vertical = TabPillVerticalPadding),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Text(
+                            text = tab.label(),
+                            style = if (selected) {
+                                MaterialTheme.typography.labelLargeEmphasized
+                            } else {
+                                MaterialTheme.typography.labelLarge
+                            },
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                }
             }
         }
     }
 }
 
 @Composable
-internal fun EmptySourcesRow(modifier: Modifier = Modifier) {
-    ElevatedCard(modifier = modifier.fillMaxWidth(), shape = MaterialTheme.shapes.extraLarge) {
-        Text(
-            text = stringResource(R.string.routing_sources_empty),
-            style = MaterialTheme.typography.bodyMedium,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-            modifier = Modifier.padding(MaterialTheme.spacing.large),
-        )
+internal fun RoutesTabContent(
+    config: RoutingConfig,
+    isRefreshing: Boolean,
+    listState: LazyListState,
+    onSetBypassLan: (Boolean) -> Unit,
+    onAddSource: () -> Unit,
+    onOpenPresets: () -> Unit,
+    onToggleSource: (String, Boolean) -> Unit,
+    onDeleteSource: (String) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val spacing = MaterialTheme.spacing
+    LazyColumn(
+        state = listState,
+        modifier = modifier.fillMaxSize(),
+        contentPadding = PaddingValues(
+            horizontal = spacing.large,
+            vertical = spacing.small,
+        ),
+        verticalArrangement = Arrangement.spacedBy(spacing.medium),
+    ) {
+        item(key = "bypass-lan", contentType = "bypass-lan") {
+            BypassLanCard(
+                bypassLan = config.bypassLan,
+                onSetBypassLan = onSetBypassLan,
+                modifier = Modifier.animateItem(),
+            )
+        }
+
+        item(key = "sources-header", contentType = "sources-header") {
+            DirectRoutesSectionHeader(
+                count = config.sources.size,
+                showActions = config.sources.isNotEmpty(),
+                onAdd = onAddSource,
+                onPresets = onOpenPresets,
+                modifier = Modifier.animateItem(),
+            )
+        }
+
+        if (config.sources.isEmpty()) {
+            item(key = "sources-empty", contentType = "sources-empty") {
+                EmptySourcesCard(
+                    onAdd = onAddSource,
+                    onPresets = onOpenPresets,
+                    modifier = Modifier.animateItem(),
+                )
+            }
+        } else {
+            items(
+                items = config.sources,
+                key = { it.source.id },
+                contentType = { "route-source" },
+            ) { resolved ->
+                SwipeableSourceCard(
+                    modifier = Modifier.animateItem(
+                        fadeInSpec = tween(220),
+                        fadeOutSpec = tween(180),
+                        placementSpec = tween(220),
+                    ),
+                    resolved = resolved,
+                    isRefreshing = isRefreshing,
+                    onToggle = onToggleSource,
+                    onDelete = onDeleteSource,
+                )
+            }
+        }
+
+        item(key = "trailing-space", contentType = "trailing-space") {
+            Spacer(Modifier.height(spacing.large))
+        }
     }
 }
+
+@Composable
+internal fun DnsTabContent(
+    config: RoutingConfig,
+    scrollState: ScrollState,
+    onSetDnsMode: (DnsMode) -> Unit,
+    onSetDnsTransport: (DnsTransport) -> Unit,
+    onSetCustomDns: (List<String>) -> Unit,
+    onSetDirectDns: (DnsMode, DnsTransport, List<String>, Map<String, List<String>>) -> Unit,
+    onSetDnsCacheEnabled: (Boolean) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val spacing = MaterialTheme.spacing
+    Column(
+        modifier = modifier
+            .fillMaxSize()
+            .verticalScroll(scrollState)
+            .padding(horizontal = spacing.large, vertical = spacing.small),
+        verticalArrangement = Arrangement.spacedBy(spacing.medium),
+    ) {
+        RemoteDnsCard(
+            dnsMode = config.dnsMode,
+            dnsTransport = config.dnsTransport,
+            customDns = config.customDns,
+            onSetDnsMode = onSetDnsMode,
+            onSetDnsTransport = onSetDnsTransport,
+            onSetCustomDns = onSetCustomDns,
+        )
+        DirectDnsCard(
+            config = config,
+            onSave = onSetDirectDns,
+        )
+        DnsCacheCard(
+            enabled = config.dnsCacheEnabled,
+            onSetEnabled = onSetDnsCacheEnabled,
+        )
+        Spacer(Modifier.height(spacing.large))
+    }
+}
+
+@Composable
+internal fun AdvancedTabContent(
+    config: RoutingConfig,
+    scrollState: ScrollState,
+    onSetIpv6Mode: (Ipv6Mode) -> Unit,
+    onSetMtu: (Int) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val spacing = MaterialTheme.spacing
+    Column(
+        modifier = modifier
+            .fillMaxSize()
+            .verticalScroll(scrollState)
+            .padding(horizontal = spacing.large, vertical = spacing.small),
+        verticalArrangement = Arrangement.spacedBy(spacing.medium),
+    ) {
+        Ipv6Card(
+            ipv6Mode = config.ipv6Mode,
+            onSetIpv6Mode = onSetIpv6Mode,
+        )
+        MtuCard(
+            mtu = config.mtu,
+            onSetMtu = onSetMtu,
+        )
+        Spacer(Modifier.height(spacing.large))
+    }
+}
+
+@OptIn(ExperimentalMaterial3ExpressiveApi::class)
+@Composable
+internal fun DirectRoutesSectionHeader(
+    count: Int,
+    showActions: Boolean,
+    onAdd: () -> Unit,
+    onPresets: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val spacing = MaterialTheme.spacing
+    Column(
+        modifier = modifier
+            .fillMaxWidth()
+            .padding(start = spacing.xSmall, top = spacing.small),
+        verticalArrangement = Arrangement.spacedBy(spacing.xSmall),
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text(
+                text = if (count > 0) {
+                    stringResource(R.string.routing_sources_title_count, count)
+                } else {
+                    stringResource(R.string.routing_sources_title)
+                },
+                style = MaterialTheme.typography.labelLargeEmphasized,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.weight(1f),
+            )
+            if (showActions) {
+                TextButton(
+                    onClick = onPresets,
+                    contentPadding = PaddingValues(horizontal = spacing.small, vertical = spacing.xSmall),
+                ) {
+                    Text(
+                        text = stringResource(R.string.routing_presets_chip),
+                        style = MaterialTheme.typography.labelMedium,
+                    )
+                }
+                IconButton(onClick = onAdd) {
+                    Icon(
+                        painter = painterResource(R.drawable.ic_add),
+                        contentDescription = stringResource(R.string.routing_sources_add_cd),
+                    )
+                }
+            }
+        }
+        if (showActions) {
+            Text(
+                text = stringResource(R.string.routing_sources_hint),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3ExpressiveApi::class)
+@Composable
+internal fun EmptySourcesCard(
+    onAdd: () -> Unit,
+    onPresets: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val spacing = MaterialTheme.spacing
+    val colorScheme = MaterialTheme.colorScheme
+    val borderColor = colorScheme.outlineVariant
+    Surface(
+        modifier = modifier
+            .fillMaxWidth()
+            .drawWithContent {
+                drawContent()
+                val strokePx = BlueprintBorderWidth.toPx()
+                val halfStroke = strokePx / 2f
+                val cornerPx = (RoutingCardRadius.toPx() - halfStroke).coerceAtLeast(0f)
+                drawRoundRect(
+                    color = borderColor,
+                    topLeft = Offset(halfStroke, halfStroke),
+                    size = Size(size.width - strokePx, size.height - strokePx),
+                    cornerRadius = CornerRadius(cornerPx, cornerPx),
+                    style = Stroke(
+                        width = strokePx,
+                        cap = StrokeCap.Round,
+                        pathEffect = PathEffect.dashPathEffect(
+                            floatArrayOf(BlueprintDashLength.toPx(), BlueprintDashGap.toPx()),
+                            0f,
+                        ),
+                    ),
+                )
+            },
+        shape = RoutingCardShape,
+        color = colorScheme.surfaceContainerLow,
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = spacing.large, vertical = spacing.xLarge),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(spacing.small),
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(EmptyIconContainerSize)
+                    .clip(CircleShape)
+                    .background(colorScheme.secondaryContainer),
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(
+                    painter = painterResource(R.drawable.ic_lan),
+                    contentDescription = null,
+                    tint = colorScheme.onSecondaryContainer,
+                    modifier = Modifier.size(EmptyIconSize),
+                )
+            }
+            Spacer(Modifier.height(spacing.xSmall))
+            Text(
+                text = stringResource(R.string.routing_sources_empty_title),
+                style = MaterialTheme.typography.titleMediumEmphasized,
+                color = colorScheme.onSurface,
+                textAlign = TextAlign.Center,
+            )
+            Text(
+                text = stringResource(R.string.routing_sources_empty),
+                style = MaterialTheme.typography.bodySmall,
+                color = colorScheme.onSurfaceVariant,
+                textAlign = TextAlign.Center,
+            )
+            Spacer(Modifier.height(spacing.small))
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(spacing.small),
+            ) {
+                Button(
+                    onClick = onAdd,
+                    modifier = Modifier.weight(1f),
+                ) {
+                    Icon(
+                        painter = painterResource(R.drawable.ic_add),
+                        contentDescription = null,
+                        modifier = Modifier.size(EmptyActionIconSize),
+                    )
+                    Spacer(Modifier.width(spacing.xSmall))
+                    Text(stringResource(R.string.routing_sources_add_action))
+                }
+                FilledTonalButton(
+                    onClick = onPresets,
+                    modifier = Modifier.weight(1f),
+                ) {
+                    Text(stringResource(R.string.routing_presets_chip))
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun RoutingTab.label(): String = stringResource(
+    when (this) {
+        RoutingTab.Routes -> R.string.routing_tab_routes
+        RoutingTab.Dns -> R.string.routing_tab_dns
+        RoutingTab.Advanced -> R.string.routing_tab_advanced
+    }
+)
+
+private const val RefreshSpinDurationMs = 1000
+private val TabBarInnerPadding = 4.dp
+private val TabPillVerticalPadding = 10.dp
+private val EmptyIconContainerSize = 44.dp
+private val EmptyIconSize = 22.dp
+private val EmptyActionIconSize = 18.dp
+private val BlueprintBorderWidth = 1.dp
+private val BlueprintDashLength = 6.dp
+private val BlueprintDashGap = 5.dp

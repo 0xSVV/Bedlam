@@ -61,4 +61,66 @@ class DirectDnsInputTest {
         assertTrue(DirectDnsInput.parse(DnsMode.Cloudflare, DnsTransport.Https, "", "").bootstrap.isNotEmpty())
         assertTrue(DirectDnsInput.parse(DnsMode.System, DnsTransport.Tcp, "", "").servers.isEmpty())
     }
+
+    @Test
+    fun `requiredBootstrapHosts only returns non-IP hostnames for encrypted custom direct DNS`() {
+        assertEquals(
+            emptyList<String>(),
+            DirectDnsInput.requiredBootstrapHosts(DnsMode.Custom, DnsTransport.Https, "9.9.9.9, 1.1.1.1"),
+        )
+        assertEquals(
+            listOf("dns.quad9.net"),
+            DirectDnsInput.requiredBootstrapHosts(
+                DnsMode.Custom,
+                DnsTransport.Https,
+                "https://dns.quad9.net/dns-query, 9.9.9.9",
+            ),
+        )
+        assertEquals(
+            emptyList<String>(),
+            DirectDnsInput.requiredBootstrapHosts(DnsMode.Custom, DnsTransport.Tcp, "9.9.9.9"),
+        )
+    }
+
+    @Test
+    fun `validate returns specific errors for custom direct DNS drafts`() {
+        assertEquals(
+            DirectDnsValidation.EmptyServers,
+            DirectDnsInput.validate(DnsMode.Custom, DnsTransport.Tls, "", ""),
+        )
+        assertEquals(
+            DirectDnsValidation.MissingBootstrap("dns.example"),
+            DirectDnsInput.validate(DnsMode.Custom, DnsTransport.Tls, "dns.example", ""),
+        )
+        assertEquals(
+            DirectDnsValidation.InvalidBootstrapFormat,
+            DirectDnsInput.validate(DnsMode.Custom, DnsTransport.Tls, "dns.example", "not-a-mapping"),
+        )
+        assertEquals(
+            DirectDnsValidation.DuplicateBootstrapHost("dns.example"),
+            DirectDnsInput.validate(
+                DnsMode.Custom,
+                DnsTransport.Tls,
+                "dns.example",
+                "dns.example=192.0.2.1\ndns.example=192.0.2.2",
+            ),
+        )
+        assertEquals(
+            DirectDnsValidation.InvalidBootstrapIp("dns.example", "bad-ip"),
+            DirectDnsInput.validate(
+                DnsMode.Custom,
+                DnsTransport.Tls,
+                "dns.example",
+                "dns.example=bad-ip",
+            ),
+        )
+        assertTrue(
+            DirectDnsInput.validate(
+                DnsMode.Custom,
+                DnsTransport.Https,
+                "9.9.9.9",
+                "ignored stale text",
+            ) is DirectDnsValidation.Valid,
+        )
+    }
 }

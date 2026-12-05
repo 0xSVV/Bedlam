@@ -3,7 +3,9 @@ package ru.shapovalov.bedlam.feature.settings.presentation
 import com.arkivanov.mvikotlin.core.store.Store
 import com.arkivanov.mvikotlin.core.store.StoreFactory
 import me.tatarka.inject.annotations.Inject
+import ru.shapovalov.bedlam.core.appfilter.domain.usecase.ObserveAppFilterUseCase
 import ru.shapovalov.bedlam.core.power.domain.repository.PowerReliabilityRepository
+import ru.shapovalov.bedlam.core.routing.domain.repository.RoutingRepository
 import ru.shapovalov.bedlam.core.vpn.tile.domain.repository.QuickSettingsTileRepository
 import ru.shapovalov.bedlam.feature.update.domain.usecase.FetchUpdateUseCase
 import ru.shapovalov.bedlam.feature.update.domain.usecase.ObserveAvailableVersionUseCase
@@ -15,6 +17,8 @@ class SettingsStoreFactory(
     private val quickSettingsTileRepository: QuickSettingsTileRepository,
     private val observeAvailableVersion: ObserveAvailableVersionUseCase,
     private val fetchUpdate: FetchUpdateUseCase,
+    private val observeAppFilter: ObserveAppFilterUseCase,
+    private val routingRepository: RoutingRepository,
 ) {
     fun create(): SettingsStore =
         object : SettingsStore,
@@ -26,6 +30,8 @@ class SettingsStoreFactory(
                     powerReliabilityRepository = powerReliabilityRepository,
                     quickSettingsTileRepository = quickSettingsTileRepository,
                     observeAvailableVersion = observeAvailableVersion,
+                    observeAppFilter = observeAppFilter,
+                    routingRepository = routingRepository,
                 ),
                 executorFactory = {
                     SettingsExecutor(
