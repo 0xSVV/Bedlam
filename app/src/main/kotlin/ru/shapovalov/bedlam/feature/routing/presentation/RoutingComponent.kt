@@ -29,6 +29,11 @@ class RoutingComponent(
     fun onSetMtu(mtu: Int) = store.accept(RoutingStore.Intent.SetMtu(mtu))
     fun onSetCustomDns(servers: List<String>) =
         store.accept(RoutingStore.Intent.SetCustomDns(servers))
+    fun onSetRemoteDns(
+        mode: DnsMode,
+        transport: DnsTransport,
+        servers: List<String>,
+    ) = store.accept(RoutingStore.Intent.SetRemoteDns(mode, transport, servers))
     fun onSetDirectDns(
         mode: DnsMode,
         transport: DnsTransport,

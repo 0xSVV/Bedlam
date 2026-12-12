@@ -123,4 +123,70 @@ class DirectDnsInputTest {
             ) is DirectDnsValidation.Valid,
         )
     }
+
+    @Test
+    fun `every prefix of digit-leading hostnames validates safely and complete hostnames request bootstrap`() {
+        val tlsSamples = listOf("dns.1.example", "1dot1dot1dot1.cloudflare-dns.com")
+        for (fullHost in tlsSamples) {
+            for (len in 1..fullHost.length) {
+                val prefix = fullHost.substring(0, len)
+                val validation = DirectDnsInput.validate(DnsMode.Custom, DnsTransport.Tls, prefix, "")
+                val required = DirectDnsInput.requiredBootstrapHosts(DnsMode.Custom, DnsTransport.Tls, prefix)
+                assertFalse(validation is DirectDnsValidation.Valid, "TLS prefix '$prefix' without bootstrap must not be valid")
+                if (prefix == "dns.1" || prefix == "1dot1dot1dot1") {
+                    assertEquals(DirectDnsValidation.InvalidServer(prefix), validation)
+                    assertEquals(emptyList<String>(), required)
+                }
+            }
+            assertEquals(
+                listOf(fullHost),
+                DirectDnsInput.requiredBootstrapHosts(DnsMode.Custom, DnsTransport.Tls, fullHost),
+            )
+            assertEquals(
+                DirectDnsValidation.MissingBootstrap(fullHost),
+                DirectDnsInput.validate(DnsMode.Custom, DnsTransport.Tls, fullHost, ""),
+            )
+            assertTrue(
+                DirectDnsInput.validate(
+                    DnsMode.Custom,
+                    DnsTransport.Tls,
+                    fullHost,
+                    "$fullHost=1.1.1.1",
+                ) is DirectDnsValidation.Valid,
+            )
+        }
+
+        val httpsSamples = listOf(
+            "dns.1.example" to "dns.1.example",
+            "1dot1dot1dot1.cloudflare-dns.com" to "1dot1dot1dot1.cloudflare-dns.com",
+            "https://dns.1.example/dns-query" to "dns.1.example",
+            "https://1dot1dot1dot1.cloudflare-dns.com/dns-query" to "1dot1dot1dot1.cloudflare-dns.com",
+        )
+        for ((input, expectedHost) in httpsSamples) {
+            for (len in 1..input.length) {
+                val prefix = input.substring(0, len)
+                val validation = DirectDnsInput.validate(DnsMode.Custom, DnsTransport.Https, prefix, "")
+                assertFalse(validation is DirectDnsValidation.Valid, "HTTPS prefix '$prefix' without bootstrap must not be valid")
+                if (prefix == "dns.1" || prefix == "https://dns.1") {
+                    assertEquals(DirectDnsValidation.InvalidServer(prefix), validation)
+                }
+            }
+            assertEquals(
+                listOf(expectedHost),
+                DirectDnsInput.requiredBootstrapHosts(DnsMode.Custom, DnsTransport.Https, input),
+            )
+            assertEquals(
+                DirectDnsValidation.MissingBootstrap(expectedHost),
+                DirectDnsInput.validate(DnsMode.Custom, DnsTransport.Https, input, ""),
+            )
+            assertTrue(
+                DirectDnsInput.validate(
+                    DnsMode.Custom,
+                    DnsTransport.Https,
+                    input,
+                    "$expectedHost=1.1.1.1",
+                ) is DirectDnsValidation.Valid,
+            )
+        }
+    }
 }

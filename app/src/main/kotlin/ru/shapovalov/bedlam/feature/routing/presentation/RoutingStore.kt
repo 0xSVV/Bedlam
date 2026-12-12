@@ -16,6 +16,11 @@ interface RoutingStore : Store<RoutingStore.Intent, RoutingStore.State, Nothing>
         data class SetDnsMode(val mode: DnsMode) : Intent
         data class SetDnsTransport(val transport: DnsTransport) : Intent
         data class SetCustomDns(val servers: List<String>) : Intent
+        data class SetRemoteDns(
+            val mode: DnsMode,
+            val transport: DnsTransport,
+            val servers: List<String>,
+        ) : Intent
         data class SetDirectDns(
             val mode: DnsMode,
             val transport: DnsTransport,

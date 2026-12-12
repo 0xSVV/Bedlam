@@ -121,6 +121,21 @@ class AppSelectionReducerTest {
         assertFalse(AppSelectionReducer.reduceAll(filterFirst, Msg.AppsLoaded(apps)).isLoading)
     }
 
+    @Test
+    fun `selected only filter composes with search query`() {
+        val loaded = AppSelectionReducer.reduceAll(
+            AppSelectionStore.State(),
+            Msg.FilterLoaded(AppFilterMode.Allowlist, setOf("a.alpha", "c.gamma")),
+            Msg.AppsLoaded(apps),
+        )
+
+        val selectedOnly = AppSelectionReducer.reduceAll(loaded, Msg.SelectedOnlyToggled)
+        assertEquals(listOf("a.alpha", "c.gamma"), selectedOnly.packages())
+
+        val queried = AppSelectionReducer.reduceAll(selectedOnly, Msg.QueryChanged("gam"))
+        assertEquals(listOf("c.gamma"), queried.packages())
+    }
+
     private fun AppSelectionStore.State.packages(): List<String> =
         filteredApps.map { it.packageName }
 }

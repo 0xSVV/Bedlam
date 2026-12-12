@@ -37,6 +37,9 @@ jobs:
       - name: Unit tests
         run: ./gradlew testDebugUnitTest --stacktrace
 
+      - name: Build Android UI tests
+        run: ./gradlew :app:assembleDebugAndroidTest --stacktrace
+
       - name: Lint
         run: ./gradlew :app:lintRelease :hysteria:lintRelease --stacktrace
 

@@ -18,6 +18,7 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonGroupDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LocalContentColor
@@ -26,6 +27,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.SheetValue
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.ToggleButton
 import androidx.compose.material3.rememberBottomSheetState
@@ -37,6 +39,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
@@ -59,6 +62,8 @@ import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import ru.shapovalov.bedlam.R
+import ru.shapovalov.bedlam.core.profile.domain.model.BatchImportEntry
+import ru.shapovalov.bedlam.core.profile.domain.model.Profile
 import ru.shapovalov.bedlam.core.profile.domain.model.ProfileImportFailure
 import ru.shapovalov.bedlam.core.profile.domain.model.ProfileImportFormat
 import ru.shapovalov.bedlam.core.profile.domain.model.ProfileImportPreview
@@ -66,10 +71,12 @@ import ru.shapovalov.bedlam.core.profile.domain.model.detectProfileImportFormat
 import ru.shapovalov.bedlam.core.profile.domain.model.extractProfileImportName
 import ru.shapovalov.bedlam.core.profile.domain.model.previewProfileImport
 import ru.shapovalov.bedlam.feature.dashboard.presentation.DashboardStore
+import ru.shapovalov.bedlam.ui.theme.extendedColors
 import ru.shapovalov.bedlam.ui.theme.spacing
 
 private val ImportProgressSize = 18.dp
 private val ImportButtonMinHeight = 48.dp
+private const val MaxPreviewEntries = 8
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -80,6 +87,9 @@ internal fun ImportProfileSheet(
     failures: List<ProfileImportFailure>,
     closing: Boolean,
     onDismiss: () -> Unit,
+    existingProfiles: List<Profile> = emptyList(),
+    importedCount: Int = 0,
+    attemptedTotal: Int = 0,
     onImport: (ProfileImportFormat, String, String) -> Unit,
 ) {
     val sheetState = rememberBottomSheetState(
@@ -122,27 +132,37 @@ internal fun ImportProfileSheet(
         if (format == ProfileImportFormat.Link) linkText = "" else jsonText = ""
         syncAutofilledName(format, "")
     }
-    val preview = remember(text, format) { previewProfileImport(text, format) }
-    val batchCount = (preview as? ProfileImportPreview.Batch)?.count
-    val isBatch = batchCount != null
-    val canSubmit = text.isNotBlank() && !isImporting && !closing
+    val preview = remember(text, format, existingProfiles) {
+        previewProfileImport(text, format, existingProfiles)
+    }
+    val batchPreview = preview as? ProfileImportPreview.Batch
+    val isBatch = batchPreview != null
+    val validBatchCount = batchPreview?.validEntries?.size ?: 0
+    val canSubmit = text.isNotBlank() &&
+        !isImporting &&
+        !closing &&
+        (!isBatch || validBatchCount > 0)
     fun submit() {
         attemptedText = text
         attemptedFormat = format
         onImport(format, text, if (isBatch) "" else name)
     }
-    val failuresText = if (failures.isEmpty()) {
-        null
-    } else {
-        stringResource(R.string.import_links_none) + "\n" + importFailuresText(failures)
+    val retainedPartialImport = importedCount > 0 && failures.isNotEmpty()
+    val failuresText = when {
+        failures.isEmpty() -> null
+        retainedPartialImport ->
+            stringResource(R.string.import_links_partial_retained, importedCount, attemptedTotal) +
+                "\n" + importFailuresText(failures)
+
+        else -> stringResource(R.string.import_links_none) + "\n" + importFailuresText(failures)
     }
     val shownError = (failuresText ?: error?.ifEmpty { stringResource(R.string.import_error_failed) })
-        ?.takeIf { (attemptedFormat == format) && (attemptedText == text) }
+        ?.takeIf { retainedPartialImport || ((attemptedFormat == format) && (attemptedText == text)) }
     val previewSupportingText = when {
         shownError != null -> null
         preview is ProfileImportPreview.Single -> preview.serverAddress
-        preview is ProfileImportPreview.Batch ->
-            pluralStringResource(R.plurals.import_links_detected, preview.count, preview.count)
+        batchPreview != null ->
+            pluralStringResource(R.plurals.import_links_detected, batchPreview.count, batchPreview.count)
 
         else -> null
     }
@@ -217,7 +237,7 @@ internal fun ImportProfileSheet(
                 textStyle = LocalTextStyle.current.copy(fontFamily = FontFamily.Monospace),
                 minLines = if (format == ProfileImportFormat.Json) 4 else 1,
                 maxLines = if (format == ProfileImportFormat.Json) 8 else 4,
-                isError = shownError != null,
+                isError = shownError != null && !retainedPartialImport,
                 supportingText = when {
                     shownError != null -> { { Text(shownError) } }
                     previewSupportingText != null -> {
@@ -282,6 +302,9 @@ internal fun ImportProfileSheet(
                     .fillMaxWidth()
                     .nestedScroll(blockSheetDismissScroll),
             )
+            if (batchPreview != null && batchPreview.entries.isNotEmpty()) {
+                BatchReviewCard(batch = batchPreview)
+            }
             AnimatedVisibility(visible = !isBatch) {
                 OutlinedTextField(
                     value = name,
@@ -332,10 +355,20 @@ internal fun ImportProfileSheet(
                     )
                 } else {
                     Text(
-                        text = if (batchCount != null) {
-                            pluralStringResource(R.plurals.import_action_import_many, batchCount, batchCount)
-                        } else {
-                            stringResource(R.string.import_action_import)
+                        text = when {
+                            batchPreview == null -> stringResource(R.string.import_action_import)
+                            validBatchCount == 0 -> stringResource(R.string.import_action_import)
+                            validBatchCount < batchPreview.count -> pluralStringResource(
+                                R.plurals.import_action_import_valid_many,
+                                validBatchCount,
+                                validBatchCount,
+                            )
+
+                            else -> pluralStringResource(
+                                R.plurals.import_action_import_many,
+                                validBatchCount,
+                                validBatchCount,
+                            )
                         },
                     )
                 }
@@ -353,6 +386,132 @@ internal fun ImportProfileSheet(
         } finally {
             if (isActive) onDismiss()
         }
+    }
+}
+
+@Composable
+private fun BatchReviewCard(batch: ProfileImportPreview.Batch) {
+    val spacing = MaterialTheme.spacing
+    val colorScheme = MaterialTheme.colorScheme
+    val extendedColors = MaterialTheme.extendedColors
+    val validCount = batch.validEntries.size
+    val duplicateCount = batch.duplicateEntries.size
+    val malformedCount = batch.malformedEntries.size
+    val summaryParts = buildList {
+        if (validCount > 0) add(stringResource(R.string.import_batch_summary_valid, validCount))
+        if (duplicateCount > 0) {
+            add(pluralStringResource(R.plurals.import_batch_summary_duplicate, duplicateCount, duplicateCount))
+        }
+        if (malformedCount > 0) add(stringResource(R.string.import_batch_summary_malformed, malformedCount))
+    }
+
+    Surface(
+        modifier = Modifier.fillMaxWidth(),
+        shape = MaterialTheme.shapes.medium,
+        color = colorScheme.surfaceContainerLow,
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(spacing.medium),
+            verticalArrangement = Arrangement.spacedBy(spacing.small),
+        ) {
+            Text(
+                text = summaryParts.joinToString(" · "),
+                style = MaterialTheme.typography.labelLarge,
+                color = colorScheme.onSurfaceVariant,
+            )
+            val visibleEntries = batch.entries.take(MaxPreviewEntries)
+            visibleEntries.forEachIndexed { index, entry ->
+                if (index > 0) {
+                    HorizontalDivider(color = colorScheme.outlineVariant.copy(alpha = 0.4f))
+                }
+                when (entry) {
+                    is BatchImportEntry.Valid -> BatchReviewRow(
+                        title = entry.name,
+                        subtitle = entry.destination,
+                        status = stringResource(R.string.import_batch_status_ready),
+                        statusColor = extendedColors.statusGood,
+                        monoSubtitle = true,
+                    )
+
+                    is BatchImportEntry.Duplicate -> BatchReviewRow(
+                        title = entry.name,
+                        subtitle = entry.destination,
+                        status = stringResource(R.string.import_batch_status_duplicate, entry.existingName),
+                        statusColor = extendedColors.statusWarning,
+                        monoSubtitle = true,
+                    )
+
+                    is BatchImportEntry.Malformed -> BatchReviewRow(
+                        title = stringResource(R.string.import_batch_entry_number, entry.position),
+                        subtitle = entry.reason.ifBlank {
+                            stringResource(R.string.import_link_failed_unknown, entry.position)
+                        },
+                        status = stringResource(R.string.import_batch_status_invalid),
+                        statusColor = colorScheme.error,
+                        monoSubtitle = false,
+                    )
+                }
+            }
+            val hiddenCount = batch.entries.size - visibleEntries.size
+            if (hiddenCount > 0) {
+                Text(
+                    text = pluralStringResource(R.plurals.import_batch_more_entries, hiddenCount, hiddenCount),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = colorScheme.onSurfaceVariant,
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun BatchReviewRow(
+    title: String,
+    subtitle: String,
+    status: String,
+    statusColor: androidx.compose.ui.graphics.Color,
+    monoSubtitle: Boolean,
+) {
+    val spacing = MaterialTheme.spacing
+    val colorScheme = MaterialTheme.colorScheme
+    Column(
+        modifier = Modifier.fillMaxWidth(),
+        verticalArrangement = Arrangement.spacedBy(2.dp),
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(spacing.small),
+        ) {
+            Text(
+                text = title,
+                style = MaterialTheme.typography.bodyMedium,
+                color = colorScheme.onSurface,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f),
+            )
+            Text(
+                text = status,
+                style = MaterialTheme.typography.labelSmall,
+                color = statusColor,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
+        Text(
+            text = subtitle,
+            style = if (monoSubtitle) {
+                MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace)
+            } else {
+                MaterialTheme.typography.bodySmall
+            },
+            color = colorScheme.onSurfaceVariant,
+            maxLines = 2,
+            overflow = TextOverflow.Ellipsis,
+        )
     }
 }
 

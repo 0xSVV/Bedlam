@@ -3,11 +3,12 @@ package ru.shapovalov.bedlam.feature.routing.presentation
 import ru.shapovalov.bedlam.core.routing.domain.model.Cidr
 import ru.shapovalov.bedlam.core.routing.domain.model.DnsMode
 import ru.shapovalov.bedlam.core.routing.domain.model.DnsServer
+import ru.shapovalov.bedlam.core.routing.domain.model.DnsServerEndpointParse
+import ru.shapovalov.bedlam.core.routing.domain.model.ParsedDnsServer
 import ru.shapovalov.bedlam.core.routing.domain.model.RoutingConfig
 import ru.shapovalov.bedlam.core.routing.engine.DirectDnsPlanner
 import ru.shapovalov.hysteria.api.DirectDnsConfig
 import ru.shapovalov.hysteria.api.DnsTransport
-import java.net.URI
 
 internal sealed interface DirectDnsValidation {
     data class Valid(val config: DirectDnsConfig) : DirectDnsValidation
@@ -56,9 +57,11 @@ internal object DirectDnsInput {
             .map(String::trim)
             .filter(String::isNotEmpty)
             .mapNotNull { raw ->
-                val endpoint = DnsServer.normalizeOrNull(raw, transport) ?: return@mapNotNull null
-                if (DnsServer.literalHostOf(endpoint) != null) return@mapNotNull null
-                extractHost(endpoint)
+                val parsed = DnsServer.parseEndpoint(raw, transport) as? DnsServerEndpointParse.Valid
+                    ?: return@mapNotNull null
+                val endpoint = parsed.endpoint
+                if (endpoint.isIpLiteral || endpoint.host.isEmpty()) return@mapNotNull null
+                endpoint.host.lowercase()
             }
             .distinct()
     }
@@ -75,16 +78,19 @@ internal object DirectDnsInput {
         val rawServers = servers.split(',', '\n').map(String::trim).filter(String::isNotEmpty)
         if (rawServers.isEmpty()) return DirectDnsValidation.EmptyServers
 
-        val normalized = mutableListOf<String>()
+        val parsed = mutableListOf<ParsedDnsServer>()
         for (raw in rawServers) {
-            val endpoint = DnsServer.normalizeOrNull(raw, transport)
+            val result = DnsServer.parseEndpoint(raw, transport) as? DnsServerEndpointParse.Valid
                 ?: return DirectDnsValidation.InvalidServer(raw)
-            normalized += endpoint
+            if (result.endpoint.host.isEmpty()) {
+                return DirectDnsValidation.InvalidServer(raw)
+            }
+            parsed += result.endpoint
         }
 
         val requiredHosts = if (transport == DnsTransport.Tls || transport == DnsTransport.Https) {
-            normalized.mapNotNull { endpoint ->
-                if (DnsServer.literalHostOf(endpoint) != null) null else extractHost(endpoint)
+            parsed.mapNotNull { endpoint ->
+                if (endpoint.isIpLiteral) null else endpoint.host.lowercase()
             }.distinct()
         } else {
             emptyList()
@@ -115,10 +121,6 @@ internal object DirectDnsInput {
 
         return DirectDnsValidation.Valid(parse(mode, transport, servers, bootstrap))
     }
-
-    private fun extractHost(endpoint: String): String? = runCatching {
-        URI(if (endpoint.startsWith("https://")) endpoint else "tls://$endpoint").host?.lowercase()
-    }.getOrNull()
 
     private fun isValidIpLiteral(ip: String): Boolean {
         if (ip.isEmpty()) return false

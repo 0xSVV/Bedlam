@@ -59,9 +59,13 @@
     <string name="dashboard_select_profile_hint">Select a profile to connect</string>
     <string name="dashboard_profiles_section">PROFILES</string>
     <string name="dashboard_profiles_section_count">PROFILES · %1$d</string>
-    <string name="dashboard_ping_all">Ping all</string>
-    <string name="dashboard_ping_single">Ping</string>
+    <string name="dashboard_ping_all">Test all</string>
+    <string name="dashboard_ping_single">Test</string>
     <string name="dashboard_ping_profile_cd">Measure latency of %1$s</string>
+    <string name="dashboard_session_vpn">Session · VPN</string>
+    <string name="dashboard_session_direct">Session · Direct</string>
+    <string name="dashboard_sticky_switch_prompt">Switch to %1$s?</string>
+    <string name="dashboard_action_switch">Switch</string>
 
     <string name="dashboard_state_disconnected">Disconnected</string>
     <string name="dashboard_state_connecting">Connecting…</string>
@@ -91,6 +95,10 @@
         <item quantity="one">Import %1$d profile</item>
         <item quantity="other">Import %1$d profiles</item>
     </plurals>
+    <plurals name="import_action_import_valid_many">
+        <item quantity="one">Import %1$d valid profile</item>
+        <item quantity="other">Import %1$d valid profiles</item>
+    </plurals>
     <plurals name="import_links_detected">
         <item quantity="one">%1$d link detected</item>
         <item quantity="other">%1$d links detected</item>
@@ -101,6 +109,21 @@
     <string name="import_link_duplicate">Link %1$d is already saved as \"%2$s\"</string>
     <string name="import_links_none">No links were imported</string>
     <string name="import_links_partial">Links imported: %1$d of %2$d</string>
+    <string name="import_links_partial_retained" tools:ignore="PluralsCandidate">Imported %1$d of %2$d — fix or remove the remaining entries</string>
+    <string name="import_batch_summary_valid" tools:ignore="PluralsCandidate">%1$d valid</string>
+    <plurals name="import_batch_summary_duplicate">
+        <item quantity="one">%1$d duplicate</item>
+        <item quantity="other">%1$d duplicates</item>
+    </plurals>
+    <string name="import_batch_summary_malformed" tools:ignore="PluralsCandidate">%1$d invalid</string>
+    <string name="import_batch_status_ready">Ready</string>
+    <string name="import_batch_status_duplicate">Duplicate of %1$s</string>
+    <string name="import_batch_status_invalid">Invalid</string>
+    <string name="import_batch_entry_number">Link %1$d</string>
+    <plurals name="import_batch_more_entries">
+        <item quantity="one">+%1$d more entry</item>
+        <item quantity="other">+%1$d more entries</item>
+    </plurals>
     <plurals name="import_links_done">
         <item quantity="one">Imported %1$d profile</item>
         <item quantity="other">Imported %1$d profiles</item>
@@ -118,6 +141,9 @@
     <string name="settings_about_github_subtitle">github.com/0xSVV/Bedlam</string>
     <string name="settings_about_license_title">License</string>
     <string name="settings_about_license_subtitle">GPL-3.0-or-later</string>
+    <string name="settings_about_readme_title">README</string>
+    <string name="settings_about_readme_subtitle_collapsed">Tap to read technical documentation</string>
+    <string name="settings_about_readme_subtitle_expanded">Tap to collapse documentation</string>
     <string name="settings_apps_title">Apps to proxy</string>
     <string name="settings_apps_summary_allowlist_empty">Only selected apps · None</string>
     <string name="settings_apps_summary_blocklist_empty">Exclude selected apps · None</string>
@@ -157,8 +183,9 @@
     <string name="settings_reliability_subtitle_ok">%1$s looks good</string>
     <string name="settings_reliability_badge_action">Action</string>
     <string name="settings_reliability_badge_check">Check</string>
-    <string name="settings_reliability_hero_confirmed_title">Checklist completed</string>
-    <string name="settings_reliability_hero_confirmed_body">Saved for this %1$s build. You\'ll only be asked again after a system update</string>
+    <string name="settings_reliability_hero_confirmed_body">All reliability checks look good for this %1$s build</string>
+    <string name="settings_reliability_hero_restricted_title">Background access is restricted</string>
+    <string name="settings_reliability_hero_restricted_body">Allow background access below so the tunnel stays up with the screen off</string>
     <string name="settings_reliability_hero_high_title">%1$s may stop Bedlam</string>
     <string name="settings_reliability_hero_high_body">Review the steps below so the tunnel stays up with the screen off</string>
     <string name="settings_reliability_hero_medium_title">Quick check recommended</string>
@@ -174,7 +201,7 @@
     <string name="settings_reliability_check_restricted_title">Background access</string>
     <string name="settings_reliability_check_restricted_body">standby bucket: %1$s</string>
     <string name="settings_reliability_check_notifications_title">VPN notification</string>
-    <string name="settings_reliability_check_notifications_body">required to keep tunnel running</string>
+    <string name="settings_reliability_check_notifications_body">Allow notifications to see VPN status and controls</string>
     <string name="settings_reliability_check_always_on_title">Always-on VPN</string>
     <string name="settings_reliability_check_always_on_body">restarts after reboot; optional lockdown</string>
     <string name="settings_reliability_status_unrestricted">Unrestricted</string>
@@ -184,7 +211,8 @@
     <string name="settings_reliability_status_review">Review</string>
     <string name="settings_reliability_status_restricted">Restricted</string>
     <string name="settings_reliability_status_allowed">Allowed</string>
-    <string name="settings_reliability_status_blocked">Blocked</string>
+    <string name="settings_reliability_status_not_requested">Not requested</string>
+    <string name="settings_reliability_status_denied">Denied</string>
     <string name="settings_reliability_status_enabled">Enabled</string>
     <string name="settings_reliability_status_lockdown">Lockdown on</string>
     <string name="settings_reliability_status_off">Off</string>
@@ -199,6 +227,7 @@
     <string name="settings_reliability_bucket_unknown">Unknown</string>
     <string name="settings_reliability_action_allow">Allow unrestricted battery</string>
     <string name="settings_reliability_action_app_info">Open app info</string>
+    <string name="settings_reliability_action_request_notifications">Allow notifications</string>
     <string name="settings_reliability_action_notifications">Notification settings</string>
     <string name="settings_reliability_action_vpn_settings">VPN settings</string>
     <string name="settings_reliability_action_vendor_manager">Battery manager</string>
@@ -312,8 +341,9 @@
     <string name="routing_dns_custom_hint_tls">Host or IP, optional :port (default 853); tried in order</string>
     <string name="routing_dns_custom_hint_doq">Host or IP with an optional quic:// prefix and :port (default 853); tried in order</string>
     <string name="routing_dns_custom_hint_https">https:// URL, or a host that expands to /dns-query; use a full URL for a port. Tried in order</string>
-    <string name="routing_dns_custom_invalid">Ignored: %1$s</string>
     <string name="routing_dns_custom_none_usable">No server usable with this transport — falling back to Cloudflare</string>
+    <string name="routing_dns_discard_title">Discard DNS changes?</string>
+    <string name="routing_dns_discard_message">Your unsaved custom DNS settings will be lost</string>
     <string name="routing_dns_transport_title">Transport</string>
     <string name="routing_dns_transport_udp">UDP</string>
     <string name="routing_dns_transport_tcp">TCP</string>
@@ -388,7 +418,15 @@
         <item quantity="one">Installed apps · %1$d selected</item>
         <item quantity="other">Installed apps · %1$d selected</item>
     </plurals>
-    <string name="app_selection_action_clear">Clear</string>
+    <string name="app_selection_action_clear_all" tools:ignore="PluralsCandidate">Clear all %1$d</string>
+    <string name="app_selection_filter_selected_only">Selected only</string>
+    <string name="app_selection_search_mode_banner">Mode: %1$s</string>
+    <string name="app_selection_empty_allowlist_warning">No apps selected — only Bedlam will use the VPN until you choose at least one app</string>
+    <string name="app_selection_no_selected">No apps selected</string>
+    <plurals name="app_selection_cleared_snackbar">
+        <item quantity="one">Cleared %1$d app</item>
+        <item quantity="other">Cleared %1$d apps</item>
+    </plurals>
 
     <string name="app_filter_mode_all">All apps</string>
     <string name="app_filter_mode_allowlist">Only selected apps</string>
@@ -403,6 +441,22 @@
     <string name="session_error_title">Could not load session</string>
     <string name="session_error_unknown">Session lookup failed. Check your connection and try again</string>
     <string name="session_ip_explainer">Reported by public lookup services over your current connection. IPv6 appears only when your route supports it</string>
+    <string name="session_ip_explainer_split_tunnel">Reported by public lookup services over Bedlam\'s route. Because split tunneling is active, other apps may use a different connection. IPv6 appears only when your route supports it</string>
+    <string name="session_ip_explainer_direct">Reported by public lookup services over your direct connection while the VPN is off. IPv6 appears only when your route supports it</string>
+    <string name="session_connection_title">Connection</string>
+    <string name="session_privacy_hide">Hide sensitive</string>
+    <string name="session_privacy_masked">Hidden</string>
+    <string name="session_privacy_map_hidden">Map hidden in privacy mode</string>
+    <string name="session_privacy_hidden_value">Hidden</string>
+    <string name="session_field_vpn_state">VPN</string>
+    <string name="session_field_profile">Profile</string>
+    <string name="session_field_route">Bedlam route</string>
+    <string name="session_field_last_checked">Last checked</string>
+    <string name="session_last_checked_inline">Last checked %1$s</string>
+    <string name="session_route_vpn_all">VPN tunnel (all apps)</string>
+    <string name="session_route_vpn_allowlist">VPN tunnel (selected apps only)</string>
+    <string name="session_route_vpn_blocklist">VPN tunnel (excluding selected apps)</string>
+    <string name="session_route_direct">Direct connection (VPN off)</string>
     <string name="session_value_unavailable">Unavailable</string>
     <string name="session_value_unknown">Unknown</string>
     <string name="session_value_copied">%1$s copied</string>

@@ -226,6 +226,18 @@ class SettingsExecutorTest {
                 RoutingSummary(bypassLan = false, dnsMode = DnsMode.AdGuard, activeDirectRulesCount = 1),
                 store.state.routingSummary,
             )
+
+            routing.setDnsMode(DnsMode.Custom)
+            assertEquals(
+                RoutingSummary(bypassLan = false, dnsMode = DnsMode.Cloudflare, activeDirectRulesCount = 1),
+                store.state.routingSummary,
+            )
+
+            routing.setRemoteDns(DnsMode.Custom, ru.shapovalov.hysteria.api.DnsTransport.Tcp, listOf("9.9.9.9:53"))
+            assertEquals(
+                RoutingSummary(bypassLan = false, dnsMode = DnsMode.Custom, activeDirectRulesCount = 1),
+                store.state.routingSummary,
+            )
         }
     }
 }

@@ -7,6 +7,7 @@ import ru.shapovalov.bedlam.feature.session.domain.repository.SessionInfoReposit
 
 internal class SessionExecutor(
     private val repository: SessionInfoRepository,
+    private val clock: () -> Long = System::currentTimeMillis,
 ) : CoroutineExecutor<SessionStore.Intent, Action, SessionStore.State, Msg, Nothing>() {
 
     private var loadJob: Job? = null
@@ -14,27 +15,31 @@ internal class SessionExecutor(
 
     override fun executeAction(action: Action) {
         when (action) {
-            Action.Load -> load(force = false)
-            Action.RouteChanged -> load(force = true)
+            Action.Load -> load(force = false, invalidatePrevious = false)
+            Action.RouteChanged -> load(force = true, invalidatePrevious = true)
+            is Action.ConnectionStateChanged -> dispatch(Msg.ConnectionStateChanged(action.state))
+            is Action.ActiveProfileChanged -> dispatch(Msg.ActiveProfileChanged(action.name))
+            is Action.AppFilterChanged -> dispatch(Msg.AppFilterChanged(action.mode, action.selectedCount))
         }
     }
 
     override fun executeIntent(intent: SessionStore.Intent) {
         when (intent) {
-            SessionStore.Intent.Refresh -> load(force = false)
+            SessionStore.Intent.Refresh -> load(force = false, invalidatePrevious = false)
+            SessionStore.Intent.TogglePrivacyMask -> dispatch(Msg.PrivacyMaskToggled)
         }
     }
 
-    private fun load(force: Boolean) {
+    private fun load(force: Boolean, invalidatePrevious: Boolean) {
         if (!force && state().isLoading) return
         val generation = ++loadGeneration
         loadJob?.cancel()
-        dispatch(Msg.LoadingStarted)
+        dispatch(Msg.LoadingStarted(invalidatePrevious = invalidatePrevious))
         loadJob = scope.launch {
             repository.fetch()
                 .onSuccess { info ->
                     if (generation == loadGeneration) {
-                        dispatch(Msg.LoadingSucceeded(info))
+                        dispatch(Msg.LoadingSucceeded(info = info, checkedAtMillis = clock()))
                     }
                 }
                 .onFailure { error ->

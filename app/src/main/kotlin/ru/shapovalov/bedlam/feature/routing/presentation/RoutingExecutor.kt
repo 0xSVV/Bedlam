@@ -46,6 +46,10 @@ internal class RoutingExecutor(
                 routingRepository.setCustomDns(intent.servers)
             }
 
+            is RoutingStore.Intent.SetRemoteDns -> scope.launch {
+                routingRepository.setRemoteDns(intent.mode, intent.transport, intent.servers)
+            }
+
             is RoutingStore.Intent.SetDirectDns -> scope.launch {
                 routingRepository.setDirectDns(intent.mode, intent.transport, intent.servers, intent.bootstrap)
             }

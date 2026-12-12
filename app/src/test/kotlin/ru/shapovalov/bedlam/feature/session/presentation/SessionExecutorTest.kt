@@ -22,10 +22,11 @@ class SessionExecutorTest {
     private fun store(
         repository: FakeSessionInfoRepository,
         bootstrapper: TestBootstrapper<Action>,
+        clock: () -> Long = { 5_000L },
     ): Store<SessionStore.Intent, SessionStore.State, Nothing> = DefaultStoreFactory().create(
         initialState = SessionStore.State(),
         bootstrapper = bootstrapper,
-        executorFactory = { SessionExecutor(repository) },
+        executorFactory = { SessionExecutor(repository, clock) },
         reducer = SessionReducer,
     )
 
@@ -103,6 +104,53 @@ class SessionExecutorTest {
 
             assertEquals("offline", store.state.errorMessage)
             assertFalse(store.state.isLoading)
+        }
+    }
+
+    @Test
+    fun `route change invalidates previous info when the follow-up lookup fails`() = runTest {
+        val repository = FakeSessionInfoRepository()
+        val actions = TestBootstrapper<Action>()
+        store(repository, actions).disposeAfter { store ->
+            actions.send(Action.Load)
+            assertEquals(sessionInfo(), store.state.info)
+            assertEquals(5_000L, store.state.lastCheckedAtMillis)
+
+            repository.result = Result.failure(IOException("offline"))
+            actions.send(Action.RouteChanged)
+
+            assertEquals(null, store.state.info)
+            assertEquals(null, store.state.lastCheckedAtMillis)
+            assertEquals("offline", store.state.errorMessage)
+        }
+    }
+
+    @Test
+    fun `manual refresh failure preserves previous info and last checked timestamp`() = runTest {
+        val repository = FakeSessionInfoRepository()
+        val actions = TestBootstrapper<Action>()
+        store(repository, actions).disposeAfter { store ->
+            actions.send(Action.Load)
+            repository.result = Result.failure(IOException("timeout"))
+
+            store.accept(SessionStore.Intent.Refresh)
+
+            assertEquals(sessionInfo(), store.state.info)
+            assertEquals(5_000L, store.state.lastCheckedAtMillis)
+            assertEquals("timeout", store.state.errorMessage)
+        }
+    }
+
+    @Test
+    fun `privacy mask toggles on and off`() = runTest {
+        val repository = FakeSessionInfoRepository()
+        val actions = TestBootstrapper<Action>()
+        store(repository, actions).disposeAfter { store ->
+            assertFalse(store.state.privacyMasked)
+            store.accept(SessionStore.Intent.TogglePrivacyMask)
+            assertTrue(store.state.privacyMasked)
+            store.accept(SessionStore.Intent.TogglePrivacyMask)
+            assertFalse(store.state.privacyMasked)
         }
     }
 }

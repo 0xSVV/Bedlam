@@ -16,6 +16,7 @@ import androidx.core.view.WindowCompat
 import androidx.lifecycle.lifecycleScope
 import com.arkivanov.decompose.defaultComponentContext
 import kotlinx.coroutines.launch
+import ru.shapovalov.bedlam.core.power.domain.repository.PowerReliabilityRepository
 import ru.shapovalov.bedlam.core.profile.domain.model.Profile
 import ru.shapovalov.bedlam.core.profile.domain.repository.ProfileRepository
 import ru.shapovalov.bedlam.core.util.openUrl
@@ -30,6 +31,7 @@ class MainActivity : ComponentActivity() {
 
     private val vpnServiceLauncher: VpnServiceLauncher by injected { vpnServiceLauncher }
     private val profileRepository: ProfileRepository by injected { profileRepository }
+    private val powerReliabilityRepository: PowerReliabilityRepository by injected { powerReliabilityRepository }
     private var pendingStartProfileId: String? = null
     private var notificationPermissionRequested = false
     private lateinit var root: RootComponent
@@ -159,6 +161,9 @@ class MainActivity : ComponentActivity() {
         val permission = Manifest.permission.POST_NOTIFICATIONS
         if (checkSelfPermission(permission) == PackageManager.PERMISSION_GRANTED) return
         notificationPermissionRequested = true
+        lifecycleScope.launch {
+            powerReliabilityRepository.markNotificationPermissionRequested()
+        }
         notificationPermissionLauncher.launch(permission)
     }
 

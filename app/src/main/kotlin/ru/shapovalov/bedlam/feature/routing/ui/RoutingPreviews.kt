@@ -76,9 +76,7 @@ private fun SettingsCardsPreview(config: RoutingConfig) {
                 dnsMode = config.dnsMode,
                 dnsTransport = config.dnsTransport,
                 customDns = config.customDns,
-                onSetDnsMode = {},
-                onSetDnsTransport = {},
-                onSetCustomDns = {},
+                onSave = { _, _, _ -> },
             )
             DnsCacheCard(enabled = config.dnsCacheEnabled, onSetEnabled = {})
         }
@@ -131,9 +129,7 @@ private fun DnsTabDefaultsPreview() {
         DnsTabContent(
             config = RoutingConfig(),
             scrollState = rememberScrollState(),
-            onSetDnsMode = {},
-            onSetDnsTransport = {},
-            onSetCustomDns = {},
+            onSetRemoteDns = { _, _, _ -> },
             onSetDirectDns = { _, _, _, _ -> },
             onSetDnsCacheEnabled = {},
         )

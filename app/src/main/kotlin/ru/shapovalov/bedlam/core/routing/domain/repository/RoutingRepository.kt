@@ -18,6 +18,11 @@ interface RoutingRepository {
     suspend fun setDnsMode(mode: DnsMode)
     suspend fun setDnsTransport(transport: DnsTransport)
     suspend fun setCustomDns(servers: List<String>)
+    suspend fun setRemoteDns(
+        mode: DnsMode,
+        transport: DnsTransport,
+        servers: List<String>,
+    )
     suspend fun setDirectDns(
         mode: DnsMode,
         transport: DnsTransport,

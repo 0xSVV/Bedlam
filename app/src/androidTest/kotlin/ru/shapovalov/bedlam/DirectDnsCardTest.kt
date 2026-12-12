@@ -1,8 +1,8 @@
 package ru.shapovalov.bedlam
 
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.*
+import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
@@ -12,6 +12,7 @@ import org.junit.runner.RunWith
 import ru.shapovalov.bedlam.core.routing.domain.model.DnsMode
 import ru.shapovalov.bedlam.core.routing.domain.model.RoutingConfig
 import ru.shapovalov.bedlam.feature.routing.ui.DirectDnsCard
+import ru.shapovalov.bedlam.feature.routing.ui.RemoteDnsCard
 import ru.shapovalov.hysteria.api.DnsTransport
 
 @RunWith(AndroidJUnit4::class)
@@ -52,7 +53,29 @@ class DirectDnsCardTest {
     }
 
     @Test
-    fun presetsPreserveTlsAndSaveWithoutCustomBootstrapInput() {
+    fun typingDigitLeadingHostnamePrefixStaysEditableAndDisablesSave() {
+        compose.setContent {
+            MaterialTheme {
+                DirectDnsCard(
+                    config = RoutingConfig(),
+                    onSave = { _, _, _, _ -> },
+                )
+            }
+        }
+        compose.onNodeWithText("Provider").performClick()
+        compose.onNodeWithText("Custom").performClick()
+        compose.onNodeWithText("Transport").performClick()
+        compose.onNodeWithText("DNS over TLS").performClick()
+        compose.onNodeWithText("DNS servers").performTextInput("dns.1")
+        compose.onNodeWithText("Save").assertIsNotEnabled()
+        compose.onNodeWithText("Bootstrap IP addresses").assertDoesNotExist()
+        compose.onNodeWithText("DNS servers").performTextReplacement("dns.1.example")
+        compose.onNodeWithText("Bootstrap IP addresses").assertExists()
+        compose.onNodeWithText("Save").assertIsNotEnabled()
+    }
+
+    @Test
+    fun presetsPreserveTlsAndSaveImmediatelyWithoutCustomBootstrapInput() {
         var savedMode: DnsMode? = null
         var savedTransport: DnsTransport? = null
         compose.setContent {
@@ -67,7 +90,7 @@ class DirectDnsCardTest {
         compose.onNodeWithText("OpenDNS").performClick()
         compose.onNodeWithText("DNS over TLS").assertExists()
         compose.onNodeWithText("Bootstrap IP addresses").assertDoesNotExist()
-        compose.onNodeWithText("Save").assertIsEnabled().performClick()
+        compose.onNodeWithText("Save").assertDoesNotExist()
         compose.runOnIdle {
             assertEquals(DnsMode.OpenDns, savedMode)
             assertEquals(DnsTransport.Tls, savedTransport)
@@ -75,7 +98,7 @@ class DirectDnsCardTest {
         compose.onNodeWithText("Provider").performClick()
         compose.onNodeWithText("AdGuard (ad and tracker blocking)").performClick()
         compose.onNodeWithText("DNS over TLS").assertExists()
-        compose.onNodeWithText("Save").assertIsEnabled().performClick()
+        compose.onNodeWithText("Save").assertDoesNotExist()
         compose.runOnIdle {
             assertEquals(DnsMode.AdGuard, savedMode)
             assertEquals(DnsTransport.Tls, savedTransport)
@@ -122,5 +145,29 @@ class DirectDnsCardTest {
         compose.onNodeWithText("DNS over HTTPS").assertExists()
         compose.onNodeWithText("DNS over QUIC").assertDoesNotExist()
         compose.onNodeWithText("DNS over HTTP/3").assertDoesNotExist()
+    }
+
+    @Test
+    fun remoteCustomDnsRequiresValidServerAndExplicitSave() {
+        var saved: Triple<DnsMode, DnsTransport, List<String>>? = null
+        compose.setContent {
+            MaterialTheme {
+                RemoteDnsCard(
+                    dnsMode = DnsMode.Cloudflare,
+                    dnsTransport = DnsTransport.Tcp,
+                    customDns = emptyList(),
+                    onSave = { mode, transport, servers -> saved = Triple(mode, transport, servers) },
+                )
+            }
+        }
+        compose.onNodeWithText("Provider").performClick()
+        compose.onNodeWithText("Custom").performClick()
+        compose.onNodeWithText("Save").assertIsNotEnabled()
+        assertNull(saved)
+        compose.onNodeWithText("DNS servers").performTextInput("9.9.9.9")
+        compose.onNodeWithText("Save").assertIsEnabled().performClick()
+        compose.runOnIdle {
+            assertEquals(Triple(DnsMode.Custom, DnsTransport.Tcp, listOf("9.9.9.9:53")), saved)
+        }
     }
 }

@@ -11,6 +11,7 @@ interface SettingsStore : Store<SettingsStore.Intent, SettingsStore.State, Setti
     sealed interface Intent {
         data class SetQuickSettingsTileAdded(val added: Boolean) : Intent
         data class MarkReliabilityConfirmed(val fingerprint: String) : Intent
+        data object MarkNotificationPermissionRequested : Intent
         data class SetForeground(val foreground: Boolean) : Intent
         data class SetReliabilityVisible(val visible: Boolean) : Intent
         data object CheckForUpdates : Intent

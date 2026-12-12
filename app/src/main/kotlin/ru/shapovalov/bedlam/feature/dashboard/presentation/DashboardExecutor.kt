@@ -26,6 +26,7 @@ internal class DashboardExecutor(
     private val importProfile: ImportProfileUseCase,
     private val pingProfile: suspend (Profile) -> LatencyResult,
     private val switchProfile: suspend (String) -> Unit,
+    private val clock: () -> Long = System::currentTimeMillis,
 ) : CoroutineExecutor<DashboardStore.Intent, Action, DashboardStore.State, Msg, DashboardStore.Label>() {
 
     private val pingJobs = HashMap<String, Job>()
@@ -159,7 +160,7 @@ internal class DashboardExecutor(
             total == 1 && failure is ProfileImportFailure.Invalid -> Msg.ImportFailed(failure.message)
             total == 1 -> Msg.ImportSucceeded
             imported.isEmpty() -> Msg.LinksFailed(failures)
-            else -> Msg.LinksImported(imported.size, total, failures)
+            else -> Msg.LinksImported(imported.size, total, failures, failedEntries)
         }
     }
 
@@ -179,14 +180,14 @@ internal class DashboardExecutor(
                 val result = pingSlots.withPermit { pingProfile(profile) }
                 currentCoroutineContext().ensureActive()
                 if (state().profiles.any { it.id == profile.id && it.config == profile.config }) {
-                    dispatch(Msg.LatencyUpdated(profile.id, result))
+                    dispatch(Msg.LatencyUpdated(profile.id, result, measuredAtMillis = clock()))
                 }
             } catch (e: CancellationException) {
                 throw e
             } catch (_: Exception) {
                 currentCoroutineContext().ensureActive()
                 if (state().profiles.any { it.id == profile.id && it.config == profile.config }) {
-                    dispatch(Msg.LatencyUpdated(profile.id, LatencyResult.Unreachable))
+                    dispatch(Msg.LatencyUpdated(profile.id, LatencyResult.Unreachable, measuredAtMillis = clock()))
                 }
             } finally {
                 if (pingJobs[profile.id] == currentCoroutineContext()[Job]) pingJobs.remove(profile.id)

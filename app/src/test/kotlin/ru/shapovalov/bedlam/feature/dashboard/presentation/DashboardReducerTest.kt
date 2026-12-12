@@ -255,14 +255,15 @@ class DashboardReducerTest {
         val state = DashboardReducer.reduceAll(
             DashboardStore.State(profiles = listOf(home, work)),
             Msg.LatencyUpdated("a", LatencyResult.Measuring),
-            Msg.LatencyUpdated("b", LatencyResult.Unreachable),
-            Msg.LatencyUpdated("a", LatencyResult.Success(30)),
+            Msg.LatencyUpdated("b", LatencyResult.Unreachable, measuredAtMillis = 100L),
+            Msg.LatencyUpdated("a", LatencyResult.Success(30), measuredAtMillis = 200L),
         )
 
         assertEquals(
             mapOf("a" to LatencyResult.Success(30), "b" to LatencyResult.Unreachable),
             state.latencies,
         )
+        assertEquals(mapOf("a" to 200L, "b" to 100L), state.latencyMeasuredAt)
     }
 
     @Test

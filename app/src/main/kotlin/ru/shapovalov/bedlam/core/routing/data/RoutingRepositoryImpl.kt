@@ -71,6 +71,21 @@ class RoutingRepositoryImpl(
         dao.upsertConfig(current.copy(customDnsCsv = servers.joinToString(",")))
     }
 
+    override suspend fun setRemoteDns(
+        mode: DnsMode,
+        transport: DnsTransport,
+        servers: List<String>,
+    ) = mutex.withLock {
+        val current = dao.getConfig() ?: RoutingConfigEntity()
+        dao.upsertConfig(
+            current.copy(
+                dnsMode = mode.name,
+                dnsTransport = transport.name,
+                customDnsCsv = servers.joinToString(","),
+            ),
+        )
+    }
+
     override suspend fun setDirectDns(
         mode: DnsMode,
         transport: DnsTransport,

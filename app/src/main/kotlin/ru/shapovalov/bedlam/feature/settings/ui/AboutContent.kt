@@ -4,6 +4,7 @@ import android.app.Activity
 import android.content.Context
 import android.content.ContextWrapper
 import androidx.annotation.DrawableRes
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -46,8 +47,11 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -137,6 +141,7 @@ internal fun AboutPage(
         derivedStateOf { isLightTopBar && collapseProgressState.value > 0.5f }
     }
     val bottomInset = WindowInsets.safeDrawing.only(WindowInsetsSides.Bottom).asPaddingValues()
+    var readmeExpanded by rememberSaveable { mutableStateOf(false) }
 
     StatusBarIconsEffect(darkIcons = darkStatusBarIcons)
 
@@ -152,22 +157,6 @@ internal fun AboutPage(
                     hysteriaVersion = hysteriaVersion,
                 )
             }
-            itemsIndexed(
-                items = readme,
-                key = { index, _ -> index },
-                contentType = { _, block -> block::class },
-            ) { index, block ->
-                MarkdownBlockContent(
-                    block = block,
-                    onOpenUrl = onOpenUrl,
-                    modifier = Modifier
-                        .animateItem()
-                        .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal))
-                        .fillMaxWidth()
-                        .padding(horizontal = spacing.large)
-                        .padding(top = if (index == 0) spacing.large else markdownBlockSpacing(block)),
-                )
-            }
             item(key = "links", contentType = "links") {
                 Column(
                     modifier = Modifier
@@ -176,7 +165,7 @@ internal fun AboutPage(
                         )
                         .fillMaxWidth()
                         .padding(horizontal = spacing.large)
-                        .padding(top = spacing.xLarge),
+                        .padding(top = spacing.large),
                     verticalArrangement = Arrangement.spacedBy(AboutLinkGap),
                 ) {
                     AboutLinkItem(
@@ -197,11 +186,121 @@ internal fun AboutPage(
                     )
                 }
             }
+            if (readme.isNotEmpty()) {
+                item(key = "readme-toggle", contentType = "readme-toggle") {
+                    AboutReadmeToggle(
+                        expanded = readmeExpanded,
+                        onToggle = { readmeExpanded = !readmeExpanded },
+                        modifier = Modifier
+                            .windowInsetsPadding(
+                                WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal)
+                            )
+                            .fillMaxWidth()
+                            .padding(horizontal = spacing.large)
+                            .padding(top = spacing.large),
+                    )
+                }
+                if (readmeExpanded) {
+                    itemsIndexed(
+                        items = readme,
+                        key = { index, _ -> index },
+                        contentType = { _, block -> block::class },
+                    ) { index, block ->
+                        MarkdownBlockContent(
+                            block = block,
+                            onOpenUrl = onOpenUrl,
+                            modifier = Modifier
+                                .animateItem()
+                                .windowInsetsPadding(
+                                    WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal)
+                                )
+                                .fillMaxWidth()
+                                .padding(horizontal = spacing.large)
+                                .padding(top = if (index == 0) spacing.large else markdownBlockSpacing(block)),
+                        )
+                    }
+                }
+            }
         }
         AboutTopBar(
             collapseProgress = { collapseProgressState.value },
             onBack = onBack,
         )
+    }
+}
+
+@OptIn(ExperimentalMaterial3ExpressiveApi::class)
+@Composable
+private fun AboutReadmeToggle(
+    expanded: Boolean,
+    onToggle: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val spacing = MaterialTheme.spacing
+    val colorScheme = MaterialTheme.colorScheme
+    val chevronRotation by animateFloatAsState(
+        targetValue = if (expanded) 180f else 0f,
+        label = "about-readme-chevron",
+    )
+    Surface(
+        modifier = modifier,
+        shape = RoundedCornerShape(AboutLinkOuterRadius),
+        color = colorScheme.surfaceContainerLow,
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .heightIn(min = AboutLinkMinHeight)
+                .clickable(role = Role.Button, onClick = onToggle)
+                .padding(horizontal = spacing.large, vertical = spacing.medium),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(AboutLinkBadgeSize)
+                    .clip(CircleShape)
+                    .background(colorScheme.secondaryContainer),
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(
+                    painter = painterResource(R.drawable.ic_notes),
+                    contentDescription = null,
+                    tint = colorScheme.onSecondaryContainer,
+                    modifier = Modifier.size(AboutLinkBadgeIconSize),
+                )
+            }
+            Spacer(Modifier.width(spacing.large))
+            Column(
+                modifier = Modifier.weight(1f),
+                verticalArrangement = Arrangement.spacedBy(AboutLinkSubtitleGap),
+            ) {
+                Text(
+                    text = stringResource(R.string.settings_about_readme_title),
+                    style = MaterialTheme.typography.titleMediumEmphasized,
+                    color = colorScheme.onSurface,
+                )
+                Text(
+                    text = stringResource(
+                        if (expanded) {
+                            R.string.settings_about_readme_subtitle_expanded
+                        } else {
+                            R.string.settings_about_readme_subtitle_collapsed
+                        },
+                    ),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = colorScheme.onSurfaceVariant,
+                )
+            }
+            Spacer(Modifier.width(spacing.small))
+            Icon(
+                painter = painterResource(R.drawable.ic_keyboard_arrow_down),
+                contentDescription = null,
+                tint = colorScheme.onSurfaceVariant,
+                modifier = Modifier
+                    .size(AboutLinkTrailingIconSize)
+                    .graphicsLayer { rotationZ = chevronRotation },
+            )
+        }
     }
 }
 

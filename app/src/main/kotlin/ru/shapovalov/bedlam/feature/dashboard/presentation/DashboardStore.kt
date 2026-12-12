@@ -41,8 +41,11 @@ interface DashboardStore :
         val isImporting: Boolean = false,
         val importError: String? = null,
         val importFailures: List<ProfileImportFailure> = emptyList(),
+        val importImportedCount: Int = 0,
+        val importAttemptedTotal: Int = 0,
         val error: ErrorReason? = null,
         val latencies: Map<String, LatencyResult> = emptyMap(),
+        val latencyMeasuredAt: Map<String, Long> = emptyMap(),
     ) {
         val activeProfile: Profile? get() = profiles.firstOrNull { it.id == activeProfileId }
         val pendingSwitchProfile: Profile?

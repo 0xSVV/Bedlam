@@ -15,12 +15,7 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.key
-import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.saveable.rememberSaveable
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalFocusManager
@@ -40,29 +35,13 @@ internal fun DirectDnsCard(
     config: RoutingConfig,
     onSave: (DnsMode, DnsTransport, List<String>, Map<String, List<String>>) -> Unit,
     modifier: Modifier = Modifier,
-) {
-    key(config.directDnsMode, config.directDnsTransport, config.directCustomDns, config.directDnsBootstrap) {
-        DirectDnsEditor(config, onSave, modifier)
-    }
-}
-
-@Composable
-private fun DirectDnsEditor(
-    config: RoutingConfig,
-    onSave: (DnsMode, DnsTransport, List<String>, Map<String, List<String>>) -> Unit,
-    modifier: Modifier,
+    draft: DirectDnsDraftState = rememberDirectDnsDraftState(config),
 ) {
     val spacing = MaterialTheme.spacing
-    val initialServers = config.directCustomDns.joinToString("\n")
-    val initialBootstrap = config.directDnsBootstrap.entries.joinToString("\n") { (host, ips) ->
-        "$host=${ips.joinToString(", ")}"
-    }
-    var modeName by rememberSaveable { mutableStateOf(config.directDnsMode.name) }
-    var transportName by rememberSaveable { mutableStateOf(config.directDnsTransport.name) }
-    var servers by rememberSaveable { mutableStateOf(initialServers) }
-    var bootstrap by rememberSaveable { mutableStateOf(initialBootstrap) }
-    val mode = DnsMode.valueOf(modeName)
-    val transport = DnsTransport.valueOf(transportName)
+    val mode = draft.mode
+    val transport = draft.transport
+    val servers = draft.servers
+    val bootstrap = draft.bootstrap
     val transports = directTransports(mode)
     val requiredBootstrapHosts = remember(mode, transport, servers) {
         DirectDnsInput.requiredBootstrapHosts(mode, transport, servers)
@@ -70,8 +49,7 @@ private fun DirectDnsEditor(
     val validation = remember(mode, transport, servers, bootstrap) {
         DirectDnsInput.validate(mode, transport, servers, bootstrap)
     }
-    val changed = (mode != config.directDnsMode) || (transport != config.directDnsTransport) ||
-        (servers != initialServers) || (bootstrap != initialBootstrap)
+    val changed = draft.isDirty
     val focus = LocalFocusManager.current
 
     RoutingCard(modifier) {
@@ -93,11 +71,13 @@ private fun DirectDnsEditor(
                 } else {
                     directTransports(picked).last()
                 }
-                modeName = picked.name
-                transportName = nextTransport.name
                 if (picked != DnsMode.Custom) {
                     focus.clearFocus()
+                    draft.commit(picked, nextTransport, config.directCustomDns, config.directDnsBootstrap)
                     onSave(picked, nextTransport, config.directCustomDns, config.directDnsBootstrap)
+                } else {
+                    draft.mode = picked
+                    draft.transport = nextTransport
                 }
             },
         )
@@ -113,10 +93,12 @@ private fun DirectDnsEditor(
             options = transports,
             renderLabel = { it.label() },
             onPick = { pickedTransport ->
-                transportName = pickedTransport.name
                 if (mode != DnsMode.Custom) {
                     focus.clearFocus()
+                    draft.commit(mode, pickedTransport, config.directCustomDns, config.directDnsBootstrap)
                     onSave(mode, pickedTransport, config.directCustomDns, config.directDnsBootstrap)
+                } else {
+                    draft.transport = pickedTransport
                 }
             },
         )
@@ -125,7 +107,8 @@ private fun DirectDnsEditor(
                 modifier = Modifier.padding(horizontal = spacing.large, vertical = spacing.small),
                 verticalArrangement = Arrangement.spacedBy(spacing.small),
             ) {
-                val serverError = if (changed) {
+                val showErrors = changed || validation !is DirectDnsValidation.Valid
+                val serverError = if (showErrors) {
                     when (validation) {
                         DirectDnsValidation.EmptyServers ->
                             stringResource(R.string.routing_direct_dns_error_empty)
@@ -142,7 +125,7 @@ private fun DirectDnsEditor(
                 @Suppress("DEPRECATION")
                 OutlinedTextField(
                     value = servers,
-                    onValueChange = { servers = it },
+                    onValueChange = { draft.servers = it },
                     shape = MaterialTheme.shapes.medium,
                     label = { Text(stringResource(R.string.routing_dns_custom_label)) },
                     placeholder = { Text(transport.placeholder()) },
@@ -158,7 +141,7 @@ private fun DirectDnsEditor(
                 )
 
                 AnimatedVisibility(visible = requiredBootstrapHosts.isNotEmpty()) {
-                    val bootstrapError = if (changed) {
+                    val bootstrapError = if (showErrors) {
                         when (validation) {
                             DirectDnsValidation.InvalidBootstrapFormat ->
                                 stringResource(R.string.routing_direct_dns_error_bootstrap_format)
@@ -191,7 +174,7 @@ private fun DirectDnsEditor(
                     @Suppress("DEPRECATION")
                     OutlinedTextField(
                         value = bootstrap,
-                        onValueChange = { bootstrap = it },
+                        onValueChange = { draft.bootstrap = it },
                         shape = MaterialTheme.shapes.medium,
                         label = { Text(stringResource(R.string.routing_direct_dns_bootstrap_label)) },
                         placeholder = { Text("$placeholderHost=192.0.2.1") },
@@ -225,6 +208,7 @@ private fun DirectDnsEditor(
                             onClick = {
                                 val valid = validConfig ?: return@Button
                                 focus.clearFocus()
+                                draft.commit(mode, transport, valid.servers, valid.bootstrap)
                                 onSave(mode, transport, valid.servers, valid.bootstrap)
                             },
                         ) {
@@ -234,10 +218,7 @@ private fun DirectDnsEditor(
                         TextButton(
                             onClick = {
                                 focus.clearFocus()
-                                modeName = config.directDnsMode.name
-                                transportName = config.directDnsTransport.name
-                                servers = initialServers
-                                bootstrap = initialBootstrap
+                                draft.reset()
                             },
                         ) {
                             Text(stringResource(R.string.action_cancel))

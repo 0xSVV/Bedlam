@@ -50,6 +50,11 @@ internal class SettingsExecutor(
                 powerReliabilityRepository.markConfirmed(intent.fingerprint)
             }
 
+            SettingsStore.Intent.MarkNotificationPermissionRequested -> scope.launch {
+                powerReliabilityRepository.markNotificationPermissionRequested()
+                loadReliabilitySnapshot()
+            }
+
             is SettingsStore.Intent.SetForeground -> {
                 foreground = intent.foreground
                 restartReliabilityJob()

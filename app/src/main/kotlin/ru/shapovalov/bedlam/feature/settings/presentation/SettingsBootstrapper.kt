@@ -55,7 +55,7 @@ internal class SettingsBootstrapper(
                 .map { config ->
                     RoutingSummary(
                         bypassLan = config.bypassLan,
-                        dnsMode = config.dnsMode,
+                        dnsMode = config.effectiveRemoteDnsMode,
                         activeDirectRulesCount = config.sources.count { it.source.enabled },
                     )
                 }

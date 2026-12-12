@@ -117,6 +117,8 @@ private fun AppsListSectionPreview() {
         Column(modifier = Modifier.fillMaxWidth()) {
             AppsSectionHeader(
                 selectedCount = 1,
+                selectedOnly = false,
+                onToggleSelectedOnly = {},
                 onClear = {},
                 modifier = Modifier
                     .fillMaxWidth()

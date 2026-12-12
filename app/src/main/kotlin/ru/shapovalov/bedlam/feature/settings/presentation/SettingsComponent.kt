@@ -111,6 +111,10 @@ class SettingsComponent(
         store.accept(SettingsStore.Intent.MarkReliabilityConfirmed(fingerprint))
     }
 
+    fun onNotificationPermissionRequested() {
+        store.accept(SettingsStore.Intent.MarkNotificationPermissionRequested)
+    }
+
     fun onCheckForUpdates() {
         store.accept(SettingsStore.Intent.CheckForUpdates)
     }

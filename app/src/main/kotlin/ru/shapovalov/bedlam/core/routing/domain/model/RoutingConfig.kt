@@ -17,6 +17,18 @@ data class RoutingConfig(
     val customDns: List<String> = emptyList(),
     val sources: List<ResolvedSource> = emptyList(),
 ) {
+    val hasUsableCustomRemoteDns: Boolean
+        get() {
+            val effectiveTransport = DnsPresets.effectiveTransport(dnsMode, dnsTransport)
+            return customDns.any { DnsServer.normalizeOrNull(it, effectiveTransport) != null }
+        }
+
+    val isUsingRemoteDnsFallback: Boolean
+        get() = dnsMode == DnsMode.Custom && !hasUsableCustomRemoteDns
+
+    val effectiveRemoteDnsMode: DnsMode
+        get() = if (isUsingRemoteDnsFallback) DnsMode.Cloudflare else dnsMode
+
     companion object {
         const val AUTO_MTU: Int = 0
         const val AUTO_TUN_MTU: Int = TunConfig.DEFAULT_MTU

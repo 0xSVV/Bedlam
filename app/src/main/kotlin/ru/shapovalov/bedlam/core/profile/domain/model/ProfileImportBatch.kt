@@ -3,6 +3,7 @@ package ru.shapovalov.bedlam.core.profile.domain.model
 data class ProfileImportBatch(
     val imported: List<Profile>,
     val failures: List<ProfileImportFailure>,
+    val failedEntries: List<String> = emptyList(),
 ) {
     val total: Int get() = imported.size + failures.size
 }

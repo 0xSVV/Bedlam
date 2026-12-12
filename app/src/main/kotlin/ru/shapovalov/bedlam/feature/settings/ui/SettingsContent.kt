@@ -22,6 +22,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
@@ -56,6 +57,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
@@ -130,6 +132,7 @@ fun SettingsContent(
                     snapshot = state.reliabilitySnapshot,
                     confirmedFingerprint = state.confirmedReliabilityFingerprint,
                     onMarkConfirmed = component::onMarkReliabilityConfirmed,
+                    onNotificationPermissionRequested = component::onNotificationPermissionRequested,
                     onBack = component::onBack,
                 )
             }
@@ -161,23 +164,24 @@ internal fun SettingsRoot(
     val extendedColors = MaterialTheme.extendedColors
     val context = LocalContext.current
     val versionName = remember(context) { context.appVersionName() }
-    val needsReliabilityAttention = reliabilitySnapshot != null &&
-        PowerReliabilityRules.needsAttention(
-            snapshot = reliabilitySnapshot,
+    val outstandingReliabilityRisk = reliabilitySnapshot?.let { snapshot ->
+        PowerReliabilityRules.outstandingRiskLevel(
+            snapshot = snapshot,
             confirmedFingerprint = confirmedReliabilityFingerprint,
         )
-    val reliabilityTone = when {
-        reliabilitySnapshot == null -> SettingsTone.Neutral
-        needsReliabilityAttention && reliabilitySnapshot.riskLevel == PowerRiskLevel.High -> SettingsTone.Error
-        needsReliabilityAttention -> SettingsTone.Warning
-        else -> SettingsTone.Good
     }
-    val reliabilityBadge = when {
-        !needsReliabilityAttention -> null
-        reliabilitySnapshot.riskLevel == PowerRiskLevel.High ->
-            stringResource(R.string.settings_reliability_badge_action)
-
-        else -> stringResource(R.string.settings_reliability_badge_check)
+    val needsReliabilityAttention = outstandingReliabilityRisk != null &&
+        outstandingReliabilityRisk != PowerRiskLevel.Low
+    val reliabilityTone = when (outstandingReliabilityRisk) {
+        null -> SettingsTone.Neutral
+        PowerRiskLevel.High -> SettingsTone.Error
+        PowerRiskLevel.Medium -> SettingsTone.Warning
+        PowerRiskLevel.Low -> SettingsTone.Good
+    }
+    val reliabilityBadge = when (outstandingReliabilityRisk) {
+        PowerRiskLevel.High -> stringResource(R.string.settings_reliability_badge_action)
+        PowerRiskLevel.Medium -> stringResource(R.string.settings_reliability_badge_check)
+        PowerRiskLevel.Low, null -> null
     }
 
     val isUpdateChecking = updateCheck == UpdateCheck.Checking
@@ -428,63 +432,77 @@ private fun SettingsSegmentedItem(
         label = "settings-subtitle-color",
     )
 
+    val fontScale = LocalDensity.current.fontScale
+
     Surface(
         modifier = modifier.fillMaxWidth(),
         shape = shape,
         color = colorScheme.surfaceContainerLow,
     ) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .heightIn(min = SettingsSegmentedItemMinHeight)
-                .clickable(enabled = enabled, role = Role.Button, onClick = onClick)
-                .padding(horizontal = spacing.large, vertical = spacing.medium),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Box(
+        BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
+            val stackBadge = badgeText != null &&
+                (maxWidth < StackBadgeMaxWidth || fontScale >= StackBadgeFontScale)
+            Row(
                 modifier = Modifier
-                    .size(LeadingIconContainerSize)
-                    .clip(CircleShape)
-                    .background(iconContainerColor),
-                contentAlignment = Alignment.Center,
+                    .fillMaxWidth()
+                    .heightIn(min = SettingsSegmentedItemMinHeight)
+                    .clickable(enabled = enabled, role = Role.Button, onClick = onClick)
+                    .padding(horizontal = spacing.large, vertical = spacing.medium),
+                verticalAlignment = Alignment.CenterVertically,
             ) {
-                Icon(
-                    painter = painterResource(icon),
-                    contentDescription = null,
-                    tint = iconContentColor,
-                    modifier = Modifier.size(LeadingIconSize),
-                )
-            }
-            Spacer(Modifier.width(spacing.large))
-            Column(
-                modifier = Modifier.weight(1f),
-                verticalArrangement = Arrangement.spacedBy(SubtitleSpacing),
-            ) {
-                Text(
-                    text = title,
-                    style = MaterialTheme.typography.titleMediumEmphasized,
-                    color = colorScheme.onSurface,
-                )
-                when {
-                    subtitle != null -> Text(
-                        text = subtitle,
-                        style = MaterialTheme.typography.bodySmall,
-                        color = subtitleColor,
+                Box(
+                    modifier = Modifier
+                        .size(LeadingIconContainerSize)
+                        .clip(CircleShape)
+                        .background(iconContainerColor),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Icon(
+                        painter = painterResource(icon),
+                        contentDescription = null,
+                        tint = iconContentColor,
+                        modifier = Modifier.size(LeadingIconSize),
                     )
-
-                    subtitlePlaceholder != null -> subtitlePlaceholder()
                 }
-            }
-            if (badgeText != null) {
+                Spacer(Modifier.width(spacing.large))
+                Column(
+                    modifier = Modifier.weight(1f),
+                    verticalArrangement = Arrangement.spacedBy(SubtitleSpacing),
+                ) {
+                    Text(
+                        text = title,
+                        style = MaterialTheme.typography.titleMediumEmphasized,
+                        color = colorScheme.onSurface,
+                    )
+                    if (stackBadge) {
+                        SettingsStatusPill(
+                            text = badgeText,
+                            containerColor = iconContainerColor,
+                            contentColor = iconContentColor,
+                            modifier = Modifier.padding(vertical = StackedBadgeVerticalPadding),
+                        )
+                    }
+                    when {
+                        subtitle != null -> Text(
+                            text = subtitle,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = subtitleColor,
+                        )
+
+                        subtitlePlaceholder != null -> subtitlePlaceholder()
+                    }
+                }
+                if (badgeText != null && !stackBadge) {
+                    Spacer(Modifier.width(spacing.small))
+                    SettingsStatusPill(
+                        text = badgeText,
+                        containerColor = iconContainerColor,
+                        contentColor = iconContentColor,
+                    )
+                }
                 Spacer(Modifier.width(spacing.small))
-                SettingsStatusPill(
-                    text = badgeText,
-                    containerColor = iconContainerColor,
-                    contentColor = iconContentColor,
-                )
+                trailing()
             }
-            Spacer(Modifier.width(spacing.small))
-            trailing()
         }
     }
 }
@@ -725,6 +743,9 @@ private val UpdateSpinnerStroke = 2.dp
 private val SubtitleSpacing = 2.dp
 private val StatusPillHorizontalPadding = 10.dp
 private val StatusPillVerticalPadding = 4.dp
+private val StackedBadgeVerticalPadding = 2.dp
+private val StackBadgeMaxWidth = 340.dp
+private const val StackBadgeFontScale = 1.25f
 private val ReliabilityPlaceholderWidth = 144.dp
 private val ReliabilityPlaceholderHeight = 11.dp
 private val PlaceholderTopPadding = 3.dp

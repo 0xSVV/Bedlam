@@ -3,6 +3,17 @@ package ru.shapovalov.bedlam.core.routing.domain.model
 import ru.shapovalov.hysteria.api.DnsTransport
 import java.net.URI
 
+data class ParsedDnsServer(
+    val normalized: String,
+    val host: String,
+    val isIpLiteral: Boolean,
+)
+
+sealed interface DnsServerEndpointParse {
+    data class Valid(val endpoint: ParsedDnsServer) : DnsServerEndpointParse
+    data class Invalid(val error: DnsServerError) : DnsServerEndpointParse
+}
+
 sealed interface DnsServerParse {
     data class Valid(val normalized: String) : DnsServerParse
     data class Invalid(val error: DnsServerError) : DnsServerParse
@@ -20,9 +31,9 @@ enum class DnsServerError {
 
 object DnsServer {
 
-    fun parse(raw: String, transport: DnsTransport): DnsServerParse {
+    fun parseEndpoint(raw: String, transport: DnsTransport): DnsServerEndpointParse {
         val value = raw.trim()
-        if (value.isEmpty()) return DnsServerParse.Invalid(DnsServerError.Empty)
+        if (value.isEmpty()) return DnsServerEndpointParse.Invalid(DnsServerError.Empty)
         return when (transport) {
             DnsTransport.Udp, DnsTransport.Tcp -> parseHostPort(value, defaultPort = 53, allowHost = false)
             DnsTransport.Tls -> parseHostPort(value, defaultPort = 853, allowHost = true)
@@ -32,8 +43,13 @@ object DnsServer {
         }
     }
 
+    fun parse(raw: String, transport: DnsTransport): DnsServerParse = when (val parsed = parseEndpoint(raw, transport)) {
+        is DnsServerEndpointParse.Valid -> DnsServerParse.Valid(parsed.endpoint.normalized)
+        is DnsServerEndpointParse.Invalid -> DnsServerParse.Invalid(parsed.error)
+    }
+
     fun normalizeOrNull(raw: String, transport: DnsTransport): String? =
-        (parse(raw, transport) as? DnsServerParse.Valid)?.normalized
+        (parseEndpoint(raw, transport) as? DnsServerEndpointParse.Valid)?.endpoint?.normalized
 
     /**
      * The IP literal a normalized endpoint points at, or null when it names a
@@ -56,52 +72,70 @@ object DnsServer {
         }
     }
 
-    private fun parseHostPort(value: String, defaultPort: Int, allowHost: Boolean): DnsServerParse {
+    private fun parseHostPort(value: String, defaultPort: Int, allowHost: Boolean): DnsServerEndpointParse {
         val (host, portText) = splitHostPort(value)
-            ?: return DnsServerParse.Invalid(DnsServerError.InvalidAddress)
+            ?: return DnsServerEndpointParse.Invalid(DnsServerError.InvalidAddress)
         val port = when (portText) {
             null -> defaultPort
             else -> portText.toIntOrNull()?.takeIf { it in 1..65535 }
-                ?: return DnsServerParse.Invalid(DnsServerError.InvalidPort)
+                ?: return DnsServerEndpointParse.Invalid(DnsServerError.InvalidPort)
         }
         val kind = classifyHost(host, bracketed = value.startsWith("["))
-            ?: return DnsServerParse.Invalid(DnsServerError.InvalidAddress)
+            ?: return DnsServerEndpointParse.Invalid(DnsServerError.InvalidAddress)
         if (kind == HostKind.Name && !allowHost) {
-            return DnsServerParse.Invalid(DnsServerError.HostNotAllowed)
+            return DnsServerEndpointParse.Invalid(DnsServerError.HostNotAllowed)
         }
-        return DnsServerParse.Valid("${kind.render(host)}:$port")
+        return DnsServerEndpointParse.Valid(
+            ParsedDnsServer(
+                normalized = "${kind.render(host)}:$port",
+                host = host,
+                isIpLiteral = kind != HostKind.Name,
+            ),
+        )
     }
 
-    private fun parseDohUrl(value: String): DnsServerParse {
+    private fun parseDohUrl(value: String): DnsServerEndpointParse {
         if ("://" !in value) {
             val (host, portText) = splitHostPort(value)
-                ?: return DnsServerParse.Invalid(DnsServerError.InvalidAddress)
+                ?: return DnsServerEndpointParse.Invalid(DnsServerError.InvalidAddress)
             // A port on the bare form is ambiguous — `1.1.1.1:53` left over
             // from a plain-DNS transport would silently become
             // https://1.1.1.1:53/dns-query. Ports go in a full URL.
-            if (portText != null) return DnsServerParse.Invalid(DnsServerError.PortNotAllowed)
+            if (portText != null) return DnsServerEndpointParse.Invalid(DnsServerError.PortNotAllowed)
             val kind = classifyHost(host, bracketed = value.startsWith("["))
-                ?: return DnsServerParse.Invalid(DnsServerError.InvalidAddress)
-            return DnsServerParse.Valid("https://${kind.render(host)}/dns-query")
+                ?: return DnsServerEndpointParse.Invalid(DnsServerError.InvalidAddress)
+            return DnsServerEndpointParse.Valid(
+                ParsedDnsServer(
+                    normalized = "https://${kind.render(host)}/dns-query",
+                    host = host,
+                    isIpLiteral = kind != HostKind.Name,
+                ),
+            )
         }
         val uri = runCatching { URI(value) }.getOrNull()
-            ?: return DnsServerParse.Invalid(DnsServerError.InvalidUrl)
+            ?: return DnsServerEndpointParse.Invalid(DnsServerError.InvalidUrl)
         if (!uri.scheme.equals("https", ignoreCase = true)) {
-            return DnsServerParse.Invalid(DnsServerError.NotHttps)
+            return DnsServerEndpointParse.Invalid(DnsServerError.NotHttps)
         }
-        val host = uri.host ?: return DnsServerParse.Invalid(DnsServerError.InvalidUrl)
-        if (uri.rawUserInfo != null) return DnsServerParse.Invalid(DnsServerError.InvalidUrl)
+        val host = uri.host ?: return DnsServerEndpointParse.Invalid(DnsServerError.InvalidUrl)
+        if (uri.rawUserInfo != null) return DnsServerEndpointParse.Invalid(DnsServerError.InvalidUrl)
         if (uri.port != -1 && uri.port !in 1..65535) {
-            return DnsServerParse.Invalid(DnsServerError.InvalidPort)
+            return DnsServerEndpointParse.Invalid(DnsServerError.InvalidPort)
         }
-        if (classifyHost(host.removePrefix("[").removeSuffix("]"), bracketed = host.startsWith("[")) == null) {
-            return DnsServerParse.Invalid(DnsServerError.InvalidUrl)
-        }
+        val unbracketed = host.removePrefix("[").removeSuffix("]")
+        val kind = classifyHost(unbracketed, bracketed = host.startsWith("["))
+            ?: return DnsServerEndpointParse.Invalid(DnsServerError.InvalidUrl)
         val portPart = if (uri.port == -1) "" else ":${uri.port}"
         val rawPath = uri.rawPath.orEmpty()
         val path = if (rawPath.isEmpty() || rawPath == "/") "/dns-query" else rawPath
         val query = uri.rawQuery?.let { "?$it" }.orEmpty()
-        return DnsServerParse.Valid("https://$host$portPart$path$query")
+        return DnsServerEndpointParse.Valid(
+            ParsedDnsServer(
+                normalized = "https://$host$portPart$path$query",
+                host = unbracketed,
+                isIpLiteral = kind != HostKind.Name,
+            ),
+        )
     }
 
     private fun splitHostPort(value: String): Pair<String, String?>? {
@@ -143,10 +177,19 @@ object DnsServer {
     private fun isHostName(host: String): Boolean {
         if (host.length > 253) return false
         val labels = host.removeSuffix(".").split('.')
-        return labels.all { label ->
-            label.isNotEmpty() && label.length <= 63 &&
-                !label.startsWith('-') && !label.endsWith('-') &&
-                label.all { it.code < 128 && (it.isLetterOrDigit() || it == '-') }
+        if (!labels.all { label ->
+                label.isNotEmpty() && label.length <= 63 &&
+                    !label.startsWith('-') && !label.endsWith('-') &&
+                    label.all { it.code < 128 && (it.isLetterOrDigit() || it == '-') }
+            }
+        ) {
+            return false
         }
+        // RFC 2396 / DNS top-level labels start with an ASCII letter. Rejecting
+        // digit-leading trailing labels keeps bare hostnames aligned with URI
+        // host parsing so partial inputs like "dns.1" fail cleanly instead of
+        // producing a null URI host.
+        val topLabelFirst = labels.last().first()
+        return topLabelFirst in 'a'..'z' || topLabelFirst in 'A'..'Z'
     }
 }

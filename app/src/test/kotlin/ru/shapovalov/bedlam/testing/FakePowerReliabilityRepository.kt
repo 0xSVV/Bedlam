@@ -26,9 +26,15 @@ class FakePowerReliabilityRepository(
         return snapshots.value
     }
 
+    var notificationPermissionRequested = false
+
     override suspend fun markConfirmed(fingerprint: String) {
         confirmedFingerprints += fingerprint
         confirmed.value = fingerprint
+    }
+
+    override suspend fun markNotificationPermissionRequested() {
+        notificationPermissionRequested = true
     }
 
     override suspend fun writeAlwaysOnState(state: AlwaysOnVpnState) = Unit

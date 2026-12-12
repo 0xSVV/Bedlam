@@ -380,25 +380,26 @@ class DashboardExecutorTest {
     }
 
     @Test
-    fun `a paste with a failing link keeps the others and names the failure`() = runTest {
+    fun `a paste with a failing link imports valid ones and retains failed entries in the sheet`() = runTest {
         val repository = FakeProfileRepository()
-        val text = "$ONE_LINK hysteria2://x@bad.example:0/#Bad"
+        val badLink = "hysteria2://x@bad.example:0/#Bad"
+        val text = "$ONE_LINK $badLink"
         val state = DashboardStore.State(importSheet = DashboardStore.ImportSheetSeed(text, ProfileImportFormat.Link))
         store(state, repository).disposeAfter { store ->
             store.accept(DashboardStore.Intent.ImportProfile(ProfileImportFormat.Link, text, ""))
 
             assertEquals(listOf("One"), repository.profiles.value.map { it.name })
-            assertTrue(store.state.importSheetClosing)
+            assertFalse(store.state.importSheetClosing)
+            assertEquals(badLink, store.state.importSheet?.text)
+            assertEquals(1, store.state.importImportedCount)
+            assertEquals(2, store.state.importAttemptedTotal)
             assertEquals(
-                DashboardStore.ErrorReason.ProfilesImported(
-                    imported = 1,
-                    total = 2,
-                    failures = listOf(
-                        ProfileImportFailure.Invalid(2, "Port 0 in the link is not between 1 and 65535"),
-                    ),
+                listOf(
+                    ProfileImportFailure.Invalid(2, "Port 0 in the link is not between 1 and 65535"),
                 ),
-                store.state.error,
+                store.state.importFailures,
             )
+            assertNull(store.state.error)
         }
     }
 

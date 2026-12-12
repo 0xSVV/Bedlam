@@ -10,7 +10,10 @@ interface AppSelectionStore : Store<AppSelectionStore.Intent, AppSelectionStore.
         data class ChangeMode(val mode: AppFilterMode) : Intent
         data class TogglePackage(val pkg: String) : Intent
         data object ClearSelection : Intent
+        data object UndoClearSelection : Intent
+        data object DismissClearedSelection : Intent
         data class UpdateQuery(val query: String) : Intent
+        data object ToggleSelectedOnly : Intent
     }
 
     data class State(
@@ -19,6 +22,8 @@ interface AppSelectionStore : Store<AppSelectionStore.Intent, AppSelectionStore.
         val apps: List<InstalledApp> = emptyList(),
         val filteredApps: List<InstalledApp> = emptyList(),
         val query: String = "",
+        val selectedOnly: Boolean = false,
+        val clearedPackages: Set<String>? = null,
         val isFilterLoaded: Boolean = false,
         val isAppsLoaded: Boolean = false,
     ) {

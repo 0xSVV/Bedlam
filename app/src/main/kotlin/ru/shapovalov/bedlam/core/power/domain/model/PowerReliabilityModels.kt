@@ -9,7 +9,14 @@ data class PowerReliabilitySnapshot(
     val alwaysOnVpnState: AlwaysOnVpnState,
     val riskLevel: PowerRiskLevel,
     val buildFingerprint: String,
+    val notificationPermissionState: NotificationPermissionState = if (notificationsAllowed) {
+        NotificationPermissionState.Allowed
+    } else {
+        NotificationPermissionState.Denied
+    },
 )
+
+enum class NotificationPermissionState { Allowed, NotRequested, Denied }
 
 enum class PowerRiskLevel { Low, Medium, High }
 

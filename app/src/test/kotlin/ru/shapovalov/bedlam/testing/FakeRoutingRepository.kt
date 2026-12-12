@@ -38,6 +38,18 @@ class FakeRoutingRepository(
     override suspend fun setCustomDns(servers: List<String>) =
         config.update { it.copy(customDns = servers) }
 
+    override suspend fun setRemoteDns(
+        mode: DnsMode,
+        transport: DnsTransport,
+        servers: List<String>,
+    ) = config.update {
+        it.copy(
+            dnsMode = mode,
+            dnsTransport = transport,
+            customDns = servers,
+        )
+    }
+
     override suspend fun setDirectDns(
         mode: DnsMode,
         transport: DnsTransport,

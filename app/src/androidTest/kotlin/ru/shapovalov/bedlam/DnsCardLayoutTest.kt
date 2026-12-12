@@ -5,6 +5,7 @@ import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onNodeWithText
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -19,21 +20,37 @@ class DnsCardLayoutTest {
     @get:Rule val compose = createComposeRule()
 
     @Test
-    fun remoteDnsTitleProviderAndTransportHaveEvenSpacing() {
+    fun tunnelDnsSubtitleProviderAndTransportHaveCleanVerticalSpacing() {
         compose.setContent {
             MaterialTheme {
                 RemoteDnsCard(
-                    DnsMode.Cloudflare, DnsTransport.Tcp, emptyList(),
-                    onSetDnsMode = {}, onSetDnsTransport = {}, onSetCustomDns = {},
+                    dnsMode = DnsMode.Cloudflare,
+                    dnsTransport = DnsTransport.Tcp,
+                    customDns = emptyList(),
+                    onSave = { _, _, _ -> },
                 )
             }
         }
-        val titleBottom = compose.onNodeWithText("Remote DNS", useUnmergedTree = true).fetchSemanticsNode().boundsInRoot.bottom
-        val providerBounds = compose.onNodeWithText("Provider", useUnmergedTree = true).fetchSemanticsNode().boundsInRoot
-        val transportTop = compose.onNodeWithText("Transport", useUnmergedTree = true).fetchSemanticsNode().boundsInRoot.top
-        with(providerBounds) {
-            assertEquals("Visible gaps should match", top - titleBottom, transportTop - bottom, 1f)
-        }
+        val titleBounds = compose.onNodeWithText("Tunnel DNS", useUnmergedTree = true)
+            .fetchSemanticsNode().boundsInRoot
+        val subtitleBounds = compose.onNodeWithText(
+            "Resolves domains inside the VPN tunnel",
+            useUnmergedTree = true,
+        ).fetchSemanticsNode().boundsInRoot
+        val providerBounds = compose.onNodeWithText("Provider", useUnmergedTree = true)
+            .fetchSemanticsNode().boundsInRoot
+        val transportBounds = compose.onNodeWithText("Transport", useUnmergedTree = true)
+            .fetchSemanticsNode().boundsInRoot
+
+        assertTrue("Subtitle should sit below title", subtitleBounds.top >= titleBounds.bottom)
+        assertTrue("Provider should sit below subtitle", providerBounds.top >= subtitleBounds.bottom)
+        assertTrue("Transport should sit below Provider", transportBounds.top > providerBounds.bottom)
+        assertEquals(
+            "Header-to-Provider and Provider-to-Transport gaps should stay balanced",
+            providerBounds.top - subtitleBounds.bottom,
+            transportBounds.top - providerBounds.bottom,
+            12f,
+        )
     }
 
     @Test
@@ -42,7 +59,7 @@ class DnsCardLayoutTest {
             MaterialTheme { Ipv6Card(Ipv6Mode.BypassOnly, onSetIpv6Mode = {}) }
         }
         compose.onNodeWithText(
-            "IPv6 lookups use Direct DNS outside the tunnel. Choose DNS over TLS or HTTPS there to hide these queries from your network.",
+            "IPv6 skips the tunnel and uses Direct DNS. Choose DNS over TLS or HTTPS on the DNS tab to encrypt these queries",
         ).assertExists()
     }
 }

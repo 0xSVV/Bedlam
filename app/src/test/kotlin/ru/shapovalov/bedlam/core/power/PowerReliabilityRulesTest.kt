@@ -123,6 +123,48 @@ class PowerReliabilityRulesTest {
 
             assertFalse(PowerReliabilityRules.needsAttention(snapshot, confirmedFingerprint = null))
         }
+
+        @Test
+        fun `confirmed vendor with background restrictions still reports high outstanding risk`() {
+            val snapshot = snapshot(
+                vendor = PowerVendor.Xiaomi,
+                backgroundRestricted = true,
+                buildFingerprint = "build-a",
+            )
+
+            assertEquals(
+                PowerRiskLevel.High,
+                PowerReliabilityRules.outstandingRiskLevel(snapshot, confirmedFingerprint = "build-a"),
+            )
+            assertTrue(PowerReliabilityRules.needsAttention(snapshot, confirmedFingerprint = "build-a"))
+        }
+
+        @Test
+        fun `confirmed vendor with only battery optimization pending reports medium outstanding risk`() {
+            val snapshot = snapshot(
+                vendor = PowerVendor.Xiaomi,
+                batteryUnrestricted = false,
+                buildFingerprint = "build-a",
+            )
+
+            assertEquals(
+                PowerRiskLevel.Medium,
+                PowerReliabilityRules.outstandingRiskLevel(snapshot, confirmedFingerprint = "build-a"),
+            )
+        }
+
+        @Test
+        fun `confirmed vendor with all live checks clear reports low outstanding risk`() {
+            val snapshot = snapshot(
+                vendor = PowerVendor.Xiaomi,
+                buildFingerprint = "build-a",
+            )
+
+            assertEquals(
+                PowerRiskLevel.Low,
+                PowerReliabilityRules.outstandingRiskLevel(snapshot, confirmedFingerprint = "build-a"),
+            )
+        }
     }
 
     @Nested

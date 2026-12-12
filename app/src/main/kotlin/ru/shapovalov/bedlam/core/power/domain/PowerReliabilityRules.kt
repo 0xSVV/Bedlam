@@ -24,18 +24,29 @@ object PowerReliabilityRules {
         else -> PowerRiskLevel.Low
     }
 
+    fun outstandingRiskLevel(
+        snapshot: PowerReliabilitySnapshot,
+        confirmedFingerprint: String?,
+    ): PowerRiskLevel {
+        val vendorNeedsReview = snapshot.vendor.needsManualBackgroundAccess &&
+            confirmedFingerprint != snapshot.buildFingerprint
+        val backgroundIssue = snapshot.backgroundRestricted ||
+            snapshot.standbyBucket == StandbyBucket.Restricted
+        return when {
+            backgroundIssue -> PowerRiskLevel.High
+            vendorNeedsReview && snapshot.vendor.defaultRisk == PowerRiskLevel.High -> PowerRiskLevel.High
+            vendorNeedsReview ||
+                !snapshot.batteryUnrestricted ||
+                !snapshot.notificationsAllowed -> PowerRiskLevel.Medium
+
+            else -> PowerRiskLevel.Low
+        }
+    }
+
     fun needsAttention(
         snapshot: PowerReliabilitySnapshot,
         confirmedFingerprint: String?,
-    ): Boolean {
-        val vendorNeedsReview = snapshot.vendor.needsManualBackgroundAccess &&
-                confirmedFingerprint != snapshot.buildFingerprint
-        return vendorNeedsReview ||
-                !snapshot.batteryUnrestricted ||
-                snapshot.backgroundRestricted ||
-                snapshot.standbyBucket == StandbyBucket.Restricted ||
-                !snapshot.notificationsAllowed
-    }
+    ): Boolean = outstandingRiskLevel(snapshot, confirmedFingerprint) != PowerRiskLevel.Low
 
     fun effectiveAlwaysOnState(
         secureState: AlwaysOnVpnState?,

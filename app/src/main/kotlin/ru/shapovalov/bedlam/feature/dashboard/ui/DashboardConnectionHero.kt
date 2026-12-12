@@ -103,6 +103,7 @@ internal fun ConnectionHero(
     onOpenSession: () -> Unit,
     onImport: (() -> Unit)? = null,
     isImporting: Boolean = false,
+    compactHeight: Boolean = false,
 ) {
     val spacing = MaterialTheme.spacing
     val colorScheme = MaterialTheme.colorScheme
@@ -168,7 +169,7 @@ internal fun ConnectionHero(
     )
     val connectionButtonContentColorState = animateColorAsState(
         targetValue = when {
-            isBlueprint -> colorScheme.outline
+            isBlueprint -> colorScheme.primary
             isConfirming -> colorScheme.onPrimary
             isError -> colorScheme.onErrorContainer
             else -> colorScheme.onSurface
@@ -263,7 +264,7 @@ internal fun ConnectionHero(
                 )
             }
         }
-        Spacer(Modifier.height(spacing.large))
+        Spacer(Modifier.height(if (compactHeight) spacing.medium else spacing.large))
 
         val toggleCd = stringResource(
             when {
@@ -277,6 +278,7 @@ internal fun ConnectionHero(
         val cancelCd = stringResource(R.string.dashboard_cancel_switch_cd)
         val iconRes = when {
             isConfirming -> R.drawable.ic_check
+            isBlueprint -> R.drawable.ic_add
             isConnected -> R.drawable.ic_pause
             else -> R.drawable.ic_power_settings_new
         }
@@ -342,20 +344,26 @@ internal fun ConnectionHero(
                 )
             }
         }
-        Spacer(Modifier.height(spacing.large))
+        Spacer(Modifier.height(if (compactHeight) spacing.medium else spacing.large))
         val chipLabelColor = when (connectionState) {
             is ConnectionState.Connected -> colorScheme.primary
             is ConnectionState.Error -> colorScheme.error
             else -> colorScheme.onSurfaceVariant
         }
-        val disabledChipContentColor = colorScheme.onSurfaceVariant.copy(alpha = BlueprintDisabledChipContentAlpha)
+        val sessionChipLabel = stringResource(
+            if (isConnected) {
+                R.string.dashboard_session_vpn
+            } else {
+                R.string.dashboard_session_direct
+            },
+        )
         val openSessionCd = stringResource(R.string.dashboard_open_session_cd)
         ElevatedAssistChip(
             onClick = onOpenSession,
-            enabled = !isBlueprint,
+            enabled = true,
             label = {
                 Text(
-                    text = stringResource(R.string.session_title),
+                    text = sessionChipLabel,
                     style = MaterialTheme.typography.labelLargeEmphasized,
                 )
             },
@@ -369,16 +377,11 @@ internal fun ConnectionHero(
             colors = AssistChipDefaults.elevatedAssistChipColors(
                 labelColor = chipLabelColor,
                 trailingIconContentColor = chipLabelColor,
-                disabledContainerColor = colorScheme.surfaceContainer.copy(alpha = BlueprintDisabledChipContainerAlpha),
-                disabledLabelColor = disabledChipContentColor,
-                disabledTrailingIconContentColor = disabledChipContentColor,
             ),
             modifier = Modifier.semantics {
-                if (!isBlueprint) {
-                    onClick(label = openSessionCd) {
-                        onOpenSession()
-                        true
-                    }
+                onClick(label = openSessionCd) {
+                    onOpenSession()
+                    true
                 }
                 liveRegion = LiveRegionMode.Polite
             },
@@ -609,8 +612,6 @@ private const val HeadlineRankConnecting = 2
 private const val HeadlineRankConnected = 3
 private const val HeadlineRankConfirmSwitch = 4
 private const val BlueprintFillAlpha = 0.6f
-private const val BlueprintDisabledChipContainerAlpha = 0.65f
-private const val BlueprintDisabledChipContentAlpha = 0.55f
 private const val BlueprintDashMinAlpha = 0.55f
 private const val BlueprintDashMaxAlpha = 0.95f
 private const val BlueprintDashPulseMs = 2400

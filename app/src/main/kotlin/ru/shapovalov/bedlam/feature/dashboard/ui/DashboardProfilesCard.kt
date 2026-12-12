@@ -1,7 +1,7 @@
 package ru.shapovalov.bedlam.feature.dashboard.ui
 
+import android.text.format.DateFormat
 import androidx.compose.animation.AnimatedContent
-import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
@@ -43,6 +43,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -56,6 +57,7 @@ import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.lerp
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
@@ -71,6 +73,7 @@ import ru.shapovalov.bedlam.core.latency.LatencyResult
 import ru.shapovalov.bedlam.core.profile.domain.model.Profile
 import ru.shapovalov.bedlam.ui.theme.extendedColors
 import ru.shapovalov.bedlam.ui.theme.spacing
+import java.util.Date
 
 /**
  * Emits the Profiles section header and segmented profile cards lazily into a [LazyListScope]
@@ -87,6 +90,7 @@ internal fun LazyListScope.profilesCardItems(
     horizontalPadding: Dp = 0.dp,
     onImport: (() -> Unit)? = null,
     isImporting: Boolean = false,
+    latencyMeasuredAt: Map<String, Long> = emptyMap(),
 ) {
     if (profiles.isEmpty()) {
         if (onImport != null) {
@@ -130,6 +134,7 @@ internal fun LazyListScope.profilesCardItems(
             isLast = isLast,
             isActive = profile.id == activeProfileId,
             latency = latencies[profile.id] ?: LatencyResult.Idle,
+            measuredAtMillis = latencyMeasuredAt[profile.id],
             onClick = { onSelect(profile.id) },
             onOpenConfig = { onOpenConfig(profile.id) },
             onPing = onPingProfile?.let { ping -> { ping(profile.id) } },
@@ -153,6 +158,7 @@ internal fun ProfilesCard(
     onPingProfile: ((String) -> Unit)? = null,
     onImport: (() -> Unit)? = null,
     isImporting: Boolean = false,
+    latencyMeasuredAt: Map<String, Long> = emptyMap(),
 ) {
     if (profiles.isEmpty()) {
         if (onImport != null) {
@@ -187,6 +193,7 @@ internal fun ProfilesCard(
                     isLast = index == profiles.lastIndex,
                     isActive = profile.id == activeProfileId,
                     latency = latencies[profile.id] ?: LatencyResult.Idle,
+                    measuredAtMillis = latencyMeasuredAt[profile.id],
                     onClick = { onSelect(profile.id) },
                     onOpenConfig = { onOpenConfig(profile.id) },
                     onPing = onPingProfile?.let { ping -> { ping(profile.id) } },
@@ -273,6 +280,7 @@ private fun ProfileSegmentedItem(
     isLast: Boolean,
     isActive: Boolean,
     latency: LatencyResult,
+    measuredAtMillis: Long?,
     onClick: () -> Unit,
     onOpenConfig: () -> Unit,
     onPing: (() -> Unit)?,
@@ -352,14 +360,11 @@ private fun ProfileSegmentedItem(
                         overflow = TextOverflow.Ellipsis,
                         modifier = Modifier.weight(1f),
                     )
-                    AnimatedVisibility(
-                        visible = latency !is LatencyResult.Idle,
-                        enter = fadeIn(),
-                        exit = fadeOut(),
-                    ) {
+                    if (onPing != null || latency !is LatencyResult.Idle) {
                         LatencyText(
                             profileName = profile.name,
                             latency = latency,
+                            measuredAtMillis = measuredAtMillis,
                             onPing = onPing,
                         )
                     }
@@ -380,11 +385,14 @@ private fun ProfileSegmentedItem(
 private fun LatencyText(
     profileName: String,
     latency: LatencyResult,
+    measuredAtMillis: Long?,
     onPing: (() -> Unit)?,
 ) {
     val colorScheme = MaterialTheme.colorScheme
     val extendedColors = MaterialTheme.extendedColors
+    val context = LocalContext.current
     val isMeasuring = latency is LatencyResult.Measuring
+    val isIdle = latency is LatencyResult.Idle
     val contentColor = when (latency) {
         is LatencyResult.Success -> latencyGradientColor(
             ms = latency.ms,
@@ -399,17 +407,25 @@ private fun LatencyText(
         LatencyResult.NoNetwork,
         LatencyResult.ConnectionFailed -> colorScheme.error
 
-        LatencyResult.Idle -> colorScheme.onSurfaceVariant
+        LatencyResult.Idle -> colorScheme.primary
     }
 
-    val label = when (latency) {
-        LatencyResult.Idle -> null
+    val measuredTime = remember(measuredAtMillis, context) {
+        measuredAtMillis?.let { DateFormat.getTimeFormat(context).format(Date(it)) }
+    }
+    val baseLabel = when (latency) {
+        LatencyResult.Idle -> stringResource(R.string.dashboard_ping_single)
         LatencyResult.TimedOut -> stringResource(R.string.dashboard_latency_timeout)
         LatencyResult.NoNetwork -> stringResource(R.string.dashboard_latency_no_network)
         LatencyResult.ConnectionFailed -> stringResource(R.string.dashboard_latency_connection_failed)
         LatencyResult.Measuring -> null
         is LatencyResult.Success -> stringResource(R.string.dashboard_latency_ms, latency.ms)
         LatencyResult.Unreachable -> stringResource(R.string.dashboard_latency_unreachable)
+    }
+    val label = if (!isIdle && baseLabel != null && measuredTime != null) {
+        "$baseLabel · $measuredTime"
+    } else {
+        baseLabel
     }
     val description = when (latency) {
         LatencyResult.Measuring -> stringResource(R.string.dashboard_latency_measuring_cd)
@@ -459,10 +475,14 @@ private fun LatencyText(
             } else {
                 Text(
                     text = label.orEmpty(),
-                    style = MaterialTheme.typography.labelSmall.copy(
-                        fontFamily = FontFamily.Monospace,
-                        fontFeatureSettings = "tnum",
-                    ),
+                    style = if (isIdle) {
+                        MaterialTheme.typography.labelMedium
+                    } else {
+                        MaterialTheme.typography.labelSmall.copy(
+                            fontFamily = FontFamily.Monospace,
+                            fontFeatureSettings = "tnum",
+                        )
+                    },
                     color = contentColor,
                     maxLines = 1,
                 )

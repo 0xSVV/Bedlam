@@ -19,6 +19,7 @@ class SessionComponent(
     val state: StateFlow<SessionStore.State> = store.stateFlow(scope)
 
     fun onRefresh() = store.accept(SessionStore.Intent.Refresh)
+    fun onTogglePrivacyMask() = store.accept(SessionStore.Intent.TogglePrivacyMask)
     fun onBackPressed() = onBack.invoke()
     fun onOpenSpeedTest() = onOpenSpeedTest.invoke()
 

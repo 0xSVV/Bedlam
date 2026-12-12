@@ -76,21 +76,56 @@ class ProfileImportFormatTest {
     }
 
     @Test
-    fun `previewProfileImport reports single server address and batch link count`() {
+    fun `previewProfileImport reports single server address and detailed batch entries without credentials`() {
         assertEquals(
             ProfileImportPreview.Single("example.com:443", "Home"),
             previewProfileImport("hysteria2://pw@example.com:443/#Home", ProfileImportFormat.Link),
         )
+        val batch = previewProfileImport(
+            "hysteria2://topsecret1@a.example.com:443/#A\nhysteria2://topsecret2@b.example.com:443/#B",
+            ProfileImportFormat.Link,
+        ) as ProfileImportPreview.Batch
+        assertEquals(2, batch.count)
         assertEquals(
-            ProfileImportPreview.Batch(2),
-            previewProfileImport(
-                "hysteria2://pw@a.example.com:443/#A\nhysteria2://pw@b.example.com:443/#B",
-                ProfileImportFormat.Link,
+            listOf(
+                BatchImportEntry.Valid(1, "hysteria2://topsecret1@a.example.com:443/#A", "A", "a.example.com:443"),
+                BatchImportEntry.Valid(2, "hysteria2://topsecret2@b.example.com:443/#B", "B", "b.example.com:443"),
             ),
+            batch.entries,
         )
         assertEquals(
             ProfileImportPreview.None,
             previewProfileImport("random text", ProfileImportFormat.Link),
         )
+    }
+
+    @Test
+    fun `batch preview classifies duplicates and malformed entries without leaking credentials`() {
+        val secret = "super-secret-password"
+        val existingLink = "hysteria2://$secret@a.example.com:443/#Saved"
+        val existing = Profile(
+            id = "1",
+            name = "Saved",
+            config = ru.shapovalov.hysteria.parseHysteriaUri(existingLink).config,
+            createdAt = 1L,
+            updatedAt = 1L,
+        )
+        val input = """
+            $existingLink
+            hysteria2://$secret@b.example.com:443/#NewServer
+            hysteria2://$secret@bad.example:0/#BadPort
+        """.trimIndent()
+
+        val batch = previewProfileImport(input, ProfileImportFormat.Link, listOf(existing)) as ProfileImportPreview.Batch
+        assertEquals(3, batch.count)
+        assertEquals(1, batch.validEntries.size)
+        assertEquals("NewServer", batch.validEntries.single().name)
+        assertEquals("b.example.com:443", batch.validEntries.single().destination)
+        assertEquals(1, batch.duplicateEntries.size)
+        assertEquals("Saved", batch.duplicateEntries.single().existingName)
+        assertEquals(1, batch.malformedEntries.size)
+        assertEquals(false, batch.malformedEntries.single().reason.contains(secret))
+        assertEquals(false, batch.validEntries.single().destination.contains(secret))
+        assertEquals(false, batch.validEntries.single().name.contains(secret))
     }
 }

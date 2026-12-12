@@ -1,5 +1,9 @@
 package ru.shapovalov.bedlam.feature.settings.ui
 
+import android.Manifest
+import android.os.Build
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -48,7 +52,9 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import ru.shapovalov.bedlam.R
 import ru.shapovalov.bedlam.core.power.PowerSettingsLauncher
+import ru.shapovalov.bedlam.core.power.domain.PowerReliabilityRules
 import ru.shapovalov.bedlam.core.power.domain.model.AlwaysOnVpnState
+import ru.shapovalov.bedlam.core.power.domain.model.NotificationPermissionState
 import ru.shapovalov.bedlam.core.power.domain.model.PowerReliabilitySnapshot
 import ru.shapovalov.bedlam.core.power.domain.model.PowerRiskLevel
 import ru.shapovalov.bedlam.core.power.domain.model.StandbyBucket
@@ -63,10 +69,16 @@ fun BatteryReliabilityContent(
     onMarkConfirmed: (String) -> Unit,
     onBack: () -> Unit,
     modifier: Modifier = Modifier,
+    onNotificationPermissionRequested: () -> Unit = {},
 ) {
     val context = LocalContext.current
     val confirmed = snapshot != null && confirmedFingerprint == snapshot.buildFingerprint
     val spacing = MaterialTheme.spacing
+    val notificationPermissionLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestPermission(),
+    ) { _ ->
+        onNotificationPermissionRequested()
+    }
 
     Scaffold(
         modifier = modifier.fillMaxSize(),
@@ -114,7 +126,7 @@ fun BatteryReliabilityContent(
             item(key = "hero", contentType = "hero") {
                 ReliabilityHero(
                     snapshot = snapshot,
-                    confirmed = confirmed,
+                    confirmedFingerprint = confirmedFingerprint,
                     modifier = Modifier.animateItem(),
                 )
             }
@@ -127,6 +139,14 @@ fun BatteryReliabilityContent(
                         PowerSettingsLauncher.openBatteryOptimization(context)
                     },
                     onOpenAppInfo = { PowerSettingsLauncher.openAppInfo(context) },
+                    onRequestNotifications = {
+                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                            onNotificationPermissionRequested()
+                            notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+                        } else {
+                            PowerSettingsLauncher.openNotificationSettings(context)
+                        }
+                    },
                     onOpenNotifications = {
                         PowerSettingsLauncher.openNotificationSettings(context)
                     },
@@ -165,33 +185,39 @@ fun BatteryReliabilityContent(
 @Composable
 private fun ReliabilityHero(
     snapshot: PowerReliabilitySnapshot,
-    confirmed: Boolean,
+    confirmedFingerprint: String?,
     modifier: Modifier = Modifier,
 ) {
     val spacing = MaterialTheme.spacing
-    val vendorConfirmed = confirmed && snapshot.vendor.needsManualBackgroundAccess
-    val title = when {
-        vendorConfirmed -> stringResource(R.string.settings_reliability_hero_confirmed_title)
-        snapshot.riskLevel == PowerRiskLevel.High ->
+    val outstandingRisk = PowerReliabilityRules.outstandingRiskLevel(snapshot, confirmedFingerprint)
+    val vendorConfirmed = confirmedFingerprint == snapshot.buildFingerprint &&
+        snapshot.vendor.needsManualBackgroundAccess
+    val backgroundRestricted = snapshot.isBackgroundRestricted()
+    val title = when (outstandingRisk) {
+        PowerRiskLevel.High -> if (backgroundRestricted) {
+            stringResource(R.string.settings_reliability_hero_restricted_title)
+        } else {
             stringResource(R.string.settings_reliability_hero_high_title, snapshot.vendor.displayName)
+        }
 
-        snapshot.riskLevel == PowerRiskLevel.Medium ->
-            stringResource(R.string.settings_reliability_hero_medium_title)
-
-        else -> stringResource(R.string.settings_reliability_hero_low_title)
+        PowerRiskLevel.Medium -> stringResource(R.string.settings_reliability_hero_medium_title)
+        PowerRiskLevel.Low -> stringResource(R.string.settings_reliability_hero_low_title)
     }
-    val body = when {
-        vendorConfirmed ->
-            stringResource(R.string.settings_reliability_hero_confirmed_body, snapshot.vendor.displayName)
-
-        snapshot.riskLevel == PowerRiskLevel.High ->
+    val body = when (outstandingRisk) {
+        PowerRiskLevel.High -> if (backgroundRestricted) {
+            stringResource(R.string.settings_reliability_hero_restricted_body)
+        } else {
             stringResource(R.string.settings_reliability_hero_high_body)
+        }
 
-        snapshot.riskLevel == PowerRiskLevel.Medium ->
+        PowerRiskLevel.Medium ->
             stringResource(R.string.settings_reliability_hero_medium_body, snapshot.vendor.displayName)
 
-        else ->
+        PowerRiskLevel.Low -> if (vendorConfirmed) {
+            stringResource(R.string.settings_reliability_hero_confirmed_body, snapshot.vendor.displayName)
+        } else {
             stringResource(R.string.settings_reliability_hero_low_body, snapshot.vendor.displayName)
+        }
     }
     Column(
         modifier = modifier
@@ -228,6 +254,7 @@ private fun ChecklistSection(
     confirmed: Boolean,
     onOpenBatteryOptimization: () -> Unit,
     onOpenAppInfo: () -> Unit,
+    onRequestNotifications: () -> Unit,
     onOpenNotifications: () -> Unit,
     onOpenVpnSettings: () -> Unit,
     modifier: Modifier = Modifier,
@@ -307,20 +334,33 @@ private fun ChecklistSection(
         CheckItemData(
             title = stringResource(R.string.settings_reliability_check_notifications_title),
             status = stringResource(
-                if (snapshot.notificationsAllowed) {
-                    R.string.settings_reliability_status_allowed
-                } else {
-                    R.string.settings_reliability_status_blocked
+                when (snapshot.notificationPermissionState) {
+                    NotificationPermissionState.Allowed -> R.string.settings_reliability_status_allowed
+                    NotificationPermissionState.NotRequested ->
+                        R.string.settings_reliability_status_not_requested
+
+                    NotificationPermissionState.Denied -> R.string.settings_reliability_status_denied
                 },
             ),
             detail = stringResource(R.string.settings_reliability_check_notifications_body),
-            tone = if (snapshot.notificationsAllowed) CheckTone.Good else CheckTone.Error,
-            actionLabel = if (snapshot.notificationsAllowed) {
-                null
-            } else {
-                stringResource(R.string.settings_reliability_action_notifications)
+            tone = when (snapshot.notificationPermissionState) {
+                NotificationPermissionState.Allowed -> CheckTone.Good
+                NotificationPermissionState.NotRequested -> CheckTone.Warning
+                NotificationPermissionState.Denied -> CheckTone.Warning
             },
-            onAction = if (snapshot.notificationsAllowed) null else onOpenNotifications,
+            actionLabel = when (snapshot.notificationPermissionState) {
+                NotificationPermissionState.Allowed -> null
+                NotificationPermissionState.NotRequested ->
+                    stringResource(R.string.settings_reliability_action_request_notifications)
+
+                NotificationPermissionState.Denied ->
+                    stringResource(R.string.settings_reliability_action_notifications)
+            },
+            onAction = when (snapshot.notificationPermissionState) {
+                NotificationPermissionState.Allowed -> null
+                NotificationPermissionState.NotRequested -> onRequestNotifications
+                NotificationPermissionState.Denied -> onOpenNotifications
+            },
         ),
         CheckItemData(
             title = stringResource(R.string.settings_reliability_check_always_on_title),

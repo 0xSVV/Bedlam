@@ -9,3 +9,8 @@ import androidx.compose.ui.unit.Dp
 internal fun windowWidth(): Dp = with(LocalDensity.current) {
     LocalWindowInfo.current.containerSize.width.toDp()
 }
+
+@Composable
+internal fun windowHeight(): Dp = with(LocalDensity.current) {
+    LocalWindowInfo.current.containerSize.height.toDp()
+}

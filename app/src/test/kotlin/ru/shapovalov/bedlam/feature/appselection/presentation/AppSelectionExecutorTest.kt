@@ -48,7 +48,27 @@ class AppSelectionExecutorTest {
             store.accept(AppSelectionStore.Intent.ClearSelection)
 
             assertEquals(emptySet<String>(), store.state.selectedPackages)
+            assertEquals(setOf("a.alpha", "b.beta"), store.state.clearedPackages)
             assertEquals(AppFilterMode.Allowlist, store.state.mode)
+
+            store.accept(AppSelectionStore.Intent.UndoClearSelection)
+
+            assertEquals(setOf("a.alpha", "b.beta"), store.state.selectedPackages)
+            assertEquals(null, store.state.clearedPackages)
+        }
+    }
+
+    @Test
+    fun `selected only filter narrows visible list to selected packages`() = runTest {
+        val appFilter = FakeAppFilterRepository(
+            AppFilter(mode = AppFilterMode.Allowlist, packages = setOf("b.beta")),
+        )
+        store(appFilter = appFilter).disposeAfter { store ->
+            assertEquals(listOf("b.beta", "a.alpha"), store.state.filteredApps.map { it.packageName })
+
+            store.accept(AppSelectionStore.Intent.ToggleSelectedOnly)
+
+            assertEquals(listOf("b.beta"), store.state.filteredApps.map { it.packageName })
         }
     }
 }

@@ -3,6 +3,8 @@ package ru.shapovalov.bedlam.feature.session.presentation
 import com.arkivanov.mvikotlin.core.store.Store
 import com.arkivanov.mvikotlin.core.store.StoreFactory
 import me.tatarka.inject.annotations.Inject
+import ru.shapovalov.bedlam.core.appfilter.domain.usecase.ObserveAppFilterUseCase
+import ru.shapovalov.bedlam.core.profile.domain.usecase.ObserveActiveProfileUseCase
 import ru.shapovalov.bedlam.feature.session.domain.repository.SessionInfoRepository
 import ru.shapovalov.hysteria.api.HysteriaClient
 
@@ -11,14 +13,20 @@ class SessionStoreFactory(
     private val storeFactory: StoreFactory,
     private val repository: SessionInfoRepository,
     private val client: HysteriaClient,
+    private val observeActiveProfile: ObserveActiveProfileUseCase,
+    private val observeAppFilter: ObserveAppFilterUseCase,
 ) {
-    fun create(): SessionStore =
+    fun create(clock: () -> Long = System::currentTimeMillis): SessionStore =
         object : SessionStore, Store<SessionStore.Intent, SessionStore.State, Nothing>
         by storeFactory.create(
             name = "SessionStore",
             initialState = SessionStore.State(),
-            bootstrapper = SessionBootstrapper(client),
-            executorFactory = { SessionExecutor(repository) },
+            bootstrapper = SessionBootstrapper(
+                client = client,
+                observeActiveProfile = observeActiveProfile,
+                observeAppFilter = observeAppFilter,
+            ),
+            executorFactory = { SessionExecutor(repository, clock) },
             reducer = SessionReducer,
         ) {}
 }

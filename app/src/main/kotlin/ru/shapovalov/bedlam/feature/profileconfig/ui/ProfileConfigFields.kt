@@ -52,6 +52,8 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
 import ru.shapovalov.bedlam.R
 import ru.shapovalov.bedlam.ui.theme.spacing
@@ -115,12 +117,34 @@ internal fun TextFieldRow(
     ) {
         AnimatedFieldContent(editMode = editMode) { isEditing ->
             if (isEditing) {
-                if (secret) {
+                if (secret && singleLine) {
                     ConfigSecretTextField(
                         label = label,
                         value = value,
                         onValueChange = onChange,
                         masked = masked,
+                        trailingIcon = if (canReveal) {
+                            { RevealToggle(revealed = revealed, onToggle = { revealed = !revealed }) }
+                        } else {
+                            null
+                        },
+                    )
+                } else if (secret) {
+                    @Suppress("DEPRECATION")
+                    ConfigTextField(
+                        label = label,
+                        value = value,
+                        onValueChange = onChange,
+                        singleLine = false,
+                        visualTransformation = if (masked) {
+                            PasswordVisualTransformation()
+                        } else {
+                            VisualTransformation.None
+                        },
+                        keyboardOptions = KeyboardOptions(
+                            keyboardType = KeyboardType.Password,
+                            autoCorrectEnabled = false,
+                        ),
                         trailingIcon = if (canReveal) {
                             { RevealToggle(revealed = revealed, onToggle = { revealed = !revealed }) }
                         } else {
@@ -421,6 +445,7 @@ private fun ConfigSecretTextField(
     )
 }
 
+@Suppress("DEPRECATION")
 @Composable
 private fun ConfigTextField(
     label: String,
@@ -431,6 +456,7 @@ private fun ConfigTextField(
     isError: Boolean = false,
     errorMessage: String? = null,
     keyboardOptions: KeyboardOptions = KeyboardOptions.Default,
+    visualTransformation: VisualTransformation = VisualTransformation.None,
     trailingIcon: (@Composable () -> Unit)? = null,
 ) {
     OutlinedTextField(
@@ -444,6 +470,7 @@ private fun ConfigTextField(
         minLines = if (singleLine) 1 else 3,
         maxLines = if (singleLine) 1 else 6,
         keyboardOptions = keyboardOptions,
+        visualTransformation = visualTransformation,
         textStyle = MaterialTheme.typography.bodyMedium.copy(
             fontFamily = FontFamily.Monospace,
         ),

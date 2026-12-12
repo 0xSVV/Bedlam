@@ -52,12 +52,16 @@ class ImportProfileUseCase(
         val entryName = name.takeIf { entries.size == 1 }
         val imported = mutableListOf<Profile>()
         val failures = mutableListOf<ProfileImportFailure>()
+        val failedEntries = mutableListOf<String>()
         entries.forEachIndexed { index, entry ->
             invoke(entry, format, entryName)
                 .onSuccess { imported += it }
-                .onFailure { failures += it.toImportFailure(index + 1) }
+                .onFailure {
+                    failures += it.toImportFailure(index + 1)
+                    failedEntries += entry
+                }
         }
-        return ProfileImportBatch(imported, failures)
+        return ProfileImportBatch(imported, failures, failedEntries)
     }
 
     private fun Throwable.toImportFailure(position: Int): ProfileImportFailure = when (this) {

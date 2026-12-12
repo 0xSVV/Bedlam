@@ -2,6 +2,7 @@ package ru.shapovalov.bedlam.feature.session.ui
 
 import android.content.ClipData
 import android.os.Build
+import android.text.format.DateFormat
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.core.LinearEasing
@@ -66,18 +67,47 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.launch
 import ru.shapovalov.bedlam.R
+import ru.shapovalov.bedlam.core.appfilter.domain.model.AppFilterMode
 import ru.shapovalov.bedlam.feature.session.data.WorldMapAssetLoader
 import ru.shapovalov.bedlam.feature.session.domain.model.WorldMapData
 import ru.shapovalov.bedlam.feature.session.presentation.SessionComponent
+import ru.shapovalov.bedlam.feature.session.presentation.SessionStore
 import ru.shapovalov.bedlam.ui.theme.spacing
+import ru.shapovalov.hysteria.ConnectionState
+import java.util.Date
 
 private const val RefreshSpinDurationMs = 1000
 private const val SharedRoseCycleDurationMs = 14_000
 
-@OptIn(ExperimentalMaterial3Api::class, ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 fun SessionContent(component: SessionComponent, modifier: Modifier = Modifier) {
     val state by component.state.collectAsStateWithLifecycle()
+    val context = LocalContext.current
+    val worldMapData by produceState<WorldMapData?>(initialValue = null, context) {
+        value = WorldMapAssetLoader.load(context.assets)
+    }
+    SessionScreen(
+        state = state,
+        worldMapData = worldMapData,
+        onRefresh = component::onRefresh,
+        onTogglePrivacyMask = component::onTogglePrivacyMask,
+        onBack = component::onBackPressed,
+        onOpenSpeedTest = component::onOpenSpeedTest,
+        modifier = modifier,
+    )
+}
+
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalMaterial3ExpressiveApi::class)
+@Composable
+internal fun SessionScreen(
+    state: SessionStore.State,
+    worldMapData: WorldMapData?,
+    onRefresh: () -> Unit,
+    onTogglePrivacyMask: () -> Unit,
+    onBack: () -> Unit,
+    onOpenSpeedTest: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
     val spacing = MaterialTheme.spacing
     val clipboard = LocalClipboard.current
     val context = LocalContext.current
@@ -86,9 +116,6 @@ fun SessionContent(component: SessionComponent, modifier: Modifier = Modifier) {
     val snackbarHostState = remember { SnackbarHostState() }
     var isMapOpen by rememberSaveable { mutableStateOf(false) }
     var isMapMounted by rememberSaveable { mutableStateOf(isMapOpen) }
-    val worldMapData by produceState<WorldMapData?>(initialValue = null, context) {
-        value = WorldMapAssetLoader.load(context.assets)
-    }
     val explorerAssets = rememberSessionMapExplorerAssets(worldMapData)
 
     var rootPosInRoot by remember { mutableStateOf(Offset.Zero) }
@@ -101,8 +128,13 @@ fun SessionContent(component: SessionComponent, modifier: Modifier = Modifier) {
         val motionScale = currentCoroutineContext()[MotionDurationScale] ?: return@LaunchedEffect
         snapshotFlow { motionScale.scaleFactor > 0f }.collect { motionEnabled = it }
     }
+    LaunchedEffect(state.privacyMasked) {
+        if (state.privacyMasked && isMapOpen) {
+            isMapOpen = false
+        }
+    }
     // Single shared rose phase passed without reading .value here so the card and fullscreen map
-    // stay rotationally locked across transitions with zero recomposition of SessionContent.
+    // stay rotationally locked across transitions with zero recomposition of SessionScreen.
     val sharedRosePhase = if (motionEnabled && !isPreview) {
         rememberInfiniteTransition(label = "session-shared-rose").animateFloat(
             initialValue = 0f,
@@ -121,15 +153,10 @@ fun SessionContent(component: SessionComponent, modifier: Modifier = Modifier) {
         isMapOpen = false
     }
 
-    val unknownErrorText = stringResource(R.string.session_error_unknown)
-    val refreshError = state.errorMessage?.takeIf { state.info != null && !isMapOpen }
-    LaunchedEffect(refreshError, unknownErrorText) {
-        val msg = refreshError ?: return@LaunchedEffect
-        snackbarHostState.currentSnackbarData?.dismiss()
-        snackbarHostState.showSnackbar(
-            message = msg.ifBlank { unknownErrorText },
-            duration = SnackbarDuration.Short,
-        )
+    val lastCheckedText = remember(state.lastCheckedAtMillis, context) {
+        state.lastCheckedAtMillis?.let { millis ->
+            DateFormat.getTimeFormat(context).format(Date(millis))
+        }
     }
 
     val onCopy: (String, String) -> Unit = { label, value ->
@@ -176,116 +203,137 @@ fun SessionContent(component: SessionComponent, modifier: Modifier = Modifier) {
     ) {
         Scaffold(
             modifier = Modifier.fillMaxSize(),
-        snackbarHost = {
-            SnackbarHost(hostState = snackbarHostState) { data -> Snackbar(snackbarData = data) }
-        },
-        topBar = {
-            TopAppBar(
-                title = {
-                    Text(
-                        stringResource(R.string.session_title),
-                        style = MaterialTheme.typography.titleLargeEmphasized,
-                    )
-                },
-                navigationIcon = {
-                    IconButton(onClick = component::onBackPressed) {
-                        Icon(
-                            painterResource(R.drawable.ic_arrow_back),
-                            contentDescription = stringResource(R.string.action_back),
+            snackbarHost = {
+                SnackbarHost(hostState = snackbarHostState) { data -> Snackbar(snackbarData = data) }
+            },
+            topBar = {
+                TopAppBar(
+                    title = {
+                        Text(
+                            stringResource(R.string.session_title),
+                            style = MaterialTheme.typography.titleLargeEmphasized,
                         )
-                    }
-                },
-                actions = {
-                    IconButton(onClick = component::onRefresh, enabled = !state.isLoading) {
-                        Icon(
-                            painterResource(R.drawable.ic_refresh),
-                            contentDescription = stringResource(R.string.session_action_refresh_cd),
-                            modifier = Modifier.graphicsLayer {
-                                rotationZ = spinRotation?.value ?: 0f
-                            },
-                        )
-                    }
-                },
-            )
-        },
-    ) { padding ->
-        Column(
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(padding)
-                .verticalScroll(rememberScrollState())
-                .padding(horizontal = spacing.large, vertical = spacing.medium),
-            verticalArrangement = Arrangement.spacedBy(spacing.medium),
-        ) {
-            val errorMessage = state.errorMessage
-            val info = state.info
-            val cardState: CardState = when {
-                state.isLoading && info == null -> CardState.Loading
-                errorMessage != null && info == null -> CardState.Error(
-                    errorMessage.takeIf { it.isNotBlank() }
-                        ?: stringResource(R.string.session_error_unknown)
+                    },
+                    navigationIcon = {
+                        IconButton(onClick = onBack) {
+                            Icon(
+                                painterResource(R.drawable.ic_arrow_back),
+                                contentDescription = stringResource(R.string.action_back),
+                            )
+                        }
+                    },
+                    actions = {
+                        IconButton(onClick = onRefresh, enabled = !state.isLoading) {
+                            Icon(
+                                painterResource(R.drawable.ic_refresh),
+                                contentDescription = stringResource(R.string.session_action_refresh_cd),
+                                modifier = Modifier.graphicsLayer {
+                                    rotationZ = spinRotation?.value ?: 0f
+                                },
+                            )
+                        }
+                    },
+                )
+            },
+        ) { padding ->
+            Column(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(padding)
+                    .verticalScroll(rememberScrollState())
+                    .padding(horizontal = spacing.large, vertical = spacing.medium),
+                verticalArrangement = Arrangement.spacedBy(spacing.medium),
+            ) {
+                ConnectionDetailsCard(
+                    connectionState = state.connectionState,
+                    activeProfileName = state.activeProfileName,
+                    appFilterMode = state.appFilterMode,
+                    lastCheckedText = lastCheckedText,
+                    privacyMasked = state.privacyMasked,
+                    onTogglePrivacyMask = onTogglePrivacyMask,
                 )
 
-                info != null -> CardState.Success(info)
-                else -> CardState.Loading
-            }
-
-            AnimatedContent(
-                targetState = cardState,
-                modifier = Modifier.fillMaxWidth(),
-                transitionSpec = {
-                    if (initialState is CardState.Loading || targetState is CardState.Loading) {
-                        fadeIn(tween(durationMillis = 220)) togetherWith fadeOut(tween(durationMillis = 120))
-                    } else {
-                        (fadeIn(tween(durationMillis = 220, delayMillis = 90)) +
-                                scaleIn(
-                                    tween(durationMillis = 220, delayMillis = 90),
-                                    initialScale = 0.96f,
-                                ))
-                            .togetherWith(
-                                fadeOut(tween(durationMillis = 90)) +
-                                        scaleOut(tween(durationMillis = 90), targetScale = 0.96f),
-                            )
-                    }
-                },
-                contentKey = { it::class },
-                label = "session-card",
-            ) { target ->
-                when (target) {
-                    CardState.Loading -> SkeletonInfoCard()
-                    is CardState.Error -> ErrorCard(
-                        message = target.message,
-                        onRetry = component::onRefresh,
-                    )
-
-                    is CardState.Success -> InfoCard(
-                        info = target.info,
-                        mapData = worldMapData,
-                        sharedRosePhase = sharedRosePhase,
-                        onMapBoundsInRootChanged = { bounds ->
-                            if (mapBoundsInRoot != bounds) mapBoundsInRoot = bounds
-                        },
-                        onCopy = onCopy,
-                        onOpenMap = onOpenMap,
-                    )
+                val errorMessage = state.errorMessage
+                val info = state.info
+                val unknownErrorText = stringResource(R.string.session_error_unknown)
+                val resolvedError = errorMessage?.let { it.takeIf(String::isNotBlank) ?: unknownErrorText }
+                val cardState: CardState = when {
+                    state.isLoading && info == null -> CardState.Loading
+                    resolvedError != null && info == null -> CardState.Error(resolvedError)
+                    info != null -> CardState.Success(info)
+                    else -> CardState.Loading
                 }
+
+                AnimatedContent(
+                    targetState = cardState,
+                    modifier = Modifier.fillMaxWidth(),
+                    transitionSpec = {
+                        if (initialState is CardState.Loading || targetState is CardState.Loading) {
+                            fadeIn(tween(durationMillis = 220)) togetherWith fadeOut(tween(durationMillis = 120))
+                        } else {
+                            (fadeIn(tween(durationMillis = 220, delayMillis = 90)) +
+                                    scaleIn(
+                                        tween(durationMillis = 220, delayMillis = 90),
+                                        initialScale = 0.96f,
+                                    ))
+                                .togetherWith(
+                                    fadeOut(tween(durationMillis = 90)) +
+                                            scaleOut(tween(durationMillis = 90), targetScale = 0.96f),
+                                )
+                        }
+                    },
+                    contentKey = { it::class },
+                    label = "session-card",
+                ) { target ->
+                    when (target) {
+                        CardState.Loading -> SkeletonInfoCard()
+                        is CardState.Error -> ErrorCard(
+                            message = target.message,
+                            onRetry = onRefresh,
+                        )
+
+                        is CardState.Success -> InfoCard(
+                            info = target.info,
+                            mapData = worldMapData,
+                            sharedRosePhase = sharedRosePhase,
+                            onMapBoundsInRootChanged = { bounds ->
+                                if (mapBoundsInRoot != bounds) mapBoundsInRoot = bounds
+                            },
+                            onCopy = onCopy,
+                            onOpenMap = onOpenMap,
+                            privacyMasked = state.privacyMasked,
+                            refreshErrorMessage = resolvedError,
+                            lastCheckedText = lastCheckedText,
+                            onRetry = onRefresh,
+                        )
+                    }
+                }
+
+                val explainerRes = when {
+                    state.connectionState is ConnectionState.Connected &&
+                        state.appFilterMode != AppFilterMode.All ->
+                        R.string.session_ip_explainer_split_tunnel
+
+                    state.connectionState !is ConnectionState.Connected ->
+                        R.string.session_ip_explainer_direct
+
+                    else -> R.string.session_ip_explainer
+                }
+                Text(
+                    text = stringResource(explainerRes),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(horizontal = spacing.small),
+                )
+
+                SpeedTestCard(onOpen = onOpenSpeedTest)
+
+                Spacer(Modifier.height(spacing.large))
             }
-
-            Text(
-                text = stringResource(R.string.session_ip_explainer),
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.padding(horizontal = spacing.small),
-            )
-
-            SpeedTestCard(onOpen = component::onOpenSpeedTest)
-
-            Spacer(Modifier.height(spacing.large))
         }
-    }
 
         if (isMapMounted) {
-            val currentInfo = state.info
+            val currentInfo = state.info.takeUnless { state.privacyMasked }
             val sourceBoundsInParent = mapBoundsInRoot?.translate(-rootPosInRoot.x, -rootPosInRoot.y)
             SessionMapExplorer(
                 mapData = worldMapData,

@@ -4,11 +4,11 @@ import ru.shapovalov.bedlam.core.routing.domain.model.DirectRouteSource
 import ru.shapovalov.bedlam.core.routing.domain.model.DnsMode
 import ru.shapovalov.bedlam.core.routing.domain.model.DnsPresets
 import ru.shapovalov.bedlam.core.routing.domain.model.DnsServer
+import ru.shapovalov.bedlam.core.routing.domain.model.DnsServerEndpointParse
 import ru.shapovalov.bedlam.core.routing.domain.model.RoutingConfig
 import ru.shapovalov.hysteria.api.DirectDnsConfig
 import ru.shapovalov.hysteria.api.DirectDnsDomain
 import ru.shapovalov.hysteria.api.DnsTransport
-import java.net.URI
 
 internal object DirectDnsPlanner {
     fun plan(config: RoutingConfig, systemServers: List<String>): DirectDnsConfig {
@@ -30,14 +30,17 @@ internal object DirectDnsPlanner {
             DnsMode.Custom -> config.directCustomDns
         }
         require((mode == DnsMode.System) || rawServers.isNotEmpty()) { "Direct DNS needs at least one server" }
-        val servers = rawServers.map { raw ->
-            requireNotNull(DnsServer.normalizeOrNull(raw, transport)) { "Invalid Direct DNS server: $raw" }
+        val parsedServers = rawServers.map { raw ->
+            val parsed = DnsServer.parseEndpoint(raw, transport) as? DnsServerEndpointParse.Valid
+            requireNotNull(parsed) { "Invalid Direct DNS server: $raw" }.endpoint
         }
+        val servers = parsedServers.map { it.normalized }
         val configuredBootstrap = config.directDnsBootstrap.mapKeys { (key) -> key.lowercase() }
         val bootstrap = buildMap {
-            for (endpoint in servers) {
-                if (DnsServer.literalHostOf(endpoint) != null) continue
-                val host = URI(if (endpoint.startsWith("https://")) endpoint else "tls://$endpoint").host.lowercase()
+            for (endpoint in parsedServers) {
+                if (endpoint.isIpLiteral) continue
+                val host = endpoint.host.lowercase()
+                require(host.isNotEmpty()) { "Invalid Direct DNS server host: ${endpoint.normalized}" }
                 val addresses = when (mode) {
                     DnsMode.Cloudflare -> DnsPresets.cloudflareAddresses()
                     DnsMode.Google -> DnsPresets.googleAddresses()

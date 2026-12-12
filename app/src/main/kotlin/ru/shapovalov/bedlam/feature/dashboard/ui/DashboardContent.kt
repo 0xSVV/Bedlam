@@ -6,6 +6,8 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
 import androidx.compose.animation.scaleOut
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -14,6 +16,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.WindowInsetsSides
+import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -22,12 +25,16 @@ import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.IconButtonDefaults
@@ -36,8 +43,12 @@ import androidx.compose.material3.Snackbar
 import androidx.compose.material3.SnackbarDuration
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -49,6 +60,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import kotlinx.coroutines.Job
@@ -56,6 +68,7 @@ import kotlinx.coroutines.launch
 import ru.shapovalov.bedlam.R
 import ru.shapovalov.bedlam.feature.dashboard.presentation.DashboardComponent
 import ru.shapovalov.bedlam.feature.dashboard.presentation.DashboardStore
+import ru.shapovalov.bedlam.ui.layout.windowHeight
 import ru.shapovalov.bedlam.ui.layout.windowWidth
 import ru.shapovalov.bedlam.ui.theme.spacing
 import ru.shapovalov.hysteria.ConnectionState
@@ -104,7 +117,22 @@ fun DashboardContent(component: DashboardComponent, modifier: Modifier = Modifie
             component.onOpenImport(pasted)
         }
     }
-    val expanded = windowWidth() >= 840.dp
+    val width = windowWidth()
+    val height = windowHeight()
+    val isCompactHeight = height < CompactHeightBreakpoint
+    val expanded = width >= ExpandedWidthBreakpoint ||
+        (width >= LandscapeTwoColumnMinWidth && isCompactHeight)
+    val bottomInset = WindowInsets.safeDrawing.only(WindowInsetsSides.Bottom)
+        .asPaddingValues()
+        .calculateBottomPadding()
+    val narrowListState = rememberLazyListState()
+    val heroVisible by remember(narrowListState) {
+        derivedStateOf {
+            narrowListState.layoutInfo.visibleItemsInfo.any { it.key == "dashboard-hero" }
+        }
+    }
+    val pendingSwitchTarget = state.pendingSwitchProfile
+    val showStickySwitchBar = !expanded && pendingSwitchTarget != null && !heroVisible
     val showTopImportAction = state.profilesLoaded && state.profiles.isNotEmpty()
     val hero: @Composable () -> Unit = {
         ConnectionHero(
@@ -120,6 +148,7 @@ fun DashboardContent(component: DashboardComponent, modifier: Modifier = Modifie
             onOpenSession = component::onOpenSession,
             onImport = onImport,
             isImporting = state.isImporting,
+            compactHeight = isCompactHeight,
         )
     }
     Box(
@@ -135,8 +164,11 @@ fun DashboardContent(component: DashboardComponent, modifier: Modifier = Modifie
                     showImportAction = showTopImportAction,
                     onImport = onImport,
                     isImporting = state.isImporting,
+                    compactHeight = isCompactHeight,
                 )
                 if (state.profilesLoaded) {
+                    val columnTopPadding = if (isCompactHeight) spacing.small else spacing.large
+                    val columnBottomPadding = (if (isCompactHeight) spacing.medium else spacing.large) + bottomInset
                     Row(
                         modifier = Modifier
                             .fillMaxSize()
@@ -147,16 +179,17 @@ fun DashboardContent(component: DashboardComponent, modifier: Modifier = Modifie
                             modifier = Modifier
                                 .weight(1f)
                                 .verticalScroll(rememberScrollState())
-                                .padding(vertical = spacing.large),
+                                .padding(top = columnTopPadding, bottom = columnBottomPadding),
                         ) { hero() }
                         LazyColumn(
                             modifier = Modifier.weight(1f),
-                            contentPadding = PaddingValues(vertical = spacing.large),
+                            contentPadding = PaddingValues(top = columnTopPadding, bottom = columnBottomPadding),
                         ) {
                             profilesCardItems(
                                 profiles = state.profiles,
                                 activeProfileId = state.activeProfileId,
                                 latencies = state.latencies,
+                                latencyMeasuredAt = state.latencyMeasuredAt,
                                 onSelect = component::onSelectProfile,
                                 onOpenConfig = component::onOpenProfileConfig,
                                 onPingAll = component::onPingAllProfiles,
@@ -169,9 +202,11 @@ fun DashboardContent(component: DashboardComponent, modifier: Modifier = Modifie
                 }
             }
         } else {
+            val extraBottomForStickyBar = if (showStickySwitchBar) StickySwitchBarReserveHeight else 0.dp
             LazyColumn(
+                state = narrowListState,
                 modifier = Modifier.fillMaxSize(),
-                contentPadding = PaddingValues(bottom = spacing.large),
+                contentPadding = PaddingValues(bottom = spacing.large + bottomInset + extraBottomForStickyBar),
                 horizontalAlignment = Alignment.CenterHorizontally,
             ) {
                 item(key = "dashboard-top-bar", contentType = "top-bar") {
@@ -179,19 +214,21 @@ fun DashboardContent(component: DashboardComponent, modifier: Modifier = Modifie
                         showImportAction = showTopImportAction,
                         onImport = onImport,
                         isImporting = state.isImporting,
+                        compactHeight = isCompactHeight,
                     )
                 }
                 if (state.profilesLoaded) {
                     item(key = "dashboard-hero", contentType = "hero") {
                         Column(horizontalAlignment = Alignment.CenterHorizontally) {
                             hero()
-                            Spacer(Modifier.height(spacing.xLarge))
+                            Spacer(Modifier.height(if (isCompactHeight) spacing.medium else spacing.xLarge))
                         }
                     }
                     profilesCardItems(
                         profiles = state.profiles,
                         activeProfileId = state.activeProfileId,
                         latencies = state.latencies,
+                        latencyMeasuredAt = state.latencyMeasuredAt,
                         onSelect = component::onSelectProfile,
                         onOpenConfig = component::onOpenProfileConfig,
                         onPingAll = component::onPingAllProfiles,
@@ -203,22 +240,84 @@ fun DashboardContent(component: DashboardComponent, modifier: Modifier = Modifie
                 }
             }
         }
+        AnimatedVisibility(
+            visible = showStickySwitchBar,
+            enter = slideInVertically { it } + fadeIn(),
+            exit = slideOutVertically { it } + fadeOut(),
+            modifier = Modifier
+                .align(Alignment.BottomCenter)
+                .padding(horizontal = spacing.large, vertical = spacing.medium)
+                .padding(bottom = bottomInset),
+        ) {
+            pendingSwitchTarget?.let { target ->
+                StickySwitchConfirmationBar(
+                    targetName = target.name,
+                    onConfirm = component::onConfirmSwitch,
+                    onCancel = component::onCancelSwitch,
+                )
+            }
+        }
         SnackbarHost(
             hostState = snackbarHostState,
-            modifier = Modifier.align(Alignment.BottomCenter),
+            modifier = Modifier
+                .align(Alignment.BottomCenter)
+                .padding(bottom = bottomInset),
         ) { data -> Snackbar(snackbarData = data) }
     }
 
     state.importSheet?.let { seed ->
         ImportProfileSheet(
             seed = seed,
+            existingProfiles = state.profiles,
             isImporting = state.isImporting,
             error = state.importError,
             failures = state.importFailures,
+            importedCount = state.importImportedCount,
+            attemptedTotal = state.importAttemptedTotal,
             closing = state.importSheetClosing,
             onDismiss = component::onCloseImport,
             onImport = component::onImportProfile,
         )
+    }
+}
+
+@OptIn(ExperimentalMaterial3ExpressiveApi::class)
+@Composable
+private fun StickySwitchConfirmationBar(
+    targetName: String,
+    onConfirm: () -> Unit,
+    onCancel: () -> Unit,
+) {
+    val spacing = MaterialTheme.spacing
+    Surface(
+        shape = MaterialTheme.shapes.large,
+        color = MaterialTheme.colorScheme.secondaryContainer,
+        contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
+        tonalElevation = 3.dp,
+        shadowElevation = 4.dp,
+        modifier = Modifier.fillMaxWidth(),
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(start = spacing.large, end = spacing.small, top = spacing.small, bottom = spacing.small),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text(
+                text = stringResource(R.string.dashboard_sticky_switch_prompt, targetName),
+                style = MaterialTheme.typography.titleSmallEmphasized,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f),
+            )
+            Spacer(Modifier.width(spacing.small))
+            TextButton(onClick = onCancel) {
+                Text(stringResource(R.string.action_cancel))
+            }
+            Button(onClick = onConfirm) {
+                Text(stringResource(R.string.dashboard_action_switch))
+            }
+        }
     }
 }
 
@@ -227,13 +326,17 @@ private fun DashboardTopBar(
     showImportAction: Boolean,
     onImport: () -> Unit,
     isImporting: Boolean,
+    compactHeight: Boolean = false,
 ) {
     val spacing = MaterialTheme.spacing
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(horizontal = spacing.large, vertical = spacing.medium)
-            .defaultMinSize(minHeight = TopBarActionMinHeight),
+            .padding(
+                horizontal = spacing.large,
+                vertical = if (compactHeight) spacing.xSmall else spacing.medium,
+            )
+            .defaultMinSize(minHeight = if (compactHeight) TopBarCompactMinHeight else TopBarActionMinHeight),
         horizontalArrangement = Arrangement.End,
         verticalAlignment = Alignment.CenterVertically,
     ) {
@@ -286,6 +389,11 @@ private fun DashboardStore.ErrorReason.resolve(): String = when (this) {
     }
 }
 
+private val ExpandedWidthBreakpoint = 840.dp
+private val LandscapeTwoColumnMinWidth = 600.dp
+private val CompactHeightBreakpoint = 500.dp
+private val StickySwitchBarReserveHeight = 84.dp
 private val SmallIconSize = 20.dp
 private val TopBarActionMinHeight = 48.dp
+private val TopBarCompactMinHeight = 40.dp
 private const val TopBarActionInitialScale = 0.85f

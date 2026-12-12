@@ -10,5 +10,6 @@ interface PowerReliabilityRepository {
     suspend fun snapshot(): PowerReliabilitySnapshot
 
     suspend fun markConfirmed(fingerprint: String)
+    suspend fun markNotificationPermissionRequested()
     suspend fun writeAlwaysOnState(state: AlwaysOnVpnState)
 }

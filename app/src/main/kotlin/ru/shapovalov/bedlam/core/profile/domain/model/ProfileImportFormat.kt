@@ -1,15 +1,52 @@
 package ru.shapovalov.bedlam.core.profile.domain.model
 
+import ru.shapovalov.hysteria.config.HysteriaConfig
 import ru.shapovalov.hysteria.parseHysteriaJson
 import ru.shapovalov.hysteria.parseHysteriaUri
 import ru.shapovalov.hysteria.splitHysteriaLinks
 
 enum class ProfileImportFormat { Link, Json }
 
+sealed interface BatchImportEntry {
+    val position: Int
+    val raw: String
+
+    data class Valid(
+        override val position: Int,
+        override val raw: String,
+        val name: String,
+        val destination: String,
+    ) : BatchImportEntry
+
+    data class Duplicate(
+        override val position: Int,
+        override val raw: String,
+        val name: String,
+        val destination: String,
+        val existingName: String,
+    ) : BatchImportEntry
+
+    data class Malformed(
+        override val position: Int,
+        override val raw: String,
+        val reason: String,
+    ) : BatchImportEntry
+}
+
 sealed interface ProfileImportPreview {
     data object None : ProfileImportPreview
     data class Single(val serverAddress: String, val name: String?) : ProfileImportPreview
-    data class Batch(val count: Int) : ProfileImportPreview
+    data class Batch(
+        val count: Int,
+        val entries: List<BatchImportEntry> = emptyList(),
+    ) : ProfileImportPreview {
+        val validEntries: List<BatchImportEntry.Valid>
+            get() = entries.filterIsInstance<BatchImportEntry.Valid>()
+        val duplicateEntries: List<BatchImportEntry.Duplicate>
+            get() = entries.filterIsInstance<BatchImportEntry.Duplicate>()
+        val malformedEntries: List<BatchImportEntry.Malformed>
+            get() = entries.filterIsInstance<BatchImportEntry.Malformed>()
+    }
 }
 
 fun detectProfileImportFormat(text: String): ProfileImportFormat =
@@ -25,14 +62,21 @@ fun filterImportPrefill(text: String): String {
     return if (hasHysteriaLink) trimmed else ""
 }
 
-fun previewProfileImport(text: String, format: ProfileImportFormat): ProfileImportPreview {
+fun previewProfileImport(
+    text: String,
+    format: ProfileImportFormat,
+    existingProfiles: List<Profile> = emptyList(),
+): ProfileImportPreview {
     val trimmed = text.trim()
     if (trimmed.isEmpty()) return ProfileImportPreview.None
     return when (format) {
         ProfileImportFormat.Link -> {
             val entries = splitHysteriaLinks(trimmed)
             if (entries.size > 1) {
-                ProfileImportPreview.Batch(entries.size)
+                ProfileImportPreview.Batch(
+                    count = entries.size,
+                    entries = reviewBatchLinks(entries, existingProfiles),
+                )
             } else {
                 val single = entries.singleOrNull() ?: return ProfileImportPreview.None
                 runCatching { parseHysteriaUri(single) }.getOrNull()?.let { parsed ->
@@ -53,7 +97,59 @@ fun previewProfileImport(text: String, format: ProfileImportFormat): ProfileImpo
     }
 }
 
+private fun reviewBatchLinks(
+    entries: List<String>,
+    existingProfiles: List<Profile>,
+): List<BatchImportEntry> {
+    val seenConfigs = LinkedHashMap<HysteriaConfig, String>(existingProfiles.size + entries.size)
+    existingProfiles.forEach { profile ->
+        seenConfigs.putIfAbsent(profile.config, profile.name)
+    }
+    return entries.mapIndexed { index, raw ->
+        val position = index + 1
+        val parsed = runCatching { parseHysteriaUri(raw) }
+        parsed.fold(
+            onSuccess = { profile ->
+                val destination = profile.config.server.address
+                val displayName = profile.name.trim().ifEmpty { destination }
+                val existingName = seenConfigs[profile.config]
+                if (existingName != null) {
+                    BatchImportEntry.Duplicate(
+                        position = position,
+                        raw = raw,
+                        name = displayName,
+                        destination = destination,
+                        existingName = existingName,
+                    )
+                } else {
+                    seenConfigs[profile.config] = displayName
+                    BatchImportEntry.Valid(
+                        position = position,
+                        raw = raw,
+                        name = displayName,
+                        destination = destination,
+                    )
+                }
+            },
+            onFailure = { error ->
+                BatchImportEntry.Malformed(
+                    position = position,
+                    raw = raw,
+                    reason = sanitizeBatchImportReason(error.message),
+                )
+            },
+        )
+    }
+}
+
+internal fun sanitizeBatchImportReason(message: String?): String {
+    val cleaned = message?.trim().orEmpty()
+    if (cleaned.isEmpty()) return ""
+    return cleaned.replace(CREDENTIAL_IN_URI_REGEX, "$1***@")
+}
+
 fun extractProfileImportName(text: String, format: ProfileImportFormat): String? =
     (previewProfileImport(text, format) as? ProfileImportPreview.Single)?.name
 
 private val HYSTERIA_LINK_SCHEMES = listOf("hysteria2://", "hy2://")
+private val CREDENTIAL_IN_URI_REGEX = Regex("""((?:hysteria2|hy2)://)[^@\s/]+@""", RegexOption.IGNORE_CASE)

@@ -17,6 +17,7 @@ import ru.shapovalov.bedlam.core.profile.domain.usecase.DeleteProfileUseCase
 import ru.shapovalov.bedlam.core.profile.domain.usecase.GetProfilesUseCase
 import ru.shapovalov.bedlam.core.profile.domain.usecase.ImportProfileUseCase
 import ru.shapovalov.bedlam.core.profile.domain.usecase.ObserveActiveProfileIdUseCase
+import ru.shapovalov.bedlam.core.profile.domain.usecase.ObserveActiveProfileUseCase
 import ru.shapovalov.bedlam.core.profile.domain.usecase.ObserveProfileUseCase
 import ru.shapovalov.bedlam.core.profile.domain.usecase.SaveProfileUseCase
 import ru.shapovalov.bedlam.core.profile.domain.usecase.SetActiveProfileUseCase
@@ -111,7 +112,13 @@ class TestGraph(
     )
 
     val sessionFactory = SessionComponentFactory(
-        SessionStoreFactory(storeFactory, sessionInfo, client)
+        SessionStoreFactory(
+            storeFactory,
+            sessionInfo,
+            client,
+            ObserveActiveProfileUseCase(profiles),
+            ObserveAppFilterUseCase(appFilter),
+        )
     )
 
     val profileConfigFactory = ProfileConfigComponentFactory(
