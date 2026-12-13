@@ -996,10 +996,13 @@ private fun Ipv6Mode.hint(): String = stringResource(
 internal fun DnsMode.label(): String = stringResource(
     when (this) {
         DnsMode.System -> R.string.routing_dns_system
+        DnsMode.AdGuard -> R.string.routing_dns_adguard
         DnsMode.Cloudflare -> R.string.routing_dns_cloudflare
+        DnsMode.CloudflareFamily -> R.string.routing_dns_cloudflare_family
+        DnsMode.CloudflareSecurity -> R.string.routing_dns_cloudflare_security
         DnsMode.Google -> R.string.routing_dns_google
         DnsMode.OpenDns -> R.string.routing_dns_opendns
-        DnsMode.AdGuard -> R.string.routing_dns_adguard
+        DnsMode.Quad9 -> R.string.routing_dns_quad9
         DnsMode.Custom -> R.string.routing_dns_custom
     }
 )

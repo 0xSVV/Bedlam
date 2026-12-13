@@ -17,14 +17,24 @@ func TestPublicDNSPresets(t *testing.T) {
 	for _, tc := range []struct {
 		name, transport, endpoint, host, address string
 	}{
+		{"Cloudflare/TLS", "tls", "one.one.one.one:853", "one.one.one.one", "1.1.1.1"},
+		{"Cloudflare/HTTPS", "https", "https://one.one.one.one/dns-query", "one.one.one.one", "1.1.1.1"},
+		{"CloudflareSecurity/TLS", "tls", "security.cloudflare-dns.com:853", "security.cloudflare-dns.com", "1.1.1.2"},
+		{"CloudflareSecurity/HTTPS", "https", "https://security.cloudflare-dns.com/dns-query", "security.cloudflare-dns.com", "1.1.1.2"},
+		{"CloudflareFamily/TLS", "tls", "family.cloudflare-dns.com:853", "family.cloudflare-dns.com", "1.1.1.3"},
+		{"CloudflareFamily/HTTPS", "https", "https://family.cloudflare-dns.com/dns-query", "family.cloudflare-dns.com", "1.1.1.3"},
 		{"OpenDNS/UDP", "udp", "208.67.222.222:53", "", ""},
 		{"OpenDNS/TCP", "tcp", "208.67.222.222:53", "", ""},
-		{"OpenDNS/TLS", "tls", "dns.opendns.com:853", "dns.opendns.com", "208.67.222.222"},
-		{"OpenDNS/HTTPS", "https", "https://doh.opendns.com/dns-query", "doh.opendns.com", "146.112.41.2"},
+		{"OpenDNS/TLS", "tls", "dns.sse.cisco.com:853", "dns.sse.cisco.com", "208.67.222.222"},
+		{"OpenDNS/HTTPS", "https", "https://doh.sse.cisco.com/dns-query", "doh.sse.cisco.com", "146.112.41.2"},
 		{"AdGuard/UDP", "udp", "94.140.14.14:53", "", ""},
 		{"AdGuard/TCP", "tcp", "94.140.14.14:53", "", ""},
 		{"AdGuard/TLS", "tls", "dns.adguard-dns.com:853", "dns.adguard-dns.com", "94.140.14.14"},
 		{"AdGuard/HTTPS", "https", "https://dns.adguard-dns.com/dns-query", "dns.adguard-dns.com", "94.140.14.14"},
+		{"Quad9/UDP", "udp", "9.9.9.9:53", "", ""},
+		{"Quad9/TCP", "tcp", "9.9.9.9:53", "", ""},
+		{"Quad9/TLS", "tls", "dns.quad9.net:853", "dns.quad9.net", "9.9.9.9"},
+		{"Quad9/HTTPS", "https", "https://dns.quad9.net/dns-query", "dns.quad9.net", "9.9.9.9"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			bootstrap := map[string][]string{}

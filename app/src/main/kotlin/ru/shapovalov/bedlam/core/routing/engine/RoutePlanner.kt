@@ -218,15 +218,27 @@ class RoutePlanner(
                 .mapNotNull { DnsServer.normalizeOrNull(it, transport) },
         )
 
+        DnsMode.AdGuard -> ResolvedUpstream(
+            dnsUpstream = DnsUpstream(transport, DnsPresets.adGuard(transport)),
+            routeAddresses = DnsPresets.adGuardAddresses(),
+        )
         DnsMode.Cloudflare -> cloudflareUpstream(transport)
+        DnsMode.CloudflareFamily -> ResolvedUpstream(
+            dnsUpstream = DnsUpstream(transport, DnsPresets.cloudflareFamily(transport)),
+            routeAddresses = DnsPresets.cloudflareFamilyAddresses(),
+        )
+        DnsMode.CloudflareSecurity -> ResolvedUpstream(
+            dnsUpstream = DnsUpstream(transport, DnsPresets.cloudflareSecurity(transport)),
+            routeAddresses = DnsPresets.cloudflareSecurityAddresses(),
+        )
         DnsMode.Google -> googleUpstream(transport)
         DnsMode.OpenDns -> ResolvedUpstream(
             dnsUpstream = DnsUpstream(transport, DnsPresets.openDns(transport)),
             routeAddresses = DnsPresets.openDnsAddresses() + DnsPresets.openDnsHttpsAddresses(),
         )
-        DnsMode.AdGuard -> ResolvedUpstream(
-            dnsUpstream = DnsUpstream(transport, DnsPresets.adGuard(transport)),
-            routeAddresses = DnsPresets.adGuardAddresses(),
+        DnsMode.Quad9 -> ResolvedUpstream(
+            dnsUpstream = DnsUpstream(transport, DnsPresets.quad9(transport)),
+            routeAddresses = DnsPresets.quad9Addresses(),
         )
         DnsMode.Custom -> serverListUpstream(
             transport,
@@ -245,11 +257,8 @@ class RoutePlanner(
                 routeAddresses = servers.mapNotNull { DnsServer.literalHostOf(it) },
             )
         }
-        // No usable server. The preset has to answer, and Cloudflare publishes
-        // no DNS over QUIC endpoint, so that transport falls back over TLS on
-        // the same port rather than to an upstream that cannot reply at all.
-        val fallback = if (transport == DnsTransport.Doq) DnsTransport.Tls else transport
-        return cloudflareUpstream(fallback)
+        // No usable server. Fall back to Cloudflare using the closest transport the preset supports.
+        return cloudflareUpstream(DnsPresets.effectiveTransport(DnsMode.Cloudflare, transport))
     }
 
     private fun cloudflareUpstream(transport: DnsTransport): ResolvedUpstream = ResolvedUpstream(

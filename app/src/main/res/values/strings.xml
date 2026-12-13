@@ -370,11 +370,14 @@
     <string name="routing_remote_dns_subtitle">Resolves domains inside the VPN tunnel</string>
     <string name="routing_dns_provider_title">Provider</string>
     <string name="routing_dns_system">System</string>
-    <string name="routing_dns_cloudflare">Cloudflare</string>
-    <string name="routing_dns_google">Google</string>
-    <string name="routing_dns_opendns">OpenDNS</string>
     <string name="routing_dns_adguard">AdGuard (ad and tracker blocking)</string>
     <string name="routing_dns_adguard_short">AdGuard</string>
+    <string name="routing_dns_cloudflare">Cloudflare</string>
+    <string name="routing_dns_cloudflare_family">Cloudflare (Family)</string>
+    <string name="routing_dns_cloudflare_security">Cloudflare (Security)</string>
+    <string name="routing_dns_google">Google</string>
+    <string name="routing_dns_opendns">OpenDNS</string>
+    <string name="routing_dns_quad9">Quad9</string>
     <string name="routing_dns_custom">Custom</string>
     <string name="routing_dns_system_warning">Uses your network\'s resolvers, queried through the tunnel — your carrier or ISP resolver still sees every lookup</string>
     <string name="routing_dns_custom_label">DNS servers</string>

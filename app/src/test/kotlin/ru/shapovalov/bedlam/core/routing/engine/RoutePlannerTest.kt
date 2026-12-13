@@ -92,7 +92,7 @@ class RoutePlannerTest {
             AppFilter(),
         )
         assertEquals(DnsTransport.Tls, plan.dnsUpstream.transport)
-        assertEquals(listOf("dns.opendns.com:853"), plan.dnsUpstream.servers)
+        assertEquals(listOf("dns.sse.cisco.com:853"), plan.dnsUpstream.servers)
         assertEquals(listOf("dns.google:853"), plan.directDns.servers)
     }
 
@@ -541,7 +541,7 @@ class RoutePlannerTest {
                     DnsTransport.Tcp,
                     DnsTransport.Tls,
                     DnsTransport.Https,
-                    DnsTransport.Http3,
+                    DnsTransport.Https,
                     DnsTransport.Tls,
                 ),
                 unusable.map { it.dnsUpstream.transport },
@@ -591,7 +591,7 @@ class RoutePlannerTest {
             val entries = listOf(
                 DnsTransport.Tls to "one.one.one.one:853",
                 DnsTransport.Tls to "dns.google:853",
-                DnsTransport.Https to "https://cloudflare-dns.com/dns-query",
+                DnsTransport.Https to "https://one.one.one.one/dns-query",
                 DnsTransport.Https to "https://dns.google/dns-query",
             )
             for ((transport, server) in entries) {
@@ -867,5 +867,33 @@ class RoutePlannerTest {
         )
         assertEquals(DnsTransport.Tls, plan.dnsUpstream.transport)
         assertEquals(DnsPresets.cloudflare(DnsTransport.Tls), plan.dnsUpstream.servers)
+    }
+
+    @Test
+    fun `an unusable dns over http3 entry falls back over HTTPS`() {
+        val plan = planner().plan(
+            RoutingConfig(dnsMode = DnsMode.Custom, dnsTransport = DnsTransport.Http3, customDns = listOf("nope!")),
+            AppFilter(),
+        )
+        assertEquals(DnsTransport.Https, plan.dnsUpstream.transport)
+        assertEquals(DnsPresets.cloudflare(DnsTransport.Https), plan.dnsUpstream.servers)
+    }
+
+    @Test
+    fun `new built-in presets resolve remote DNS and claim their provider addresses`() {
+        val cases = listOf(
+            Triple(DnsMode.CloudflareFamily, "https://family.cloudflare-dns.com/dns-query", "1.1.1.3/32"),
+            Triple(DnsMode.CloudflareSecurity, "https://security.cloudflare-dns.com/dns-query", "1.1.1.2/32"),
+            Triple(DnsMode.Quad9, "https://dns.quad9.net/dns-query", "9.9.9.9/32"),
+        )
+        for ((mode, expectedUrl, expectedV4) in cases) {
+            val plan = planner().plan(
+                RoutingConfig(dnsMode = mode, dnsTransport = DnsTransport.Https),
+                AppFilter(),
+            )
+            assertEquals(DnsTransport.Https, plan.dnsUpstream.transport, "$mode")
+            assertEquals(listOf(expectedUrl), plan.dnsUpstream.servers, "$mode")
+            assertTrue(Cidr.parse(expectedV4) in plan.claimedV4, "$mode")
+        }
     }
 }

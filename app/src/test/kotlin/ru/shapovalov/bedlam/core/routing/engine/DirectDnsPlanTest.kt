@@ -41,8 +41,8 @@ class DirectDnsPlanTest {
                 AppFilter(),
             ).apply {
                 assertEquals(DnsTransport.Https, directDns.transport)
-                assertEquals(listOf("https://cloudflare-dns.com/dns-query"), directDns.servers)
-                assertTrue("1.1.1.1" in directDns.bootstrap.getValue("cloudflare-dns.com"))
+                assertEquals(listOf("https://one.one.one.one/dns-query"), directDns.servers)
+                assertTrue("1.1.1.1" in directDns.bootstrap.getValue("one.one.one.one"))
                 assertEquals(listOf("172.19.0.2", "fdfe:dcba:9876::2"), dnsServers)
             }
         }

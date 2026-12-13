@@ -23,10 +23,13 @@ internal object DirectDnsPlanner {
         require(transport in DnsPresets.supportedTransports(mode)) { "Unsupported transport for Direct DNS provider" }
         val rawServers = when (mode) {
             DnsMode.System -> systemServers
+            DnsMode.AdGuard -> DnsPresets.adGuard(transport)
             DnsMode.Cloudflare -> DnsPresets.cloudflare(transport)
+            DnsMode.CloudflareFamily -> DnsPresets.cloudflareFamily(transport)
+            DnsMode.CloudflareSecurity -> DnsPresets.cloudflareSecurity(transport)
             DnsMode.Google -> DnsPresets.google(transport)
             DnsMode.OpenDns -> DnsPresets.openDns(transport)
-            DnsMode.AdGuard -> DnsPresets.adGuard(transport)
+            DnsMode.Quad9 -> DnsPresets.quad9(transport)
             DnsMode.Custom -> config.directCustomDns
         }
         require((mode == DnsMode.System) || rawServers.isNotEmpty()) { "Direct DNS needs at least one server" }
@@ -42,14 +45,17 @@ internal object DirectDnsPlanner {
                 val host = endpoint.host.lowercase()
                 require(host.isNotEmpty()) { "Invalid Direct DNS server host: ${endpoint.normalized}" }
                 val addresses = when (mode) {
+                    DnsMode.AdGuard -> DnsPresets.adGuardAddresses()
                     DnsMode.Cloudflare -> DnsPresets.cloudflareAddresses()
+                    DnsMode.CloudflareFamily -> DnsPresets.cloudflareFamilyAddresses()
+                    DnsMode.CloudflareSecurity -> DnsPresets.cloudflareSecurityAddresses()
                     DnsMode.Google -> DnsPresets.googleAddresses()
                     DnsMode.OpenDns -> if (transport == DnsTransport.Https) {
                         DnsPresets.openDnsHttpsAddresses()
                     } else {
                         DnsPresets.openDnsAddresses()
                     }
-                    DnsMode.AdGuard -> DnsPresets.adGuardAddresses()
+                    DnsMode.Quad9 -> DnsPresets.quad9Addresses()
                     else -> configuredBootstrap[host].orEmpty()
                 }
                 require(addresses.isNotEmpty()) { "Direct DNS server $host needs bootstrap IP addresses" }

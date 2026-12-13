@@ -845,9 +845,24 @@ private fun DnsMode.summaryLabel(): String = when (this) {
         stringResource(R.string.routing_dns_system),
     )
 
+    DnsMode.AdGuard -> stringResource(
+        R.string.settings_routing_summary_dns,
+        stringResource(R.string.settings_routing_dns_adguard),
+    )
+
     DnsMode.Cloudflare -> stringResource(
         R.string.settings_routing_summary_dns,
         stringResource(R.string.routing_dns_cloudflare),
+    )
+
+    DnsMode.CloudflareFamily -> stringResource(
+        R.string.settings_routing_summary_dns,
+        stringResource(R.string.routing_dns_cloudflare_family),
+    )
+
+    DnsMode.CloudflareSecurity -> stringResource(
+        R.string.settings_routing_summary_dns,
+        stringResource(R.string.routing_dns_cloudflare_security),
     )
 
     DnsMode.Google -> stringResource(
@@ -855,9 +870,9 @@ private fun DnsMode.summaryLabel(): String = when (this) {
         stringResource(R.string.routing_dns_google),
     )
 
-    DnsMode.AdGuard -> stringResource(
+    DnsMode.Quad9 -> stringResource(
         R.string.settings_routing_summary_dns,
-        stringResource(R.string.settings_routing_dns_adguard),
+        stringResource(R.string.routing_dns_quad9),
     )
 
     DnsMode.Custom -> stringResource(
