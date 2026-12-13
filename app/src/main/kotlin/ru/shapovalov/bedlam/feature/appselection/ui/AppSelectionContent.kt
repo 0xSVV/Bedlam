@@ -4,6 +4,8 @@ import android.graphics.Bitmap
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
@@ -13,6 +15,7 @@ import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -21,25 +24,38 @@ import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.WindowInsetsSides
+import androidx.compose.foundation.layout.calculateEndPadding
+import androidx.compose.foundation.layout.calculateStartPadding
 import androidx.compose.foundation.layout.consumeWindowInsets
 import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
-import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.ime
+import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.union
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.text.input.TextFieldLineLimits
 import androidx.compose.foundation.text.input.rememberTextFieldState
 import androidx.compose.foundation.text.input.setTextAndPlaceCursorAtEnd
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.AssistChip
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.CircularWavyProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -48,6 +64,7 @@ import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarDuration
@@ -76,12 +93,20 @@ import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.LocalResources
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -103,8 +128,14 @@ fun AppSelectionContent(component: AppSelectionComponent, modifier: Modifier = M
     val resources = LocalResources.current
     val snackbarHostState = remember { SnackbarHostState() }
     var searchVisible by rememberSaveable { mutableStateOf(false) }
+    var showUnavailableDialog by rememberSaveable { mutableStateOf(false) }
+    var showSearchInfo by rememberSaveable { mutableStateOf(false) }
     val focusRequester = remember { FocusRequester() }
     val isAllMode = state.mode == AppFilterMode.All
+    val unavailablePackages = remember(state.selectedPackages, state.apps, state.isLoading) {
+        state.unavailableSelectedPackages
+    }
+    val appliedSelectedCount = state.appliedSelectedCount
     val iconSizePx = with(LocalDensity.current) { AppIconSize.roundToPx() }
     val undoLabel = stringResource(R.string.action_undo)
 
@@ -145,9 +176,11 @@ fun AppSelectionContent(component: AppSelectionComponent, modifier: Modifier = M
 
     BackHandler(enabled = searchVisible) { hideSearch() }
 
+    val layoutDirection = LocalLayoutDirection.current
     Scaffold(
         modifier = modifier.fillMaxSize(),
         snackbarHost = { SnackbarHost(snackbarHostState) },
+        contentWindowInsets = WindowInsets.safeDrawing.union(WindowInsets.ime),
         topBar = {
             AppSelectionTopBar(
                 searchVisible = searchVisible,
@@ -161,13 +194,18 @@ fun AppSelectionContent(component: AppSelectionComponent, modifier: Modifier = M
             )
         },
     ) { padding ->
+        val topAndHorizontalPadding = PaddingValues(
+            start = padding.calculateStartPadding(layoutDirection),
+            top = padding.calculateTopPadding(),
+            end = padding.calculateEndPadding(layoutDirection),
+            bottom = 0.dp,
+        )
         LazyColumn(
             modifier = Modifier
                 .fillMaxSize()
-                .padding(padding)
-                .consumeWindowInsets(padding)
-                .imePadding(),
-            contentPadding = PaddingValues(bottom = spacing.xLarge),
+                .padding(topAndHorizontalPadding)
+                .consumeWindowInsets(topAndHorizontalPadding),
+            contentPadding = PaddingValues(bottom = spacing.xLarge + padding.calculateBottomPadding()),
         ) {
             if (!searchVisible) {
                 item(key = "mode", contentType = "mode") {
@@ -184,13 +222,17 @@ fun AppSelectionContent(component: AppSelectionComponent, modifier: Modifier = M
                 }
             } else if (state.isFilterLoaded) {
                 item(key = "active-mode-banner", contentType = "active-mode-banner") {
-                    ActiveModeBanner(
+                    CompactSearchModeStrip(
                         mode = state.mode,
+                        selectedCount = state.selectedPackages.size,
+                        appliedCount = appliedSelectedCount,
+                        expanded = showSearchInfo,
+                        onToggleExpand = { showSearchInfo = !showSearchInfo },
                         modifier = Modifier
                             .fillMaxWidth()
                             .padding(
                                 horizontal = spacing.large,
-                                vertical = spacing.small,
+                                vertical = spacing.xSmall,
                             ),
                     )
                 }
@@ -202,14 +244,18 @@ fun AppSelectionContent(component: AppSelectionComponent, modifier: Modifier = M
                 }
 
                 else -> {
-                    if (state.mode == AppFilterMode.Allowlist && state.selectedPackages.isEmpty()) {
-                        item(key = "empty-allowlist-warning", contentType = "empty-allowlist-warning") {
-                            EmptyAllowlistWarning(
+                    if (!searchVisible && unavailablePackages.isNotEmpty()) {
+                        item(key = "unavailable-apps", contentType = "unavailable-apps") {
+                            UnavailableAppsBanner(
+                                unavailableCount = unavailablePackages.size,
+                                savedCount = state.selectedPackages.size,
+                                appliedCount = appliedSelectedCount,
+                                onReview = { showUnavailableDialog = true },
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .padding(
                                         horizontal = spacing.large,
-                                        vertical = spacing.small,
+                                        vertical = spacing.xSmall,
                                     ),
                             )
                         }
@@ -218,6 +264,7 @@ fun AppSelectionContent(component: AppSelectionComponent, modifier: Modifier = M
                         item(key = "apps-header", contentType = "apps-header") {
                             AppsSectionHeader(
                                 selectedCount = state.selectedPackages.size,
+                                appliedCount = appliedSelectedCount,
                                 selectedOnly = state.selectedOnly,
                                 onToggleSelectedOnly = component::onToggleSelectedOnly,
                                 onClear = component::onClearSelection,
@@ -234,22 +281,31 @@ fun AppSelectionContent(component: AppSelectionComponent, modifier: Modifier = M
                     }
                     if (state.filteredApps.isEmpty()) {
                         item(key = "no-results", contentType = "no-results") {
-                            Box(
+                            Column(
                                 modifier = Modifier
                                     .fillParentMaxWidth()
                                     .padding(horizontal = spacing.large, vertical = spacing.xLarge),
-                                contentAlignment = Alignment.Center,
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                                verticalArrangement = Arrangement.spacedBy(spacing.medium),
                             ) {
                                 Text(
-                                    text = if (state.query.isBlank() && state.selectedOnly) {
-                                        stringResource(R.string.app_selection_no_selected)
-                                    } else {
-                                        stringResource(R.string.app_selection_no_results, state.query)
+                                    text = when {
+                                        state.query.isNotBlank() ->
+                                            stringResource(R.string.app_selection_no_results, state.query)
+                                        state.selectedOnly ->
+                                            stringResource(R.string.app_selection_no_selected)
+                                        else ->
+                                            stringResource(R.string.app_selection_no_apps)
                                     },
                                     style = MaterialTheme.typography.bodyMedium,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                                     textAlign = TextAlign.Center,
                                 )
+                                if (state.selectedOnly) {
+                                    OutlinedButton(onClick = component::onToggleSelectedOnly) {
+                                        Text(stringResource(R.string.app_selection_show_all_apps))
+                                    }
+                                }
                             }
                         }
                     } else {
@@ -272,61 +328,215 @@ fun AppSelectionContent(component: AppSelectionComponent, modifier: Modifier = M
             }
         }
     }
+    if (showUnavailableDialog && unavailablePackages.isNotEmpty()) {
+        AlertDialog(
+            onDismissRequest = { showUnavailableDialog = false },
+            title = { Text(stringResource(R.string.app_selection_unavailable_title)) },
+            text = {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(spacing.small),
+                ) {
+                    Text(
+                        text = stringResource(
+                            R.string.app_selection_unavailable_body,
+                            state.selectedPackages.size,
+                            appliedSelectedCount,
+                        ),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    unavailablePackages.forEach { pkg ->
+                        Text(
+                            text = pkg,
+                            style = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace),
+                            color = MaterialTheme.colorScheme.onSurface,
+                        )
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        showUnavailableDialog = false
+                        component.onRemoveUnavailablePackages()
+                    },
+                ) {
+                    Text(stringResource(R.string.app_selection_unavailable_remove))
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showUnavailableDialog = false }) {
+                    Text(stringResource(R.string.action_cancel))
+                }
+            },
+        )
+    }
 }
 
 @Composable
-private fun ActiveModeBanner(
+private fun CompactSearchModeStrip(
     mode: AppFilterMode,
+    selectedCount: Int,
+    appliedCount: Int,
+    expanded: Boolean,
+    onToggleExpand: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val spacing = MaterialTheme.spacing
+    val chevronRotation by animateFloatAsState(
+        targetValue = if (expanded) 180f else 0f,
+        label = "search-mode-strip-chevron",
+    )
+    val stateDesc = stringResource(
+        if (expanded) R.string.routing_state_expanded else R.string.routing_state_collapsed
+    )
+    val modeLabel = stringResource(mode.labelRes())
+    val summaryText = if (appliedCount != selectedCount) {
+        stringResource(
+            R.string.app_selection_search_compact_strip_applied,
+            modeLabel,
+            selectedCount,
+            appliedCount,
+        )
+    } else {
+        stringResource(
+            R.string.app_selection_search_compact_strip,
+            modeLabel,
+            selectedCount,
+        )
+    }
     Surface(
         modifier = modifier,
         shape = MaterialTheme.shapes.medium,
         color = MaterialTheme.colorScheme.secondaryContainer,
         contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
     ) {
-        Text(
-            text = stringResource(
-                R.string.app_selection_search_mode_banner,
-                stringResource(mode.labelRes()),
-            ),
-            style = MaterialTheme.typography.labelLarge,
-            modifier = Modifier.padding(horizontal = spacing.medium, vertical = spacing.small),
-        )
+        Column(modifier = Modifier.fillMaxWidth()) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(min = 48.dp)
+                    .clickable(role = Role.Button, onClick = onToggleExpand)
+                    .semantics { stateDescription = stateDesc }
+                    .padding(horizontal = spacing.medium, vertical = spacing.small),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(spacing.small),
+            ) {
+                Text(
+                    text = summaryText,
+                    style = MaterialTheme.typography.labelLarge,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f),
+                )
+                Icon(
+                    painter = painterResource(R.drawable.ic_keyboard_arrow_down),
+                    contentDescription = stringResource(
+                        if (expanded) {
+                            R.string.routing_source_details_collapse_cd
+                        } else {
+                            R.string.routing_source_details_expand_cd
+                        },
+                    ),
+                    modifier = Modifier.graphicsLayer { rotationZ = chevronRotation },
+                )
+            }
+            AnimatedVisibility(visible = expanded) {
+                Text(
+                    text = stringResource(mode.descriptionRes()),
+                    style = MaterialTheme.typography.bodySmall,
+                    modifier = Modifier.padding(
+                        start = spacing.medium,
+                        end = spacing.medium,
+                        bottom = spacing.small,
+                    ),
+                )
+            }
+        }
     }
 }
 
 @Composable
-private fun EmptyAllowlistWarning(modifier: Modifier = Modifier) {
+private fun UnavailableAppsBanner(
+    unavailableCount: Int,
+    savedCount: Int,
+    appliedCount: Int,
+    onReview: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
     val spacing = MaterialTheme.spacing
-    val warningColor = MaterialTheme.extendedColors.statusWarning
+    val stackAction = LocalDensity.current.fontScale >= BannerStackFontScale
     Surface(
         modifier = modifier,
         shape = MaterialTheme.shapes.medium,
-        color = warningColor.copy(alpha = WarningBannerAlpha),
+        color = MaterialTheme.colorScheme.surfaceContainerHigh,
     ) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = spacing.medium, vertical = spacing.small),
-            verticalAlignment = Alignment.Top,
-            horizontalArrangement = Arrangement.spacedBy(spacing.small),
-        ) {
-            Icon(
-                painter = painterResource(R.drawable.ic_priority_high),
-                contentDescription = null,
-                tint = warningColor,
+        if (stackAction) {
+            Column(
                 modifier = Modifier
-                    .padding(top = 2.dp)
-                    .size(WarningIconSize),
-            )
-            Text(
-                text = stringResource(R.string.app_selection_empty_allowlist_warning),
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurface,
-                modifier = Modifier.weight(1f),
-            )
+                    .fillMaxWidth()
+                    .padding(horizontal = spacing.medium, vertical = spacing.small),
+                verticalArrangement = Arrangement.spacedBy(spacing.xSmall),
+            ) {
+                Text(
+                    text = pluralStringResource(
+                        R.plurals.app_selection_unavailable_summary,
+                        unavailableCount,
+                        unavailableCount,
+                    ),
+                    style = MaterialTheme.typography.labelLarge,
+                    color = MaterialTheme.colorScheme.onSurface,
+                )
+                Text(
+                    text = stringResource(
+                        R.string.app_selection_saved_vs_applied,
+                        savedCount,
+                        appliedCount,
+                    ),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                AssistChip(
+                    onClick = onReview,
+                    label = { Text(stringResource(R.string.app_selection_review_unavailable)) },
+                )
+            }
+        } else {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = spacing.medium, vertical = spacing.small),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(spacing.small),
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = pluralStringResource(
+                            R.plurals.app_selection_unavailable_summary,
+                            unavailableCount,
+                            unavailableCount,
+                        ),
+                        style = MaterialTheme.typography.labelLarge,
+                        color = MaterialTheme.colorScheme.onSurface,
+                    )
+                    Text(
+                        text = stringResource(
+                            R.string.app_selection_saved_vs_applied,
+                            savedCount,
+                            appliedCount,
+                        ),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+                AssistChip(
+                    onClick = onReview,
+                    label = { Text(stringResource(R.string.app_selection_review_unavailable)) },
+                )
+            }
         }
     }
 }
@@ -343,7 +553,12 @@ internal fun AppSelectionTopBar(
     showSearchButton: Boolean,
     focusRequester: FocusRequester,
 ) {
+    val focusManager = LocalFocusManager.current
+    val keyboardController = LocalSoftwareKeyboardController.current
     TopAppBar(
+        windowInsets = WindowInsets.safeDrawing.only(
+            WindowInsetsSides.Top + WindowInsetsSides.Horizontal
+        ),
         navigationIcon = {
             IconButton(onClick = if (searchVisible) onCloseSearch else onBack) {
                 Icon(
@@ -387,6 +602,14 @@ internal fun AppSelectionTopBar(
                             color = MaterialTheme.colorScheme.onSurface,
                         ),
                         lineLimits = TextFieldLineLimits.SingleLine,
+                        keyboardOptions = KeyboardOptions(
+                            imeAction = ImeAction.Search,
+                            autoCorrectEnabled = false,
+                        ),
+                        onKeyboardAction = {
+                            focusManager.clearFocus()
+                            keyboardController?.hide()
+                        },
                         cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
                         modifier = Modifier
                             .fillMaxWidth()
@@ -445,28 +668,63 @@ internal fun ModeChoices(
     onSelect: (AppFilterMode) -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    Column(modifier = modifier.selectableGroup()) {
-        AppFilterMode.entries.forEach { mode ->
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .selectable(
-                        selected = selected == mode,
-                        role = Role.RadioButton,
-                        onClick = { onSelect(mode) },
-                    )
-                    .padding(horizontal = MaterialTheme.spacing.small, vertical = MaterialTheme.spacing.small),
-                verticalAlignment = Alignment.CenterVertically,
+    val spacing = MaterialTheme.spacing
+    val colorScheme = MaterialTheme.colorScheme
+    val entries = AppFilterMode.entries
+    Column(
+        modifier = modifier.selectableGroup(),
+        verticalArrangement = Arrangement.spacedBy(ModeChoiceGap),
+    ) {
+        entries.forEachIndexed { index, mode ->
+            val isSelected = selected == mode
+            val topRadius = if (index == 0) ModeCardOuterRadius else ModeCardInnerRadius
+            val bottomRadius = if (index == entries.lastIndex) ModeCardOuterRadius else ModeCardInnerRadius
+            val shape = RoundedCornerShape(
+                topStart = topRadius,
+                topEnd = topRadius,
+                bottomStart = bottomRadius,
+                bottomEnd = bottomRadius,
+            )
+            val containerColor by animateColorAsState(
+                targetValue = if (isSelected) colorScheme.secondaryContainer else colorScheme.surfaceContainerLow,
+                label = "app-filter-mode-container",
+            )
+            val contentColor by animateColorAsState(
+                targetValue = if (isSelected) colorScheme.onSecondaryContainer else colorScheme.onSurface,
+                label = "app-filter-mode-content",
+            )
+            Surface(
+                modifier = Modifier.fillMaxWidth(),
+                shape = shape,
+                color = containerColor,
+                contentColor = contentColor,
             ) {
-                RadioButton(selected = selected == mode, onClick = null)
-                Spacer(Modifier.width(MaterialTheme.spacing.medium))
-                Column(Modifier.weight(1f)) {
-                    Text(stringResource(mode.labelRes()), style = MaterialTheme.typography.titleSmall)
-                    Text(
-                        stringResource(mode.descriptionRes()),
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .selectable(
+                            selected = isSelected,
+                            enabled = selected != null,
+                            role = Role.RadioButton,
+                            onClick = { onSelect(mode) },
+                        )
+                        .padding(horizontal = spacing.large, vertical = spacing.medium),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    RadioButton(selected = isSelected, onClick = null)
+                    Spacer(Modifier.width(spacing.medium))
+                    Column(Modifier.weight(1f)) {
+                        Text(stringResource(mode.labelRes()), style = MaterialTheme.typography.titleSmall)
+                        Text(
+                            stringResource(mode.descriptionRes()),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = if (isSelected) {
+                                contentColor.copy(alpha = 0.86f)
+                            } else {
+                                colorScheme.onSurfaceVariant
+                            },
+                        )
+                    }
                 }
             }
         }
@@ -481,12 +739,21 @@ internal fun AppsSectionHeader(
     onToggleSelectedOnly: () -> Unit,
     onClear: () -> Unit,
     modifier: Modifier = Modifier,
+    appliedCount: Int = selectedCount,
 ) {
     val spacing = MaterialTheme.spacing
-    val label = if (selectedCount > 0) {
-        pluralStringResource(R.plurals.app_selection_apps_section_selected, selectedCount, selectedCount)
-    } else {
-        stringResource(R.string.app_selection_apps_section)
+    val label = when {
+        selectedCount == 0 -> stringResource(R.string.app_selection_apps_section)
+        appliedCount != selectedCount -> stringResource(
+            R.string.app_selection_saved_vs_applied,
+            selectedCount,
+            appliedCount,
+        )
+        else -> pluralStringResource(
+            R.plurals.app_selection_apps_section_selected,
+            selectedCount,
+            selectedCount,
+        )
     }
     Column(
         modifier = modifier,
@@ -496,20 +763,18 @@ internal fun AppsSectionHeader(
             modifier = Modifier
                 .fillMaxWidth()
                 .defaultMinSize(minHeight = SectionHeaderMinHeight),
-            horizontalArrangement = Arrangement.SpaceBetween,
+            horizontalArrangement = Arrangement.spacedBy(spacing.small),
             verticalArrangement = Arrangement.spacedBy(spacing.xSmall),
         ) {
             Text(
                 text = label,
                 style = MaterialTheme.typography.labelLargeEmphasized,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.align(Alignment.CenterVertically),
+                modifier = Modifier
+                    .weight(1f, fill = false)
+                    .align(Alignment.CenterVertically),
             )
-            AnimatedVisibility(
-                visible = selectedCount > 0,
-                enter = fadeIn(),
-                exit = fadeOut(),
-            ) {
+            if (selectedCount > 0) {
                 TextButton(
                     onClick = onClear,
                     contentPadding = PaddingValues(horizontal = spacing.small, vertical = spacing.xSmall),
@@ -590,7 +855,7 @@ internal fun AppListRow(
             )
             .padding(
                 start = spacing.large,
-                end = spacing.medium,
+                end = spacing.large,
                 top = spacing.medium,
                 bottom = spacing.medium,
             ),
@@ -647,8 +912,10 @@ internal fun AppListRow(
 private val AppIconSize = 40.dp
 private val SubtitleSpacing = 2.dp
 private val SectionHeaderMinHeight = 36.dp
-private val WarningIconSize = 18.dp
-private const val WarningBannerAlpha = 0.14f
+private val ModeChoiceGap = 2.dp
+private val ModeCardOuterRadius = 20.dp
+private val ModeCardInnerRadius = 4.dp
+private const val BannerStackFontScale = 1.3f
 
 private fun AppFilterMode.labelRes(): Int = when (this) {
     AppFilterMode.All -> R.string.app_filter_mode_all

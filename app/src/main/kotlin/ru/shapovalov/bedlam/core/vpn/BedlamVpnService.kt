@@ -87,6 +87,9 @@ class BedlamVpnService : VpnService() {
     private val runtimeStateRepository: VpnRuntimeStateRepository by injected {
         vpnRuntimeStateRepository
     }
+    private val vpnSessionCoordinator: VpnSessionCoordinator by injected {
+        vpnSessionCoordinator
+    }
     private val powerReliabilityRepository: PowerReliabilityRepository by injected {
         powerReliabilityRepository
     }
@@ -430,9 +433,11 @@ class BedlamVpnService : VpnService() {
             .setUnderlyingNetworks(underlying)
             .addAddress(TunConfig.IPV4_ADDRESS, TunConfig.IPV4_PREFIX_LENGTH)
             .addAddress(TunConfig.IPV6_ADDRESS, TunConfig.IPV6_PREFIX_LENGTH)
-        routePlanApplier.apply(plan, builder)
-        return builder.establish()
+        val appliedPolicy = routePlanApplier.apply(plan, builder)
+        val pfd = builder.establish()
             ?: throw IllegalStateException("VpnService.establish() returned null")
+        vpnSessionCoordinator.recordPolicyApplied(appliedPolicy)
+        return pfd
     }
 
     private fun stop(
@@ -455,6 +460,12 @@ class BedlamVpnService : VpnService() {
                 suspendRunCatching { client.stop(reason) }
                     .onFailure { Log.w(TAG, "client.stop failed", it) }
                 runtimeStateRepository.markStopped(reason.name)
+                val actor = when (reason) {
+                    DisconnectReason.USER -> StopActor.User
+                    DisconnectReason.REVOKED -> StopActor.Revoked
+                    else -> StopActor.System
+                }
+                vpnSessionCoordinator.recordStopped(actor)
                 if (stopWasRequested) {
                     clearForegroundNotification()
                     stopSelf(startId)
@@ -485,6 +496,7 @@ class BedlamVpnService : VpnService() {
         currentConfig = null
         cancelActiveJobs()
         selfStopReporter.report(stop)
+        vpnSessionCoordinator.recordStopped(StopActor.Error)
         suspendRunCatching { client.closeSession() }
             .onFailure { Log.w(TAG, "client.closeSession failed", it) }
         if (stopWasRequested) {
@@ -597,6 +609,7 @@ class BedlamVpnService : VpnService() {
                 // to the old network. Recreate them on every settled network change.
                 reapplyDnsForNetworkChange(newPlan)
             }
+            vpnSessionCoordinator.recordNetworkChanged()
             suspendRunCatching { client.resetAfterNetworkChange() }
                 .onFailure { Log.w(TAG, "Network change reset failed", it) }
         }
@@ -831,6 +844,7 @@ class BedlamVpnService : VpnService() {
                 else -> AlwaysOnVpnState.Enabled
             }
         }
+        vpnSessionCoordinator.recordLockdown(state == AlwaysOnVpnState.EnabledWithLockdown)
         if (
             state == lastAlwaysOnVpnState &&
             now - lastAlwaysOnVpnStateWriteMillis < ALWAYS_ON_STATE_REFRESH_MS

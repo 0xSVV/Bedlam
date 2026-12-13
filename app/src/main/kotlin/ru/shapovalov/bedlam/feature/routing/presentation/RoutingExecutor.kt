@@ -17,6 +17,8 @@ internal class RoutingExecutor(
     override fun executeAction(action: Action) {
         when (action) {
             is Action.ConfigChanged -> dispatch(Msg.ConfigChanged(action.config))
+            is Action.AppFilterChanged -> dispatch(Msg.AppFilterChanged(action.appFilter))
+            is Action.AppliedStateChanged -> dispatch(Msg.AppliedStateChanged(action.appliedState))
         }
     }
 
@@ -48,10 +50,12 @@ internal class RoutingExecutor(
 
             is RoutingStore.Intent.SetRemoteDns -> scope.launch {
                 routingRepository.setRemoteDns(intent.mode, intent.transport, intent.servers)
+                dispatch(Msg.RemoteDnsSaved)
             }
 
             is RoutingStore.Intent.SetDirectDns -> scope.launch {
                 routingRepository.setDirectDns(intent.mode, intent.transport, intent.servers, intent.bootstrap)
+                dispatch(Msg.DirectDnsSaved)
             }
 
             is RoutingStore.Intent.SetDirectDnsMode -> scope.launch {

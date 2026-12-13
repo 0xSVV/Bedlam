@@ -124,4 +124,40 @@ class ProfileConfigStoreTest {
             assertTrue(s.state.notFound)
         }
     }
+
+    @Test
+    fun `reset restores config, name, and invalid numeric fields while staying in edit mode`() = runTest {
+        val profile = testProfile("p1", name = "Home")
+        val repository = FakeProfileRepository(listOf(profile))
+        store(repository, "p1").disposeAfter { store ->
+            store.accept(ProfileConfigStore.Intent.EnterEditMode)
+            store.accept(ProfileConfigStore.Intent.UpdateDraftName("Renamed"))
+            store.accept(ProfileConfigStore.Intent.SetNumericFieldValidity("initStreamReceiveWindow", false))
+            assertTrue(store.state.isDirty)
+            assertFalse(store.state.canSave)
+            val generationBeforeReset = store.state.resetGeneration
+
+            store.accept(ProfileConfigStore.Intent.ResetChanges)
+
+            assertTrue(store.state.editMode)
+            assertEquals("Home", store.state.draftName)
+            assertEquals(profile.config, store.state.draft)
+            assertTrue(store.state.invalidNumericFields.isEmpty())
+            assertFalse(store.state.isDirty)
+            assertEquals(generationBeforeReset + 1L, store.state.resetGeneration)
+
+            // Back should now leave edit mode without prompting for discard.
+            store.accept(ProfileConfigStore.Intent.LeaveEditMode)
+            assertFalse(store.state.pendingDiscardConfirmation)
+            assertFalse(store.state.editMode)
+
+            // Re-entering edit mode, changing the name, and saving should succeed cleanly.
+            store.accept(ProfileConfigStore.Intent.EnterEditMode)
+            store.accept(ProfileConfigStore.Intent.UpdateDraftName("Office"))
+            assertTrue(store.state.canSave)
+            store.accept(ProfileConfigStore.Intent.Save)
+            assertEquals("Office", repository.profiles.value.single().name)
+            assertFalse(store.state.editMode)
+        }
+    }
 }

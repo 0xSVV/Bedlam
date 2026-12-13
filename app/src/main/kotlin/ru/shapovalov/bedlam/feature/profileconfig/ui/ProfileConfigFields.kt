@@ -13,10 +13,12 @@ import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.text.input.TextObfuscationMode
 import androidx.compose.foundation.text.input.rememberTextFieldState
@@ -35,6 +37,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
+import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -46,8 +49,10 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
@@ -55,6 +60,7 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
 import ru.shapovalov.bedlam.R
 import ru.shapovalov.bedlam.ui.theme.spacing
 
@@ -74,7 +80,9 @@ internal fun SectionCard(title: String, caution: String? = null, content: @Compo
                 text = title,
                 style = MaterialTheme.typography.titleSmallEmphasized,
                 color = MaterialTheme.colorScheme.primary,
-                modifier = Modifier.padding(horizontal = spacing.large, vertical = spacing.small),
+                modifier = Modifier
+                    .padding(horizontal = spacing.large, vertical = spacing.small)
+                    .semantics { heading() },
             )
             if (caution != null) {
                 Text(
@@ -99,6 +107,9 @@ internal fun TextFieldRow(
     caution: String? = null,
     showDivider: Boolean = true,
     secret: Boolean = false,
+    isError: Boolean = false,
+    errorMessage: String? = null,
+    autoCorrectEnabled: Boolean = false,
 ) {
     var revealed by rememberSaveable { mutableStateOf(false) }
     val masked = secret && !revealed
@@ -110,7 +121,7 @@ internal fun TextFieldRow(
         showDivider = showDivider,
         labelInField = true,
         labelTrailing = if (canReveal) {
-            { RevealToggle(revealed = revealed, onToggle = { revealed = !revealed }) }
+            { RevealToggle(label = label, revealed = revealed, onToggle = { revealed = !revealed }) }
         } else {
             null
         },
@@ -124,7 +135,7 @@ internal fun TextFieldRow(
                         onValueChange = onChange,
                         masked = masked,
                         trailingIcon = if (canReveal) {
-                            { RevealToggle(revealed = revealed, onToggle = { revealed = !revealed }) }
+                            { RevealToggle(label = label, revealed = revealed, onToggle = { revealed = !revealed }) }
                         } else {
                             null
                         },
@@ -136,6 +147,8 @@ internal fun TextFieldRow(
                         value = value,
                         onValueChange = onChange,
                         singleLine = false,
+                        isError = isError,
+                        errorMessage = errorMessage,
                         visualTransformation = if (masked) {
                             PasswordVisualTransformation()
                         } else {
@@ -146,7 +159,7 @@ internal fun TextFieldRow(
                             autoCorrectEnabled = false,
                         ),
                         trailingIcon = if (canReveal) {
-                            { RevealToggle(revealed = revealed, onToggle = { revealed = !revealed }) }
+                            { RevealToggle(label = label, revealed = revealed, onToggle = { revealed = !revealed }) }
                         } else {
                             null
                         },
@@ -157,6 +170,9 @@ internal fun TextFieldRow(
                         value = value,
                         onValueChange = onChange,
                         singleLine = singleLine,
+                        isError = isError,
+                        errorMessage = errorMessage,
+                        keyboardOptions = KeyboardOptions(autoCorrectEnabled = autoCorrectEnabled),
                     )
                 }
             } else {
@@ -169,8 +185,16 @@ internal fun TextFieldRow(
 private const val MASKED_VALUE = "••••••••"
 
 @Composable
-private fun RevealToggle(revealed: Boolean, onToggle: () -> Unit) {
-    TextButton(onClick = onToggle) {
+private fun RevealToggle(label: String, revealed: Boolean, onToggle: () -> Unit) {
+    val toggleCd = stringResource(
+        if (revealed) R.string.profile_config_hide_field_cd else R.string.profile_config_reveal_field_cd,
+        label,
+    )
+    TextButton(
+        onClick = onToggle,
+        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
+        modifier = Modifier.semantics { contentDescription = toggleCd },
+    ) {
         Text(
             text = stringResource(
                 if (revealed) {
@@ -180,6 +204,8 @@ private fun RevealToggle(revealed: Boolean, onToggle: () -> Unit) {
                 },
             ),
             style = MaterialTheme.typography.labelMedium,
+            maxLines = 1,
+            modifier = Modifier.clearAndSetSemantics {},
         )
     }
 }
@@ -202,7 +228,7 @@ internal fun IntFieldRow(
         editMode = editMode,
         caution = caution,
         showDivider = showDivider,
-        parse = { it.toIntOrNull() },
+        parse = { it.toIntOrNull()?.takeIf { n -> n >= 0 } },
         onChange = onChange,
         onValidityChanged = onValidityChanged,
     )
@@ -226,11 +252,13 @@ internal fun LongFieldRow(
         editMode = editMode,
         caution = caution,
         showDivider = showDivider,
-        parse = { it.toLongOrNull() },
+        parse = { it.toLongOrNull()?.takeIf { n -> n >= 0L } },
         onChange = onChange,
         onValidityChanged = onValidityChanged,
     )
 }
+
+internal val LocalProfileEditorResetGeneration = compositionLocalOf { 0L }
 
 @Composable
 private fun <T> NumericFieldRow(
@@ -253,7 +281,8 @@ private fun <T> NumericFieldRow(
     ) {
         AnimatedFieldContent(editMode = editMode) { isEditing ->
             if (isEditing) {
-                var local by rememberSaveable { mutableStateOf(text) }
+                val resetGeneration = LocalProfileEditorResetGeneration.current
+                var local by rememberSaveable(resetGeneration) { mutableStateOf(text) }
                 var focused by remember { mutableStateOf(false) }
                 val isValid = parse(local.ifEmpty { "0" }) != null
                 SideEffect(label, isValid) { onValidityChanged(label, isValid) }
@@ -312,7 +341,8 @@ internal fun ListFieldRow(
     ) {
         AnimatedFieldContent(editMode = editMode) { isEditing ->
             if (isEditing) {
-                var local by rememberSaveable { mutableStateOf(formatListField(values)) }
+                val resetGeneration = LocalProfileEditorResetGeneration.current
+                var local by rememberSaveable(resetGeneration) { mutableStateOf(formatListField(values)) }
                 var focused by remember { mutableStateOf(false) }
                 SideEffect(values, focused) {
                     local = listFieldText(local, values, focused)
@@ -361,7 +391,11 @@ internal fun SwitchRow(
         caution = caution,
         editMode = editMode,
         showDivider = showDivider,
-        labelSpoken = !editMode,
+        modifier = if (editMode) {
+            Modifier.toggleable(value = value, role = Role.Switch, onValueChange = onChange)
+        } else {
+            Modifier
+        },
         labelTrailing = {
             AnimatedVisibility(
                 visible = editMode,
@@ -374,8 +408,7 @@ internal fun SwitchRow(
             ) {
                 Switch(
                     checked = value,
-                    onCheckedChange = onChange,
-                    modifier = Modifier.semantics { contentDescription = label },
+                    onCheckedChange = null,
                 )
             }
         },
@@ -420,7 +453,14 @@ private fun ConfigSecretTextField(
     }
     OutlinedSecureTextField(
         state = fieldState,
-        label = { Text(text = label, fontFamily = FontFamily.Monospace) },
+        label = {
+            Text(
+                text = label,
+                fontFamily = FontFamily.Monospace,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+        },
         trailingIcon = trailingIcon,
         textObfuscationMode = if (masked) {
             TextObfuscationMode.Hidden
@@ -462,7 +502,14 @@ private fun ConfigTextField(
     OutlinedTextField(
         value = value,
         onValueChange = onValueChange,
-        label = { Text(text = label, fontFamily = FontFamily.Monospace) },
+        label = {
+            Text(
+                text = label,
+                fontFamily = FontFamily.Monospace,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+        },
         trailingIcon = trailingIcon,
         singleLine = singleLine,
         isError = isError,
@@ -507,16 +554,15 @@ private fun FieldRowFrame(
     caution: String?,
     editMode: Boolean,
     showDivider: Boolean,
+    modifier: Modifier = Modifier,
     labelInField: Boolean = false,
-    labelSpoken: Boolean = true,
     labelTrailing: (@Composable RowScope.() -> Unit)? = null,
     content: @Composable () -> Unit,
 ) {
     val spacing = MaterialTheme.spacing
     val motion = MaterialTheme.motionScheme
-    val labelModifier = if (labelSpoken) Modifier else Modifier.clearAndSetSemantics {}
     Column(
-        modifier = Modifier
+        modifier = modifier
             .fillMaxWidth()
             .padding(horizontal = spacing.large, vertical = spacing.small),
     ) {
@@ -532,11 +578,11 @@ private fun FieldRowFrame(
                     modifier = Modifier.fillMaxWidth(),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    FieldLabel(label, modifier = Modifier.weight(1f).then(labelModifier))
+                    FieldLabel(label, modifier = Modifier.weight(1f))
                     labelTrailing()
                 }
             } else {
-                FieldLabel(label, modifier = labelModifier)
+                FieldLabel(label)
             }
         }
         content()

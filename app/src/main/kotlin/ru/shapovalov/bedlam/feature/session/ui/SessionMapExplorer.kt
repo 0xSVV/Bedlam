@@ -22,16 +22,22 @@ import androidx.compose.foundation.gestures.calculateZoom
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.AssistChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
@@ -51,6 +57,8 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.MotionDurationScale
 import androidx.compose.ui.draw.drawWithCache
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
@@ -84,6 +92,8 @@ import androidx.compose.ui.platform.LocalInspectionMode
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.drawText
@@ -91,6 +101,7 @@ import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontSynthesis
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.rememberTextMeasurer
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntOffset
@@ -436,6 +447,10 @@ internal fun SessionMapExplorer(
     precomputedRingPaths: Array<Path>? = null,
     precomputedLabelBoundsPx: FloatArray? = null,
     sharedRosePhase: State<Float>? = null,
+    locationLabel: String? = null,
+    lastCheckedText: String? = null,
+    onRetry: (() -> Unit)? = null,
+    retryEnabled: Boolean = true,
 ) {
     val colorScheme = MaterialTheme.colorScheme
     val typography = MaterialTheme.typography
@@ -507,6 +522,32 @@ internal fun SessionMapExplorer(
             initialCanvasSize = parentSize,
             scope = scope,
         )
+    }
+
+    var hasUserMoved by remember { mutableStateOf(false) }
+    var lastSettledMarker by remember { mutableStateOf(markerPoint) }
+    var hasPendingNewLocation by remember { mutableStateOf(false) }
+
+    LaunchedEffect(markerPoint) {
+        if (markerPoint == null) {
+            hasPendingNewLocation = false
+            return@LaunchedEffect
+        }
+        val prev = lastSettledMarker
+        if (prev != null && prev != markerPoint) {
+            if (hasUserMoved) {
+                hasPendingNewLocation = true
+            } else {
+                camera.animateTo(
+                    MapCameraSnapshot(
+                        centerX = markerPoint.x,
+                        centerY = markerPoint.y,
+                        zoom = camera.zoom.coerceAtLeast(MAP_EXPLORER_DEFAULT_ZOOM),
+                    ),
+                )
+            }
+        }
+        lastSettledMarker = markerPoint
     }
 
     val revealProgress = remember {
@@ -672,6 +713,21 @@ internal fun SessionMapExplorer(
 
     val cardTopCornerRadiusPx = with(density) { 20.dp.toPx() }
     val currentSourceBounds by rememberUpdatedState(sourceBoundsInParent)
+    val closeButtonFocusRequester = remember { FocusRequester() }
+    LaunchedEffect(isOpen) {
+        if (isOpen) {
+            try {
+                closeButtonFocusRequester.requestFocus()
+            } catch (_: Exception) {
+                // Close button not attached yet.
+            }
+        }
+    }
+    val mapCanvasCd = if (!locationLabel.isNullOrBlank()) {
+        stringResource(R.string.session_map_cd, locationLabel)
+    } else {
+        stringResource(R.string.session_map_explorer_cd)
+    }
 
     Box(
         modifier = modifier
@@ -707,17 +763,20 @@ internal fun SessionMapExplorer(
         Spacer(
             modifier = Modifier
                 .fillMaxSize()
+                .semantics { contentDescription = mapCanvasCd }
                 .pointerInput(camera) {
                     detectMapCameraGestures(
                         onTouchStart = { if (currentIsOpen) camera.cancelMotion() },
                         onTransform = { centroid, pan, gestureZoom ->
                             if (currentIsOpen) {
+                                hasUserMoved = true
                                 camera.applyImmediate(factor = gestureZoom, focalPoint = centroid, pan = pan)
                             }
                         },
                         onFling = { vx, vy -> if (currentIsOpen) camera.fling(vx, vy) },
                         onDoubleTap = { tapOffset ->
                             if (currentIsOpen) {
+                                hasUserMoved = true
                                 val factor = if (camera.zoom >= 12f) {
                                     MAP_EXPLORER_DEFAULT_ZOOM / camera.zoom
                                 } else {
@@ -1067,36 +1126,124 @@ internal fun SessionMapExplorer(
         Box(
             modifier = Modifier
                 .fillMaxSize()
+                .windowInsetsPadding(WindowInsets.safeDrawing)
                 .graphicsLayer {
                     alpha = ((revealProgress.value - 0.35f) / 0.65f).coerceIn(0f, 1f)
                 },
         ) {
-            // Top-left floating back button.
+            // Top-left floating close button (distinct name from parent screen Back).
             SessionFloatingCircleButton(
                 onClick = onRequestClose,
                 iconRes = R.drawable.ic_arrow_back,
-                contentDescription = stringResource(R.string.action_back),
+                contentDescription = stringResource(R.string.session_map_close_cd),
                 enabled = isOpen,
                 modifier = Modifier
                     .align(Alignment.TopStart)
-                    .statusBarsPadding()
+                    .focusRequester(closeButtonFocusRequester)
                     .padding(16.dp),
             )
+
+            if (markerPoint == null) {
+                Surface(
+                    shape = RoundedCornerShape(999.dp),
+                    color = colorScheme.surfaceContainerHigh.copy(alpha = 0.94f),
+                    tonalElevation = 2.dp,
+                    modifier = Modifier
+                        .align(Alignment.TopCenter)
+                        .padding(top = 16.dp, start = 76.dp, end = 16.dp),
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(4.dp),
+                        modifier = Modifier.padding(start = 14.dp, end = 6.dp, top = 4.dp, bottom = 4.dp),
+                    ) {
+                        Text(
+                            text = stringResource(R.string.session_map_location_unavailable),
+                            style = typography.labelLarge,
+                            color = colorScheme.onSurface,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f, fill = false),
+                        )
+                        if (onRetry != null) {
+                            TextButton(onClick = onRetry, enabled = isOpen && retryEnabled) {
+                                Text(stringResource(R.string.session_action_retry))
+                            }
+                        }
+                    }
+                }
+            }
 
             // Right-center floating zoom controls as two separate circular buttons (isolated from
             // SessionMapExplorer composition so zoom-limit state changes never recompose the map).
             SessionMapZoomButtons(
                 camera = camera,
                 enabled = isOpen,
+                onUserZoom = { hasUserMoved = true },
                 modifier = Modifier
                     .align(Alignment.CenterEnd)
                     .padding(end = 16.dp),
             )
 
+            // Bottom-start subtle location + freshness pill or "Show new location" chip when panned.
+            if (markerPoint != null) {
+                if (hasPendingNewLocation) {
+                    AssistChip(
+                        onClick = {
+                            hasPendingNewLocation = false
+                            hasUserMoved = false
+                            camera.animateTo(
+                                MapCameraSnapshot(
+                                    centerX = markerPoint.x,
+                                    centerY = markerPoint.y,
+                                    zoom = camera.zoom.coerceAtLeast(MAP_EXPLORER_DEFAULT_ZOOM),
+                                ),
+                            )
+                        },
+                        enabled = isOpen,
+                        label = {
+                            Text(
+                                text = stringResource(R.string.session_map_show_new_location),
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        },
+                        modifier = Modifier
+                            .align(Alignment.BottomStart)
+                            .padding(start = 16.dp, end = 80.dp, bottom = 16.dp),
+                    )
+                } else if (!locationLabel.isNullOrBlank()) {
+                    val pillText = if (!lastCheckedText.isNullOrBlank()) {
+                        stringResource(R.string.session_map_freshness_pill, locationLabel, lastCheckedText)
+                    } else {
+                        locationLabel
+                    }
+                    Surface(
+                        shape = RoundedCornerShape(999.dp),
+                        color = colorScheme.surfaceContainerLow.copy(alpha = 0.92f),
+                        tonalElevation = 2.dp,
+                        modifier = Modifier
+                            .align(Alignment.BottomStart)
+                            .padding(start = 16.dp, end = 80.dp, bottom = 20.dp),
+                    ) {
+                        Text(
+                            text = pillText,
+                            style = typography.labelMedium,
+                            color = colorScheme.onSurface,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                        )
+                    }
+                }
+            }
+
             // Bottom-right recenter button: flies smoothly to the marker at maximum zoom.
             if (markerPoint != null) {
                 SessionFloatingCircleButton(
                     onClick = {
+                        hasPendingNewLocation = false
+                        hasUserMoved = false
                         camera.animateTo(
                             MapCameraSnapshot(
                                 centerX = markerPoint.x,
@@ -1110,7 +1257,6 @@ internal fun SessionMapExplorer(
                     enabled = isOpen,
                     modifier = Modifier
                         .align(Alignment.BottomEnd)
-                        .navigationBarsPadding()
                         .padding(16.dp),
                 )
             }
@@ -1155,6 +1301,7 @@ internal fun SessionFloatingCircleButton(
 private fun SessionMapZoomButtons(
     camera: SessionMapCameraState,
     enabled: Boolean,
+    onUserZoom: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val canZoomIn by remember(camera) {
@@ -1171,6 +1318,7 @@ private fun SessionMapZoomButtons(
     ) {
         SessionFloatingCircleButton(
             onClick = {
+                onUserZoom()
                 val mid = Offset(camera.canvasSize.width / 2f, camera.canvasSize.height / 2f)
                 camera.animateZoomAround(factor = 1.6f, focalPoint = mid)
             },
@@ -1181,6 +1329,7 @@ private fun SessionMapZoomButtons(
 
         SessionFloatingCircleButton(
             onClick = {
+                onUserZoom()
                 val mid = Offset(camera.canvasSize.width / 2f, camera.canvasSize.height / 2f)
                 camera.animateZoomAround(factor = 1f / 1.6f, focalPoint = mid)
             },

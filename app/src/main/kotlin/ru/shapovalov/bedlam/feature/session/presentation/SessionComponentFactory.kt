@@ -11,5 +11,14 @@ class SessionComponentFactory(
         componentContext: ComponentContext,
         onBack: SessionComponent.OnBack,
         onOpenSpeedTest: SessionComponent.OnOpenSpeedTest,
-    ): SessionComponent = SessionComponent(componentContext, storeFactory, onBack, onOpenSpeedTest)
+        onOpenAppSelection: SessionComponent.OnOpenAppSelection = SessionComponent.OnOpenAppSelection {},
+        onOpenLogs: SessionComponent.OnOpenLogs = SessionComponent.OnOpenLogs {},
+    ): SessionComponent = SessionComponent(
+        componentContext = componentContext,
+        storeFactory = storeFactory,
+        onBack = onBack,
+        onOpenSpeedTest = onOpenSpeedTest,
+        onOpenAppSelection = onOpenAppSelection,
+        onOpenLogs = onOpenLogs,
+    )
 }

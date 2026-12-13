@@ -5,6 +5,7 @@ import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
@@ -12,16 +13,18 @@ import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -33,10 +36,9 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
-import androidx.compose.material3.IconButtonDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -47,22 +49,17 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.drawWithContent
-import androidx.compose.ui.geometry.CornerRadius
-import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.PathEffect
-import androidx.compose.ui.graphics.StrokeCap
-import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.style.TextOverflow
@@ -88,24 +85,12 @@ internal fun LazyListScope.profilesCardItems(
     onPingAll: () -> Unit,
     onPingProfile: ((String) -> Unit)? = null,
     horizontalPadding: Dp = 0.dp,
-    onImport: (() -> Unit)? = null,
-    isImporting: Boolean = false,
+    @Suppress("UNUSED_PARAMETER") onImport: (() -> Unit)? = null,
+    @Suppress("UNUSED_PARAMETER") isImporting: Boolean = false,
     latencyMeasuredAt: Map<String, Long> = emptyMap(),
+    pendingSwitchProfileId: String? = null,
 ) {
-    if (profiles.isEmpty()) {
-        if (onImport != null) {
-            item(key = "profiles-card-empty", contentType = "profiles-empty") {
-                EmptyProfilesBlueprintCard(
-                    onImport = onImport,
-                    isImporting = isImporting,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = horizontalPadding),
-                )
-            }
-        }
-        return
-    }
+    if (profiles.isEmpty()) return
 
     val isAnyMeasuring = profiles.any { latencies[it.id] == LatencyResult.Measuring }
 
@@ -133,12 +118,14 @@ internal fun LazyListScope.profilesCardItems(
             isFirst = isFirst,
             isLast = isLast,
             isActive = profile.id == activeProfileId,
+            isPendingSwitch = profile.id == pendingSwitchProfileId && profile.id != activeProfileId,
             latency = latencies[profile.id] ?: LatencyResult.Idle,
             measuredAtMillis = latencyMeasuredAt[profile.id],
             onClick = { onSelect(profile.id) },
             onOpenConfig = { onOpenConfig(profile.id) },
             onPing = onPingProfile?.let { ping -> { ping(profile.id) } },
             modifier = Modifier
+                .animateItem()
                 .fillMaxWidth()
                 .padding(horizontal = horizontalPadding)
                 .padding(bottom = if (isLast) 0.dp else SegmentedItemGap),
@@ -156,20 +143,12 @@ internal fun ProfilesCard(
     onPingAll: () -> Unit,
     modifier: Modifier = Modifier,
     onPingProfile: ((String) -> Unit)? = null,
-    onImport: (() -> Unit)? = null,
-    isImporting: Boolean = false,
+    @Suppress("UNUSED_PARAMETER") onImport: (() -> Unit)? = null,
+    @Suppress("UNUSED_PARAMETER") isImporting: Boolean = false,
     latencyMeasuredAt: Map<String, Long> = emptyMap(),
+    pendingSwitchProfileId: String? = null,
 ) {
-    if (profiles.isEmpty()) {
-        if (onImport != null) {
-            EmptyProfilesBlueprintCard(
-                onImport = onImport,
-                isImporting = isImporting,
-                modifier = modifier,
-            )
-        }
-        return
-    }
+    if (profiles.isEmpty()) return
     val spacing = MaterialTheme.spacing
     val isAnyMeasuring = profiles.any { latencies[it.id] == LatencyResult.Measuring }
 
@@ -192,6 +171,7 @@ internal fun ProfilesCard(
                     isFirst = index == 0,
                     isLast = index == profiles.lastIndex,
                     isActive = profile.id == activeProfileId,
+                    isPendingSwitch = profile.id == pendingSwitchProfileId && profile.id != activeProfileId,
                     latency = latencies[profile.id] ?: LatencyResult.Idle,
                     measuredAtMillis = latencyMeasuredAt[profile.id],
                     onClick = { onSelect(profile.id) },
@@ -203,6 +183,7 @@ internal fun ProfilesCard(
     }
 }
 
+@OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 private fun ProfilesSectionHeader(
     profileCount: Int,
@@ -227,16 +208,14 @@ private fun ProfilesSectionHeader(
     }
     val pingAllCd = stringResource(R.string.dashboard_ping_all_cd)
     val actionLabel = stringResource(
-        when {
-            isMeasuring -> R.string.dashboard_latency_measuring
-            profileCount == 1 -> R.string.dashboard_ping_single
-            else -> R.string.dashboard_ping_all
-        }
+        if (isMeasuring) R.string.dashboard_latency_measuring else R.string.dashboard_ping_all
     )
     val actionColor = if (isMeasuring) colorScheme.primary else colorScheme.onSurfaceVariant
 
     Row(
-        modifier = modifier.padding(start = spacing.xSmall),
+        modifier = modifier
+            .defaultMinSize(minHeight = SectionHeaderMinHeight)
+            .padding(start = spacing.xSmall),
         horizontalArrangement = Arrangement.SpaceBetween,
         verticalAlignment = Alignment.CenterVertically,
     ) {
@@ -244,41 +223,49 @@ private fun ProfilesSectionHeader(
             text = stringResource(R.string.dashboard_profiles_section_count, profileCount),
             style = MaterialTheme.typography.labelLargeEmphasized,
             color = colorScheme.onSurfaceVariant,
+            modifier = Modifier.semantics { heading() },
         )
-        TextButton(
-            onClick = onPingAll,
-            enabled = !isMeasuring,
-            contentPadding = PaddingValues(horizontal = spacing.small, vertical = spacing.xSmall),
-            colors = ButtonDefaults.textButtonColors(
-                contentColor = actionColor,
-                disabledContentColor = actionColor,
-            ),
-            modifier = Modifier.semantics { contentDescription = pingAllCd },
-        ) {
-            Icon(
-                painter = painterResource(R.drawable.ic_refresh),
-                contentDescription = null,
-                modifier = Modifier
-                    .size(PingAllIconSize)
-                    .graphicsLayer {
-                        rotationZ = spinRotation?.value ?: 0f
-                    },
-            )
-            Spacer(Modifier.width(spacing.xSmall))
-            Text(
-                text = actionLabel,
-                style = MaterialTheme.typography.labelMedium,
-            )
+        if (profileCount >= 2) {
+            TextButton(
+                onClick = onPingAll,
+                enabled = !isMeasuring,
+                contentPadding = PaddingValues(horizontal = spacing.small, vertical = spacing.xSmall),
+                colors = ButtonDefaults.textButtonColors(
+                    contentColor = actionColor,
+                    disabledContentColor = actionColor,
+                ),
+                modifier = Modifier.semantics {
+                    contentDescription = if (isMeasuring) actionLabel else pingAllCd
+                },
+            ) {
+                Icon(
+                    painter = painterResource(R.drawable.ic_refresh),
+                    contentDescription = null,
+                    modifier = Modifier
+                        .size(PingAllIconSize)
+                        .graphicsLayer {
+                            rotationZ = spinRotation?.value ?: 0f
+                        },
+                )
+                Spacer(Modifier.width(spacing.xSmall))
+                Text(
+                    text = actionLabel,
+                    style = MaterialTheme.typography.labelMedium,
+                    modifier = Modifier.clearAndSetSemantics {},
+                )
+            }
         }
     }
 }
 
+@OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 private fun ProfileSegmentedItem(
     profile: Profile,
     isFirst: Boolean,
     isLast: Boolean,
     isActive: Boolean,
+    isPendingSwitch: Boolean,
     latency: LatencyResult,
     measuredAtMillis: Long?,
     onClick: () -> Unit,
@@ -288,13 +275,21 @@ private fun ProfileSegmentedItem(
 ) {
     val spacing = MaterialTheme.spacing
     val colorScheme = MaterialTheme.colorScheme
+    val motionScheme = MaterialTheme.motionScheme
+    val fontScale = LocalDensity.current.fontScale
 
     val containerColor by animateColorAsState(
-        targetValue = if (isActive) colorScheme.secondaryContainer else colorScheme.surfaceContainerLow,
+        targetValue = when {
+            isActive -> colorScheme.secondaryContainer
+            isPendingSwitch -> colorScheme.primaryContainer.copy(alpha = PendingSwitchContainerAlpha)
+            else -> colorScheme.surfaceContainerLow
+        },
+        animationSpec = motionScheme.defaultEffectsSpec(),
         label = "profile-container-color",
     )
     val titleColor by animateColorAsState(
         targetValue = if (isActive) colorScheme.onSecondaryContainer else colorScheme.onSurface,
+        animationSpec = motionScheme.defaultEffectsSpec(),
         label = "profile-title-color",
     )
     val subtitleColor by animateColorAsState(
@@ -303,11 +298,20 @@ private fun ProfileSegmentedItem(
         } else {
             colorScheme.onSurfaceVariant
         },
+        animationSpec = motionScheme.defaultEffectsSpec(),
         label = "profile-subtitle-color",
     )
 
-    val topRadius = if (isFirst) ProfilesCardOuterRadius else ProfilesCardInnerRadius
-    val bottomRadius = if (isLast) ProfilesCardOuterRadius else ProfilesCardInnerRadius
+    val topRadius by animateDpAsState(
+        targetValue = if (isFirst) ProfilesCardOuterRadius else ProfilesCardInnerRadius,
+        animationSpec = motionScheme.fastSpatialSpec(),
+        label = "profile-top-radius",
+    )
+    val bottomRadius by animateDpAsState(
+        targetValue = if (isLast) ProfilesCardOuterRadius else ProfilesCardInnerRadius,
+        animationSpec = motionScheme.fastSpatialSpec(),
+        label = "profile-bottom-radius",
+    )
     val shape = RoundedCornerShape(
         topStart = topRadius,
         topEnd = topRadius,
@@ -319,81 +323,114 @@ private fun ProfileSegmentedItem(
         modifier = modifier,
         shape = shape,
         color = containerColor,
+        border = if (isPendingSwitch) BorderStroke(1.5.dp, colorScheme.primary) else null,
     ) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .selectable(selected = isActive, role = Role.RadioButton, onClick = onClick)
-                .padding(
-                    start = spacing.large,
-                    end = spacing.xSmall,
-                    top = spacing.medium,
-                    bottom = spacing.medium,
-                ),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Column(
-                modifier = Modifier.weight(1f),
-                verticalArrangement = Arrangement.spacedBy(spacing.xSmall / 2),
+        BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
+            val stackLatency = fontScale >= ProfileRowStackLatencyFontScale ||
+                maxWidth < ProfileRowStackLatencyMinWidth
+            val showLatency = onPing != null || latency !is LatencyResult.Idle
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(end = spacing.xSmall),
+                verticalAlignment = Alignment.CenterVertically,
             ) {
-                Text(
-                    text = profile.name,
-                    style = if (isActive) {
-                        MaterialTheme.typography.titleMediumEmphasized
-                    } else {
-                        MaterialTheme.typography.titleMedium
-                    },
-                    color = titleColor,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(spacing.small),
-                ) {
-                    Text(
-                        text = profile.config.server.address,
-                        style = MaterialTheme.typography.bodySmall,
-                        color = subtitleColor,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.weight(1f),
-                    )
-                    if (onPing != null || latency !is LatencyResult.Idle) {
-                        LatencyText(
+                Column(modifier = Modifier.weight(1f)) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .selectable(selected = isActive, role = Role.RadioButton, onClick = onClick)
+                            .padding(
+                                start = spacing.large,
+                                end = spacing.small,
+                                top = spacing.medium,
+                                bottom = if (stackLatency && showLatency) spacing.xSmall else spacing.medium,
+                            ),
+                        verticalArrangement = Arrangement.spacedBy(spacing.xSmall / 2),
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(spacing.xSmall),
+                        ) {
+                            if (isActive) {
+                                Icon(
+                                    painter = painterResource(R.drawable.ic_check),
+                                    contentDescription = null,
+                                    tint = titleColor,
+                                    modifier = Modifier.size(ActiveCheckIconSize),
+                                )
+                            }
+                            Text(
+                                text = profile.name,
+                                style = if (isActive) {
+                                    MaterialTheme.typography.titleMediumEmphasized
+                                } else {
+                                    MaterialTheme.typography.titleMedium
+                                },
+                                color = titleColor,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f),
+                            )
+                        }
+                        Text(
+                            text = profile.config.server.address,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = subtitleColor,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.fillMaxWidth(),
+                        )
+                    }
+                    if (stackLatency && showLatency) {
+                        LatencyButton(
                             profileName = profile.name,
                             latency = latency,
                             measuredAtMillis = measuredAtMillis,
+                            textColor = titleColor,
                             onPing = onPing,
+                            contentAlignment = Alignment.CenterStart,
+                            modifier = Modifier.padding(start = spacing.small, bottom = spacing.xSmall),
                         )
                     }
                 }
-            }
-            IconButton(onClick = onOpenConfig) {
-                Icon(
-                    painterResource(R.drawable.ic_keyboard_arrow_right),
-                    contentDescription = stringResource(R.string.profile_config_open_cd),
-                    tint = subtitleColor,
-                )
+                if (!stackLatency && showLatency) {
+                    LatencyButton(
+                        profileName = profile.name,
+                        latency = latency,
+                        measuredAtMillis = measuredAtMillis,
+                        textColor = titleColor,
+                        onPing = onPing,
+                    )
+                }
+                IconButton(onClick = onOpenConfig) {
+                    Icon(
+                        painterResource(R.drawable.ic_keyboard_arrow_right),
+                        contentDescription = stringResource(R.string.profile_config_open_cd, profile.name),
+                        tint = subtitleColor,
+                    )
+                }
             }
         }
     }
 }
 
 @Composable
-private fun LatencyText(
+private fun LatencyButton(
     profileName: String,
     latency: LatencyResult,
     measuredAtMillis: Long?,
+    textColor: Color,
     onPing: (() -> Unit)?,
+    modifier: Modifier = Modifier,
+    contentAlignment: Alignment = Alignment.CenterEnd,
 ) {
     val colorScheme = MaterialTheme.colorScheme
     val extendedColors = MaterialTheme.extendedColors
     val context = LocalContext.current
     val isMeasuring = latency is LatencyResult.Measuring
     val isIdle = latency is LatencyResult.Idle
-    val contentColor = when (latency) {
+    val dotColor: Color? = when (latency) {
         is LatencyResult.Success -> latencyGradientColor(
             ms = latency.ms,
             good = extendedColors.statusGood,
@@ -401,13 +438,13 @@ private fun LatencyText(
             poor = colorScheme.error,
         )
 
-        LatencyResult.Measuring -> colorScheme.primary
         LatencyResult.Unreachable,
         LatencyResult.TimedOut,
         LatencyResult.NoNetwork,
         LatencyResult.ConnectionFailed -> colorScheme.error
 
-        LatencyResult.Idle -> colorScheme.primary
+        LatencyResult.Measuring,
+        LatencyResult.Idle -> null
     }
 
     val measuredTime = remember(measuredAtMillis, context) {
@@ -437,6 +474,7 @@ private fun LatencyText(
 
     val clickableModifier = if (onPing != null) {
         Modifier
+            .defaultMinSize(minWidth = MinTouchTargetSize, minHeight = MinTouchTargetSize)
             .clip(RoundedCornerShape(LatencyTapCornerRadius))
             .clickable(
                 enabled = !isMeasuring,
@@ -449,223 +487,57 @@ private fun LatencyText(
     }
 
     Box(
-        modifier = clickableModifier
-            .padding(horizontal = LatencyTapHorizontalPadding, vertical = LatencyTapVerticalPadding)
-            .then(
-                if (description != null) {
-                    Modifier.semantics { contentDescription = description }
-                } else {
-                    Modifier
-                }
-            ),
-        contentAlignment = Alignment.CenterEnd,
+        modifier = modifier
+            .then(clickableModifier)
+            .padding(horizontal = LatencyTapHorizontalPadding, vertical = LatencyTapVerticalPadding),
+        contentAlignment = contentAlignment,
     ) {
         AnimatedContent(
             targetState = isMeasuring,
             transitionSpec = { fadeIn() togetherWith fadeOut() },
-            contentAlignment = Alignment.CenterEnd,
+            contentAlignment = contentAlignment,
+            modifier = if (description != null) {
+                Modifier.clearAndSetSemantics { contentDescription = description }
+            } else {
+                Modifier
+            },
             label = "latency-text-content",
         ) { measuring ->
             if (measuring) {
                 CircularProgressIndicator(
                     modifier = Modifier.size(LatencySpinnerSize),
                     strokeWidth = 1.75.dp,
-                    color = contentColor,
+                    color = colorScheme.primary,
                 )
             } else {
-                Text(
-                    text = label.orEmpty(),
-                    style = if (isIdle) {
-                        MaterialTheme.typography.labelMedium
-                    } else {
-                        MaterialTheme.typography.labelSmall.copy(
-                            fontFamily = FontFamily.Monospace,
-                            fontFeatureSettings = "tnum",
-                        )
-                    },
-                    color = contentColor,
-                    maxLines = 1,
-                )
-            }
-        }
-    }
-}
-
-@Composable
-private fun EmptyProfilesBlueprintCard(
-    onImport: () -> Unit,
-    isImporting: Boolean,
-    modifier: Modifier = Modifier,
-) {
-    val spacing = MaterialTheme.spacing
-    val colorScheme = MaterialTheme.colorScheme
-    val borderColor = colorScheme.outlineVariant
-
-    Surface(
-        modifier = modifier.drawWithContent {
-            drawContent()
-            val strokePx = BlueprintCardBorderWidth.toPx()
-            val halfStroke = strokePx / 2f
-            val cornerPx = (ProfilesCardOuterRadius.toPx() - halfStroke).coerceAtLeast(0f)
-            drawRoundRect(
-                color = borderColor,
-                topLeft = Offset(halfStroke, halfStroke),
-                size = Size(size.width - strokePx, size.height - strokePx),
-                cornerRadius = CornerRadius(cornerPx, cornerPx),
-                style = Stroke(
-                    width = strokePx,
-                    cap = StrokeCap.Round,
-                    pathEffect = PathEffect.dashPathEffect(
-                        floatArrayOf(BlueprintCardDashLength.toPx(), BlueprintCardDashGap.toPx()),
-                        0f,
-                    ),
-                ),
-            )
-        },
-        shape = ProfilesCardBlueprintShape,
-        color = colorScheme.surfaceContainerLow,
-    ) {
-        Column(modifier = Modifier.padding(top = spacing.small)) {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(start = spacing.large, end = spacing.small),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Text(
-                    text = stringResource(R.string.dashboard_profiles_section),
-                    style = MaterialTheme.typography.labelLargeEmphasized,
-                    color = colorScheme.onSurfaceVariant.copy(alpha = BlueprintHeaderAlpha),
-                )
-                IconButton(
-                    onClick = {},
-                    enabled = false,
-                    colors = IconButtonDefaults.iconButtonColors(
-                        disabledContentColor = colorScheme.onSurfaceVariant.copy(alpha = BlueprintDisabledIconAlpha),
-                    ),
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(LatencyDotGap),
                 ) {
-                    Icon(
-                        painterResource(R.drawable.ic_refresh),
-                        contentDescription = null,
-                        modifier = Modifier.size(SmallIconSize),
-                    )
-                }
-            }
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clickable(
-                        enabled = !isImporting,
-                        role = Role.Button,
-                        onClick = onImport,
-                    )
-                    .padding(start = spacing.large, end = spacing.xSmall, top = spacing.small, bottom = spacing.medium),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Box(
-                    modifier = Modifier
-                        .size(ImportBadgeSize)
-                        .clip(CircleShape)
-                        .background(colorScheme.primary),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    if (isImporting) {
-                        CircularProgressIndicator(
-                            modifier = Modifier.size(ImportSpinnerSize),
-                            strokeWidth = 2.dp,
-                            color = colorScheme.onPrimary,
-                        )
-                    } else {
-                        Icon(
-                            painterResource(R.drawable.ic_add),
-                            contentDescription = null,
-                            tint = colorScheme.onPrimary,
-                            modifier = Modifier.size(ImportBadgeIconSize),
+                    if (dotColor != null) {
+                        Box(
+                            modifier = Modifier
+                                .size(LatencyDotSize)
+                                .clip(CircleShape)
+                                .background(dotColor),
                         )
                     }
-                }
-                Spacer(Modifier.width(spacing.medium))
-                Column(modifier = Modifier.weight(1f)) {
                     Text(
-                        text = stringResource(R.string.dashboard_empty_import_title),
-                        style = MaterialTheme.typography.titleMediumEmphasized,
-                        color = colorScheme.primary,
+                        text = label.orEmpty(),
+                        style = if (isIdle) {
+                            MaterialTheme.typography.labelMedium
+                        } else {
+                            MaterialTheme.typography.labelSmall.copy(
+                                fontFamily = FontFamily.Monospace,
+                                fontFeatureSettings = "tnum",
+                            )
+                        },
+                        color = if (isIdle) colorScheme.primary else textColor,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
-                    )
-                    Text(
-                        text = stringResource(R.string.dashboard_empty_import_subtitle),
-                        style = MaterialTheme.typography.bodySmall,
-                        color = colorScheme.onSurfaceVariant,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                }
-                Box(
-                    modifier = Modifier.size(TrailingIconBoxSize),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    Icon(
-                        painterResource(R.drawable.ic_keyboard_arrow_right),
-                        contentDescription = null,
-                        tint = colorScheme.primary,
                     )
                 }
             }
-            HorizontalDivider(
-                modifier = Modifier.padding(horizontal = spacing.large),
-                color = colorScheme.outlineVariant.copy(alpha = BlueprintDividerAlpha),
-            )
-            GhostProfileRow(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(
-                        start = spacing.large,
-                        end = spacing.large,
-                        top = spacing.medium,
-                        bottom = spacing.large,
-                    ),
-            )
-        }
-    }
-}
-
-@Composable
-private fun GhostProfileRow(modifier: Modifier = Modifier) {
-    val spacing = MaterialTheme.spacing
-    val colorScheme = MaterialTheme.colorScheme
-    val barColor = colorScheme.surfaceContainerHighest.copy(alpha = BlueprintGhostAlpha)
-    Column(
-        modifier = modifier.clearAndSetSemantics {},
-        verticalArrangement = Arrangement.spacedBy(spacing.small),
-    ) {
-        Box(
-            modifier = Modifier
-                .width(GhostTitleWidth)
-                .height(GhostTitleHeight)
-                .clip(CircleShape)
-                .background(barColor),
-        )
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Box(
-                modifier = Modifier
-                    .width(GhostSubtitleWidth)
-                    .height(GhostSubtitleHeight)
-                    .clip(CircleShape)
-                    .background(barColor.copy(alpha = barColor.alpha * 0.75f)),
-            )
-            Box(
-                modifier = Modifier
-                    .width(GhostLatencyWidth)
-                    .height(GhostSubtitleHeight)
-                    .clip(CircleShape)
-                    .background(barColor.copy(alpha = barColor.alpha * 0.6f)),
-            )
         }
     }
 }
@@ -695,31 +567,21 @@ private fun latencyGradientColor(
 private const val LatencyGoodMaxMs = 120L
 private const val LatencyModerateMaxMs = 300L
 private const val LatencyPoorMinMs = 600L
-private val SmallIconSize = 20.dp
 private val PingAllIconSize = 15.dp
 private const val PingSpinDurationMs = 1000
 private val SegmentedItemGap = 2.dp
 private val ProfilesCardOuterRadius = 20.dp
 private val ProfilesCardInnerRadius = 4.dp
-private val ProfilesCardBlueprintShape = RoundedCornerShape(ProfilesCardOuterRadius)
-private const val ActiveSubtitleAlpha = 0.78f
-private val LatencyTapCornerRadius = 6.dp
-private val LatencyTapHorizontalPadding = 4.dp
-private val LatencyTapVerticalPadding = 2.dp
-private val LatencySpinnerSize = 12.dp
-private val ImportBadgeSize = 32.dp
-private val ImportBadgeIconSize = 18.dp
-private val ImportSpinnerSize = 16.dp
-private val TrailingIconBoxSize = 48.dp
-private val BlueprintCardBorderWidth = 1.dp
-private val BlueprintCardDashLength = 6.dp
-private val BlueprintCardDashGap = 5.dp
-private const val BlueprintHeaderAlpha = 0.6f
-private const val BlueprintDisabledIconAlpha = 0.3f
-private const val BlueprintDividerAlpha = 0.45f
-private const val BlueprintGhostAlpha = 0.55f
-private val GhostTitleWidth = 112.dp
-private val GhostTitleHeight = 10.dp
-private val GhostSubtitleWidth = 160.dp
-private val GhostSubtitleHeight = 8.dp
-private val GhostLatencyWidth = 36.dp
+private val SectionHeaderMinHeight = 40.dp
+private val ActiveCheckIconSize = 18.dp
+private const val ActiveSubtitleAlpha = 0.86f
+private const val PendingSwitchContainerAlpha = 0.28f
+private const val ProfileRowStackLatencyFontScale = 1.3f
+private val ProfileRowStackLatencyMinWidth = 300.dp
+private val MinTouchTargetSize = 48.dp
+private val LatencyTapCornerRadius = 8.dp
+private val LatencyTapHorizontalPadding = 8.dp
+private val LatencyTapVerticalPadding = 4.dp
+private val LatencySpinnerSize = 14.dp
+private val LatencyDotSize = 7.dp
+private val LatencyDotGap = 6.dp

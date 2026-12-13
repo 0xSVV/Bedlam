@@ -7,12 +7,14 @@ import kotlinx.coroutines.flow.StateFlow
 import ru.shapovalov.bedlam.core.routing.domain.model.DirectRouteSource
 import ru.shapovalov.bedlam.core.routing.domain.model.DnsMode
 import ru.shapovalov.bedlam.core.routing.domain.model.Ipv6Mode
+import ru.shapovalov.bedlam.core.routing.engine.RoutePlanner
 import ru.shapovalov.bedlam.core.util.componentScope
 import ru.shapovalov.hysteria.api.DnsTransport
 
 class RoutingComponent(
     componentContext: ComponentContext,
     storeFactory: RoutingStoreFactory,
+    val routePlanner: RoutePlanner,
     private val onBack: OnBack,
 ) : ComponentContext by componentContext {
 

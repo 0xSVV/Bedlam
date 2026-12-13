@@ -13,7 +13,10 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.ButtonGroupDefaults
@@ -33,11 +36,17 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusDirection
+import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.KeyboardCapitalization
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import ru.shapovalov.bedlam.R
 import ru.shapovalov.bedlam.core.routing.data.RoutePresets
@@ -66,8 +75,7 @@ internal fun AddSourceDialog(
                 DirectRouteSource.Cidr(UUID.randomUUID().toString(), it, comment, true, 0)
             }
 
-            SourceKind.ASN -> v.removePrefix("AS").removePrefix("as").trim().toIntOrNull()
-                ?.takeIf { it > 0 }
+            SourceKind.ASN -> parseAsnNumber(v)
                 ?.let {
                     DirectRouteSource.Asn(UUID.randomUUID().toString(), it, comment, true, 0)
                 }
@@ -79,13 +87,23 @@ internal fun AddSourceDialog(
     }
     val isDuplicate = parsed?.dedupeKey()?.let { it in existingKeys } == true
     val kinds = remember { SourceKind.entries.toList() }
+    val focusManager = LocalFocusManager.current
+    val canSave = parsed != null && !isDuplicate
 
     AlertDialog(
         onDismissRequest = onDismiss,
         title = { Text(stringResource(R.string.routing_sources_add_title)) },
         text = {
-            Column(verticalArrangement = Arrangement.spacedBy(MaterialTheme.spacing.small)) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(MaterialTheme.spacing.small),
+            ) {
                 Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .selectableGroup(),
                     horizontalArrangement = Arrangement.spacedBy(ButtonGroupDefaults.ConnectedSpaceBetween),
                 ) {
                     kinds.forEachIndexed { index, entry ->
@@ -104,6 +122,8 @@ internal fun AddSourceDialog(
                             Text(
                                 text = entry.label(),
                                 style = MaterialTheme.typography.labelLargeEmphasized,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
                             )
                         }
                     }
@@ -127,6 +147,15 @@ internal fun AddSourceDialog(
 
                         else -> null
                     },
+                    keyboardOptions = KeyboardOptions(
+                        keyboardType = KeyboardType.Uri,
+                        autoCorrectEnabled = false,
+                        capitalization = KeyboardCapitalization.None,
+                        imeAction = ImeAction.Next,
+                    ),
+                    keyboardActions = KeyboardActions(
+                        onNext = { focusManager.moveFocus(FocusDirection.Down) },
+                    ),
                     modifier = Modifier.fillMaxWidth(),
                 )
                 @Suppress("DEPRECATION")
@@ -135,13 +164,23 @@ internal fun AddSourceDialog(
                     onValueChange = { comment = it },
                     label = { Text(stringResource(R.string.routing_sources_add_comment_label)) },
                     singleLine = true,
+                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
+                    keyboardActions = KeyboardActions(
+                        onDone = {
+                            if (canSave) {
+                                onSave(parsed)
+                            } else {
+                                focusManager.clearFocus()
+                            }
+                        },
+                    ),
                     modifier = Modifier.fillMaxWidth(),
                 )
             }
         },
         confirmButton = {
             TextButton(
-                enabled = parsed != null && !isDuplicate,
+                enabled = canSave,
                 onClick = { parsed?.let(onSave) },
             ) { Text(stringResource(R.string.action_save)) }
         },
@@ -242,6 +281,18 @@ private fun PresetRow(
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
+            if (preset.asns.isNotEmpty()) {
+                val asnPreview = remember(preset.asns) {
+                    val shown = preset.asns.take(4).joinToString(" · ") { "AS${it.asn}" }
+                    if (preset.asns.size > 4) "$shown +${preset.asns.size - 4}" else shown
+                }
+                Spacer(Modifier.height(spacing.xSmall))
+                Text(
+                    text = asnPreview,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
             Spacer(Modifier.height(spacing.xSmall))
             Text(
                 text = statusLabel,
@@ -276,5 +327,13 @@ private fun SourceKind.invalidHint(): String = stringResource(
     }
 )
 
+internal fun parseAsnNumber(raw: String): Int? =
+    raw.trim()
+        .replaceFirst(ASN_PREFIX_REGEX, "")
+        .trim()
+        .toIntOrNull()
+        ?.takeIf { it > 0 }
+
+private val ASN_PREFIX_REGEX = Regex("^as", RegexOption.IGNORE_CASE)
 private val PresetDotSize = 8.dp
 private val PresetCheckIconSize = 16.dp

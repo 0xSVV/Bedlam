@@ -10,6 +10,7 @@ import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.extension.ExtendWith
 import ru.shapovalov.bedlam.core.appfilter.domain.usecase.ObserveAppFilterUseCase
 import ru.shapovalov.bedlam.core.profile.domain.usecase.ObserveActiveProfileUseCase
+import ru.shapovalov.bedlam.core.vpn.VpnSessionCoordinator
 import ru.shapovalov.bedlam.feature.session.domain.model.SessionInfo
 import ru.shapovalov.bedlam.feature.session.domain.repository.SessionInfoRepository
 import ru.shapovalov.bedlam.testing.FakeAppFilterRepository
@@ -34,6 +35,7 @@ class SessionRaceTest {
         client = client,
         observeActiveProfile = ObserveActiveProfileUseCase(FakeProfileRepository()),
         observeAppFilter = ObserveAppFilterUseCase(FakeAppFilterRepository()),
+        vpnSessionCoordinator = VpnSessionCoordinator(),
     ).create(clock = { 1_000L })
 
     @Test

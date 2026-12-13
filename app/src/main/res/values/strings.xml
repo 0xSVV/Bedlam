@@ -9,9 +9,13 @@
     <string name="notification_title">Bedlam</string>
     <string name="notification_title_named">Bedlam · %1$s</string>
 
-    <string name="notification_state_connecting">Connecting…</string>
-    <string name="notification_state_reconnecting">Reconnecting (attempt %1$d)…</string>
-    <string name="notification_state_disconnected">Disconnected</string>
+    <string name="vpn_phase_stopping">Stopping…</string>
+    <string name="vpn_phase_reconnecting_attempt">Reconnecting · Attempt %1$d</string>
+    <string name="vpn_phase_failed">Couldn\'t connect</string>
+    <string name="vpn_stop_actor_user">Disconnected by you</string>
+    <string name="vpn_stop_actor_revoked">Turned off by Android</string>
+    <string name="vpn_stop_actor_error">Stopped after error</string>
+    <string name="vpn_stop_actor_system">Stopped by system</string>
     <string name="notification_reconnect_timeout">Still trying to reconnect — will restore protection when the network returns</string>
     <string name="notification_stopped_title">Bedlam VPN stopped</string>
     <string name="notification_revoked">Android turned off Bedlam\'s VPN. Another VPN app started, or the VPN was turned off in system settings</string>
@@ -35,11 +39,6 @@
     <string name="action_connect">Connect</string>
 
     <string name="qs_tile_label">Bedlam</string>
-    <string name="qs_tile_connected">Connected</string>
-    <string name="qs_tile_connecting">Connecting</string>
-    <string name="qs_tile_reconnecting">Reconnecting</string>
-    <string name="qs_tile_disconnected">Disconnected</string>
-    <string name="qs_tile_error">Failed</string>
     <string name="qs_tile_no_profile">No profile</string>
 
     <string name="vpn_session_default">Bedlam</string>
@@ -49,23 +48,26 @@
     <string name="nav_tab_logs">Logs</string>
 
     <string name="dashboard_action_import_cd">Import profile</string>
+    <string name="dashboard_empty_title">No profiles yet</string>
     <string name="dashboard_confirm_switch_title">Confirm profile switch?</string>
     <string name="dashboard_confirm_switch_cd">Switch to %1$s</string>
     <string name="dashboard_cancel_switch_cd">Cancel profile switch</string>
-    <string name="dashboard_empty_state_headline">No profile</string>
-    <string name="dashboard_empty_hero_subtitle">Import to enable connection</string>
-    <string name="dashboard_empty_import_title">Import your first profile</string>
-    <string name="dashboard_empty_import_subtitle">hysteria2:// link or JSON</string>
+    <string name="dashboard_empty_import_prompt">Paste a Hysteria link or Bedlam JSON</string>
+    <string name="dashboard_empty_help_link">Where do I get one?</string>
+    <string name="dashboard_empty_help_body">Ask your Hysteria 2 server administrator for a hysteria2:// share link, or copy a profile JSON exported from Bedlam</string>
     <string name="dashboard_select_profile_hint">Select a profile to connect</string>
-    <string name="dashboard_profiles_section">PROFILES</string>
     <string name="dashboard_profiles_section_count">PROFILES · %1$d</string>
     <string name="dashboard_ping_all">Test all</string>
     <string name="dashboard_ping_single">Test</string>
     <string name="dashboard_ping_profile_cd">Measure latency of %1$s</string>
     <string name="dashboard_session_vpn">Session · VPN</string>
+    <string name="dashboard_session_connecting">Session · Connecting</string>
+    <string name="dashboard_session_reconnecting">Session · Reconnecting</string>
     <string name="dashboard_session_direct">Session · Direct</string>
     <string name="dashboard_sticky_switch_prompt">Switch to %1$s?</string>
     <string name="dashboard_action_switch">Switch</string>
+    <string name="dashboard_switch_failed">Couldn\'t switch to %1$s</string>
+    <string name="dashboard_switch_failed_still_using">Couldn\'t switch to %1$s · Still using %2$s</string>
 
     <string name="dashboard_state_disconnected">Disconnected</string>
     <string name="dashboard_state_connecting">Connecting…</string>
@@ -91,6 +93,7 @@
     <string name="import_action_clear">Clear</string>
     <string name="import_action_clear_name">Clear name</string>
     <string name="import_action_import">Import</string>
+    <string name="import_action_importing_cd">Importing</string>
     <plurals name="import_action_import_many">
         <item quantity="one">Import %1$d profile</item>
         <item quantity="other">Import %1$d profiles</item>
@@ -110,12 +113,10 @@
     <string name="import_links_none">No links were imported</string>
     <string name="import_links_partial">Links imported: %1$d of %2$d</string>
     <string name="import_links_partial_retained" tools:ignore="PluralsCandidate">Imported %1$d of %2$d — fix or remove the remaining entries</string>
+    <string name="import_action_edit_source">Edit source</string>
     <string name="import_batch_summary_valid" tools:ignore="PluralsCandidate">%1$d valid</string>
-    <plurals name="import_batch_summary_duplicate">
-        <item quantity="one">%1$d duplicate</item>
-        <item quantity="other">%1$d duplicates</item>
-    </plurals>
-    <string name="import_batch_summary_malformed" tools:ignore="PluralsCandidate">%1$d invalid</string>
+    <string name="import_batch_ready_attention" tools:ignore="PluralsCandidate">%1$d ready · %2$d need attention</string>
+    <string name="import_batch_exclude_cd">Remove %1$s</string>
     <string name="import_batch_status_ready">Ready</string>
     <string name="import_batch_status_duplicate">Duplicate of %1$s</string>
     <string name="import_batch_status_invalid">Invalid</string>
@@ -131,7 +132,13 @@
 
     <string name="settings_section_tunnel">Tunnel</string>
     <string name="settings_section_system">System</string>
+    <string name="settings_section_appearance">Appearance</string>
     <string name="settings_section_app">App</string>
+    <string name="settings_appearance_theme_title">Theme</string>
+    <string name="settings_appearance_theme_subtitle">Bedlam palette</string>
+    <string name="settings_appearance_system">System</string>
+    <string name="settings_appearance_light">Light</string>
+    <string name="settings_appearance_dark">Dark</string>
 
     <string name="settings_about_title">About</string>
     <string name="settings_about_subtitle">Version %1$s · GitHub · License · README</string>
@@ -141,9 +148,9 @@
     <string name="settings_about_github_subtitle">github.com/0xSVV/Bedlam</string>
     <string name="settings_about_license_title">License</string>
     <string name="settings_about_license_subtitle">GPL-3.0-or-later</string>
-    <string name="settings_about_readme_title">README</string>
-    <string name="settings_about_readme_subtitle_collapsed">Tap to read technical documentation</string>
-    <string name="settings_about_readme_subtitle_expanded">Tap to collapse documentation</string>
+    <string name="settings_about_copy_version_title">Copy version details</string>
+    <string name="settings_about_copy_version_subtitle">App, Hysteria core and Android version (no IDs)</string>
+    <string name="settings_about_version_copied">Version details copied</string>
     <string name="settings_apps_title">Apps to proxy</string>
     <string name="settings_apps_summary_allowlist_empty">Only selected apps · None</string>
     <string name="settings_apps_summary_blocklist_empty">Exclude selected apps · None</string>
@@ -179,8 +186,15 @@
     <string name="settings_updates_badge">v%1$s</string>
 
     <string name="settings_reliability_title">Keep VPN alive</string>
-    <string name="settings_reliability_subtitle_action">%1$s needs a reliability check</string>
     <string name="settings_reliability_subtitle_ok">%1$s looks good</string>
+    <string name="settings_reliability_lead_background">Background access is restricted</string>
+    <string name="settings_reliability_lead_battery">Battery optimization is on</string>
+    <string name="settings_reliability_lead_vendor">%1$s battery policy needs review</string>
+    <string name="settings_reliability_lead_notifications">Notifications are off</string>
+    <plurals name="settings_reliability_lead_more">
+        <item quantity="one">%1$d more check</item>
+        <item quantity="other">%1$d more checks</item>
+    </plurals>
     <string name="settings_reliability_badge_action">Action</string>
     <string name="settings_reliability_badge_check">Check</string>
     <string name="settings_reliability_hero_confirmed_body">All reliability checks look good for this %1$s build</string>
@@ -201,7 +215,7 @@
     <string name="settings_reliability_check_restricted_title">Background access</string>
     <string name="settings_reliability_check_restricted_body">standby bucket: %1$s</string>
     <string name="settings_reliability_check_notifications_title">VPN notification</string>
-    <string name="settings_reliability_check_notifications_body">Allow notifications to see VPN status and controls</string>
+    <string name="settings_reliability_check_notifications_body">shows VPN status and quick controls</string>
     <string name="settings_reliability_check_always_on_title">Always-on VPN</string>
     <string name="settings_reliability_check_always_on_body">restarts after reboot; optional lockdown</string>
     <string name="settings_reliability_status_unrestricted">Unrestricted</string>
@@ -266,7 +280,7 @@
         <item>If the tunnel still stops, lock Bedlam in Recents</item>
     </string-array>
     <string-array name="settings_reliability_steps_huawei">
-        <item>Open Battery -> App launch</item>
+        <item>Open Battery → App launch</item>
         <item>Find Bedlam and disable automatic management</item>
         <item>Enable auto-launch, secondary launch, and run in background</item>
         <item>Confirm the changes and reconnect the tunnel</item>
@@ -296,6 +310,7 @@
 
     <string name="action_back">Back</string>
     <string name="action_save">Save</string>
+    <string name="action_apply">Apply</string>
     <string name="action_cancel">Cancel</string>
     <string name="action_done">Done</string>
 
@@ -316,11 +331,41 @@
     <string name="routing_ipv6_direct_dns_hint">IPv6 skips the tunnel and uses Direct DNS. Choose DNS over TLS or HTTPS on the DNS tab to encrypt these queries</string>
 
     <string name="routing_mtu_label">MTU</string>
+    <string name="routing_mtu_custom_field_label">Custom MTU</string>
     <string name="routing_mtu_preset_auto">Auto</string>
     <string name="routing_mtu_auto_placeholder">Auto (%1$d)</string>
-    <string name="routing_mtu_auto_suffix">auto</string>
+    <string name="routing_mtu_effective_auto" tools:ignore="PluralsCandidate">Effective: %1$d bytes (Auto)</string>
+    <string name="routing_mtu_effective_custom" tools:ignore="PluralsCandidate">Effective: %1$d bytes</string>
     <string name="routing_mtu_hint">Maximum packet size accepted by the tunnel interface</string>
     <string name="routing_mtu_range_error" tools:ignore="PluralsCandidate">The MTU must be from %1$d to %2$d bytes</string>
+    <string name="routing_dns_staged_status">Using %1$s · Editing %2$s</string>
+    <string name="routing_dns_staged_transport">Using %1$s · Editing %2$s</string>
+    <string name="routing_dns_staged_unsaved">Unsaved changes</string>
+    <string name="routing_tab_unsaved_cd">Has unsaved changes</string>
+    <string name="routing_state_expanded">Expanded</string>
+    <string name="routing_state_collapsed">Collapsed</string>
+    <string name="routing_checker_title">Check a route</string>
+    <string name="routing_checker_subtitle">Preview whether an IP or domain uses the VPN offline</string>
+    <string name="routing_checker_config_active">Evaluates current saved routing rules offline</string>
+    <string name="routing_checker_config_unsaved">Evaluates saved routing rules (unsaved DNS edits pending)</string>
+    <string name="routing_checker_policy_applied">Applied app policy active</string>
+    <string name="routing_checker_policy_bedlam_fallback">Applied policy: Bedlam only (no selected apps installed)</string>
+    <string name="routing_checker_policy_pending_reapply">Evaluates active applied app policy (saved app changes pending)</string>
+    <string name="routing_checker_policy_saved_offline">Evaluates saved app policy (VPN off)</string>
+    <string name="routing_checker_input_label">IP address or domain</string>
+    <string name="routing_checker_input_placeholder">1.1.1.1, 192.168.1.1, or example.com</string>
+    <string name="routing_checker_expected_path">Expected path: %1$s</string>
+    <string name="routing_checker_outcome_vpn">VPN tunnel</string>
+    <string name="routing_checker_outcome_direct">Direct (bypasses VPN)</string>
+    <string name="routing_checker_outcome_blocked_ipv6">Blocked (IPv6 disabled)</string>
+    <string name="routing_checker_outcome_lockdown">May be blocked (lockdown)</string>
+    <string name="routing_checker_outcome_needs_dns">Needs DNS result</string>
+    <string name="routing_checker_outcome_unavailable">Rule data unavailable</string>
+    <string name="routing_checker_outcome_unknown">Unknown</string>
+    <string name="routing_checker_app_any">Other app</string>
+    <string name="routing_checker_app_bedlam">Bedlam</string>
+    <string name="routing_checker_app_selected">Selected app</string>
+    <string name="routing_checker_app_unselected">Unselected app</string>
     <string name="routing_remote_dns_title">Tunnel DNS</string>
     <string name="routing_remote_dns_subtitle">Resolves domains inside the VPN tunnel</string>
     <string name="routing_dns_provider_title">Provider</string>
@@ -342,8 +387,8 @@
     <string name="routing_dns_custom_hint_doq">Host or IP with an optional quic:// prefix and :port (default 853); tried in order</string>
     <string name="routing_dns_custom_hint_https">https:// URL, or a host that expands to /dns-query; use a full URL for a port. Tried in order</string>
     <string name="routing_dns_custom_none_usable">No server usable with this transport — falling back to Cloudflare</string>
-    <string name="routing_dns_discard_title">Discard DNS changes?</string>
-    <string name="routing_dns_discard_message">Your unsaved custom DNS settings will be lost</string>
+    <string name="routing_dns_discard_title">Discard unsaved changes?</string>
+    <string name="routing_dns_discard_message">Your unsaved routing changes will be lost</string>
     <string name="routing_dns_transport_title">Transport</string>
     <string name="routing_dns_transport_udp">UDP</string>
     <string name="routing_dns_transport_tcp">TCP</string>
@@ -420,9 +465,20 @@
     </plurals>
     <string name="app_selection_action_clear_all" tools:ignore="PluralsCandidate">Clear all %1$d</string>
     <string name="app_selection_filter_selected_only">Selected only</string>
-    <string name="app_selection_search_mode_banner">Mode: %1$s</string>
-    <string name="app_selection_empty_allowlist_warning">No apps selected — only Bedlam will use the VPN until you choose at least one app</string>
+    <string name="app_selection_search_compact_strip" tools:ignore="PluralsCandidate">%1$s · %2$d selected</string>
+    <string name="app_selection_search_compact_strip_applied" tools:ignore="PluralsCandidate">%1$s · Saved: %2$d · Applied: %3$d</string>
+    <string name="app_selection_show_all_apps">Show all apps</string>
+    <plurals name="app_selection_unavailable_summary">
+        <item quantity="one">%1$d saved app is not installed</item>
+        <item quantity="other">%1$d saved apps are not installed</item>
+    </plurals>
+    <string name="app_selection_saved_vs_applied">Saved: %1$d · Applied: %2$d</string>
+    <string name="app_selection_review_unavailable">Review</string>
+    <string name="app_selection_unavailable_title">Unavailable apps</string>
+    <string name="app_selection_unavailable_body" tools:ignore="PluralsCandidate">%1$d saved, %2$d installed and applied to the VPN. These packages are no longer installed:</string>
+    <string name="app_selection_unavailable_remove">Remove unavailable</string>
     <string name="app_selection_no_selected">No apps selected</string>
+    <string name="app_selection_no_apps">No user apps found</string>
     <plurals name="app_selection_cleared_snackbar">
         <item quantity="one">Cleared %1$d app</item>
         <item quantity="other">Cleared %1$d apps</item>
@@ -442,21 +498,47 @@
     <string name="session_error_unknown">Session lookup failed. Check your connection and try again</string>
     <string name="session_ip_explainer">Reported by public lookup services over your current connection. IPv6 appears only when your route supports it</string>
     <string name="session_ip_explainer_split_tunnel">Reported by public lookup services over Bedlam\'s route. Because split tunneling is active, other apps may use a different connection. IPv6 appears only when your route supports it</string>
+    <string name="session_ip_explainer_excluded_allowlist">Bedlam is outside your selected apps allowlist, so this lookup connects directly. Selected apps still use the VPN tunnel</string>
+    <string name="session_ip_explainer_bedlam_only">No other apps are selected in the allowlist, so only Bedlam currently uses the VPN tunnel</string>
+    <string name="session_ip_explainer_influx">The tunnel state is changing. Public IP will refresh once the route settles</string>
+    <string name="session_ip_explainer_error">The VPN tunnel did not connect. This lookup reflects your direct network if available</string>
     <string name="session_ip_explainer_direct">Reported by public lookup services over your direct connection while the VPN is off. IPv6 appears only when your route supports it</string>
-    <string name="session_connection_title">Connection</string>
-    <string name="session_privacy_hide">Hide sensitive</string>
-    <string name="session_privacy_masked">Hidden</string>
-    <string name="session_privacy_map_hidden">Map hidden in privacy mode</string>
-    <string name="session_privacy_hidden_value">Hidden</string>
+    <string name="session_vpn_off">Bedlam VPN off</string>
+    <string name="session_apps_all">All apps</string>
+    <string name="session_apps_bedlam_only">Bedlam only</string>
+    <plurals name="session_apps_selected_count">
+        <item quantity="one">%1$d selected app</item>
+        <item quantity="other">%1$d selected apps</item>
+    </plurals>
+    <plurals name="session_apps_excluding_count">
+        <item quantity="one">Excluding %1$d app</item>
+        <item quantity="other">Excluding %1$d apps</item>
+    </plurals>
+    <string name="session_lookup_in_vpn_all">Included in VPN (all apps)</string>
+    <string name="session_lookup_in_vpn_blocklist">Included in VPN (not excluded)</string>
+    <string name="session_lookup_in_vpn_bedlam_only">Included in VPN (Bedlam only)</string>
+    <string name="session_lookup_outside_allowlist">Outside VPN allowlist (direct)</string>
+    <string name="session_lookup_unconfirmed">Route unconfirmed</string>
+    <string name="session_lookup_tunnel_failed">Tunnel unavailable</string>
+    <string name="session_lookup_direct_vpn_off">Direct (VPN off)</string>
+    <string name="session_compact_pair">%1$s · %2$s</string>
+    <string name="session_details_expand_cd">Expand connection details</string>
+    <string name="session_details_collapse_cd">Collapse connection details</string>
     <string name="session_field_vpn_state">VPN</string>
-    <string name="session_field_profile">Profile</string>
-    <string name="session_field_route">Bedlam route</string>
-    <string name="session_field_last_checked">Last checked</string>
+    <string name="session_field_last_stop">Last stop</string>
+    <string name="session_field_apps_using_vpn">Apps using VPN</string>
+    <string name="session_field_this_lookup">This lookup</string>
+    <string name="session_bedlam_only_hint">No other apps selected</string>
+    <string name="session_action_choose_apps">Choose apps</string>
+    <string name="session_action_view_logs">View relevant logs</string>
+    <string name="session_influx_connecting_title">Checking route…</string>
+    <string name="session_influx_connecting_body">Waiting for the VPN tunnel to connect before checking the public address</string>
+    <string name="session_influx_reconnecting_body">Route unconfirmed while reconnecting — previous location cleared</string>
+    <string name="session_geo_source_ip">Location for %1$s</string>
+    <string name="session_geo_source_ip_dual">Map and location describe %1$s</string>
+    <string name="session_geo_source_ip_mismatch">Location lookup resolved %1$s (differs from shown IP)</string>
+    <string name="session_action_share">Share</string>
     <string name="session_last_checked_inline">Last checked %1$s</string>
-    <string name="session_route_vpn_all">VPN tunnel (all apps)</string>
-    <string name="session_route_vpn_allowlist">VPN tunnel (selected apps only)</string>
-    <string name="session_route_vpn_blocklist">VPN tunnel (excluding selected apps)</string>
-    <string name="session_route_direct">Direct connection (VPN off)</string>
     <string name="session_value_unavailable">Unavailable</string>
     <string name="session_value_unknown">Unknown</string>
     <string name="session_value_copied">%1$s copied</string>
@@ -466,8 +548,14 @@
     <string name="session_field_ipv6">IPv6</string>
     <string name="session_field_network">Network</string>
     <string name="session_field_coordinates">Coordinates</string>
+    <string name="session_loading_cd">Loading session details</string>
     <string name="session_map_cd">Map showing %1$s</string>
+    <string name="session_map_explorer_cd">Location map</string>
     <string name="session_map_explore">Explore map</string>
+    <string name="session_map_close_cd">Close map</string>
+    <string name="session_map_location_unavailable">Location unavailable</string>
+    <string name="session_map_show_new_location">Show new location</string>
+    <string name="session_map_freshness_pill">%1$s · %2$s</string>
     <string name="session_map_zoom_in_cd">Zoom in</string>
     <string name="session_map_zoom_out_cd">Zoom out</string>
     <string name="session_map_recenter_cd">Center on location</string>
@@ -482,9 +570,50 @@
     <string name="logs_dropped_notice" tools:ignore="PluralsCandidate">%1$d earlier lines dropped</string>
     <string name="logs_dropped_notice_one">1 earlier line dropped</string>
     <string name="logs_action_share_cd">Share log</string>
+    <plurals name="logs_paused_banner">
+        <item quantity="one">Paused · %1$d entry</item>
+        <item quantity="other">Paused · %1$d entries</item>
+    </plurals>
+    <string name="logs_paused_banner_with_new" tools:ignore="PluralsCandidate">%1$s · %2$d new</string>
+    <string name="logs_action_resume_short">Resume</string>
+    <string name="logs_search_hint">Search logs</string>
+    <string name="logs_search_open_cd">Search logs</string>
+    <string name="logs_search_close_cd">Close search</string>
+    <string name="logs_search_clear_cd">Clear search</string>
+    <string name="logs_source_all">All sources</string>
+    <string name="logs_action_reset_filters">Reset filters</string>
+    <string name="logs_empty_filtered_query">No log entries match your current filters</string>
+    <string name="logs_jump_latest_pill">↓ Latest</string>
+    <string name="logs_filter_chip_count">%1$s · %2$d</string>
+    <string name="logs_entry_detail_title">Log entry</string>
+    <string name="logs_action_copy_entry">Copy entry</string>
+    <string name="logs_entry_copied">Log entry copied</string>
+    <string name="logs_clear_confirm_title">Delete logs?</string>
+    <plurals name="logs_clear_confirm_body">
+        <item quantity="one">This permanently removes %1$d buffered log entry</item>
+        <item quantity="other">This permanently removes all %1$d buffered log entries</item>
+    </plurals>
+    <string name="logs_action_clear_confirm">Delete</string>
+    <string name="logs_share_failed">Could not share the log file</string>
+    <string name="logs_share_scope_visible">Visible (%1$d)</string>
+    <string name="logs_share_scope_full">Full log (%1$d)</string>
+    <string name="logs_share_time_range">Time range: %1$s</string>
+    <string name="logs_share_refresh_snapshot">Refresh snapshot</string>
+    <string name="logs_share_preparing">Preparing log snapshot…</string>
+    <string name="logs_share_prepare_failed">Could not prepare the log snapshot</string>
+    <plurals name="logs_share_preview_lines">
+        <item quantity="one">Full preview · %1$d line</item>
+        <item quantity="other">Full preview · %1$d lines</item>
+    </plurals>
+    <string name="logs_share_jump_end">Jump to end</string>
+    <string name="logs_share_jump_top">Jump to top</string>
+    <plurals name="logs_share_confirm_count">
+        <item quantity="one">Share %1$d entry</item>
+        <item quantity="other">Share %1$d entries</item>
+    </plurals>
+    <string name="logs_new_entries_pill" tools:ignore="PluralsCandidate">↓ %1$d new</string>
     <string name="logs_share_message">Hiding addresses swaps public IP addresses, your server hosts and custom DNS servers for numbered placeholders. Ports, local addresses and site names stay</string>
     <string name="logs_share_hide_addresses">Hide addresses</string>
-    <string name="logs_share_as_is">Share as is</string>
     <string name="logs_action_clear_cd">Delete logs</string>
     <string name="logs_empty_idle">Waiting for log output…</string>
     <string name="logs_empty_paused">Paused. New entries are suppressed</string>
@@ -492,18 +621,39 @@
     <string name="logs_level_info">INFO</string>
     <string name="logs_level_warn">WARN</string>
     <string name="logs_level_error">ERROR</string>
+    <string name="logs_filter_all">All</string>
+    <string name="logs_filter_info_plus">Info+</string>
+    <string name="logs_filter_warn_plus">Warn+</string>
+    <string name="logs_filter_error">Error</string>
+    <string name="logs_filter_all_cd">All levels</string>
+    <string name="logs_filter_info_plus_cd">Info and above</string>
+    <string name="logs_filter_warn_plus_cd">Warn and above</string>
+    <string name="logs_filter_error_cd">Error only</string>
 
     <string name="profile_config_title">Configuration</string>
-    <string name="profile_config_open_cd">Open profile configuration</string>
+    <string name="profile_config_open_cd">Configure %1$s</string>
     <string name="profile_config_action_edit">Edit</string>
-    <string name="profile_config_action_copy">Copy Bedlam config</string>
     <string name="profile_config_action_copy_menu">Copy</string>
-    <string name="profile_config_action_copy_link">Copy link</string>
     <string name="profile_config_action_share_link">Share link</string>
+    <string name="profile_config_action_share_json">Share config</string>
+    <string name="profile_config_saving_cd">Saving profile</string>
+    <string name="profile_config_name_required">Enter a profile name</string>
+    <string name="profile_config_reveal_field_cd">Show %1$s</string>
+    <string name="profile_config_hide_field_cd">Hide %1$s</string>
+    <string name="profile_config_action_more_cd">More actions</string>
+    <string name="profile_config_export_title">Export profile</string>
+    <string name="profile_config_export_format_json">Bedlam JSON</string>
+    <string name="profile_config_export_credentials_warning">Includes server password and credentials — share only with people you trust</string>
+    <string name="profile_config_export_link_desc">Standard hysteria2:// link compatible with other Hysteria 2 clients</string>
+    <string name="profile_config_export_json_desc">Full Bedlam configuration including all advanced TLS, QUIC and transport fields</string>
+    <plurals name="profile_config_changed_sections">
+        <item quantity="one">%1$d section changed</item>
+        <item quantity="other">%1$d sections changed</item>
+    </plurals>
+    <string name="profile_config_action_reset_changes">Reset</string>
     <string name="profile_config_link_clip_label">hysteria2:// link</string>
     <string name="profile_config_link_copy_success">Link copied</string>
     <string name="profile_config_link_unavailable">A realm profile can\'t be shared as a link</string>
-    <string name="profile_config_link_warning_title">Before you share the link</string>
     <string name="profile_config_link_warning_intro">The link doesn\'t carry:</string>
     <string name="profile_config_link_warning_insecure_pin">Hiddify and NekoBox ignore the certificate pin, so in those apps this profile won\'t check the server certificate</string>
     <string name="profile_config_link_gap_ca">Custom CA certificate</string>
@@ -561,12 +711,15 @@
     <string name="update_whats_new">What\'s new</string>
     <string name="update_notes_empty">No release notes for this version</string>
     <string name="update_action_install">Download and install</string>
+    <string name="update_download_size">Download size: %1$s</string>
     <string name="update_action_skip">Not now</string>
     <string name="update_last_reminder">If you tap Not now, Bedlam will not offer this version again. You can still install it from Check for updates in Settings</string>
     <string name="update_action_retry">Try again</string>
     <string name="update_downloading">Downloading %1$s of %2$s…</string>
+    <string name="update_downloading_unknown_total">Downloading %1$s…</string>
     <string name="update_installing">Installing…</string>
     <string name="update_failed">Update failed: %1$s</string>
+    <string name="update_error_signature_title">Signature verification failed</string>
     <string name="update_error_signature">This download was not signed with the same key as your installed app. Get the update from the GitHub releases page instead</string>
     <string name="update_error_install_permission">Android blocks Bedlam from installing apps. Allow it in settings, then try again</string>
     <string name="update_action_allow_installs">Open settings</string>

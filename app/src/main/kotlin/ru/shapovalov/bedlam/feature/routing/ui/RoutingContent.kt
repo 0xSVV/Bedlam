@@ -26,14 +26,21 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.WindowInsetsSides
+import androidx.compose.foundation.layout.calculateEndPadding
+import androidx.compose.foundation.layout.calculateStartPadding
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.ime
+import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.union
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.items
@@ -52,7 +59,6 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
-import androidx.compose.material3.ScaffoldDefaults
 import androidx.compose.material3.SnackbarDuration
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
@@ -81,19 +87,26 @@ import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import ru.shapovalov.bedlam.R
+import ru.shapovalov.bedlam.core.appfilter.domain.model.AppFilter
 import ru.shapovalov.bedlam.core.routing.data.RoutePresets
 import ru.shapovalov.bedlam.core.routing.domain.model.DirectRouteSource
 import ru.shapovalov.bedlam.core.routing.domain.model.DnsMode
 import ru.shapovalov.bedlam.core.routing.domain.model.Ipv6Mode
 import ru.shapovalov.bedlam.core.routing.domain.model.RoutingConfig
+import ru.shapovalov.bedlam.core.routing.engine.RoutePlanner
+import ru.shapovalov.bedlam.core.vpn.AppliedAppPolicy
 import ru.shapovalov.bedlam.feature.routing.presentation.RoutingComponent
 import ru.shapovalov.bedlam.ui.theme.spacing
 import ru.shapovalov.hysteria.api.DnsTransport
@@ -136,19 +149,26 @@ fun RoutingContent(component: RoutingComponent, modifier: Modifier = Modifier) {
         dnsMode = state.config.dnsMode,
         dnsTransport = state.config.dnsTransport,
         customDns = state.config.customDns,
+        saveRevision = state.remoteDnsSaveRevision,
     )
-    val directDnsDraft = rememberDirectDnsDraftState(state.config)
+    val directDnsDraft = rememberDirectDnsDraftState(
+        config = state.config,
+        saveRevision = state.directDnsSaveRevision,
+    )
+    val mtuDraft = rememberMtuDraftState(state.config.mtu)
     val hasUnsavedDnsChanges = remoteDnsDraft.isDirty || directDnsDraft.isDirty
+    val hasUnsavedAdvancedChanges = mtuDraft.isDirty
+    val hasUnsavedChanges = hasUnsavedDnsChanges || hasUnsavedAdvancedChanges
 
     val handleBack = {
-        if (hasUnsavedDnsChanges) {
+        if (hasUnsavedChanges) {
             showDiscardDnsDialog = true
         } else {
             component.onBackPressed()
         }
     }
 
-    BackHandler(enabled = hasUnsavedDnsChanges) {
+    BackHandler(enabled = hasUnsavedChanges) {
         showDiscardDnsDialog = true
     }
 
@@ -177,10 +197,11 @@ fun RoutingContent(component: RoutingComponent, modifier: Modifier = Modifier) {
         null
     }
 
+    val layoutDirection = LocalLayoutDirection.current
     Scaffold(
         modifier = modifier.fillMaxSize(),
         snackbarHost = { SnackbarHost(snackbarHostState) },
-        contentWindowInsets = ScaffoldDefaults.contentWindowInsets.union(WindowInsets.ime),
+        contentWindowInsets = WindowInsets.safeDrawing.union(WindowInsets.ime),
         topBar = {
             Column {
                 TopAppBar(
@@ -218,32 +239,51 @@ fun RoutingContent(component: RoutingComponent, modifier: Modifier = Modifier) {
                             }
                         }
                     },
+                    windowInsets = WindowInsets.safeDrawing.only(
+                        WindowInsetsSides.Top + WindowInsetsSides.Horizontal
+                    ),
                 )
                 RoutingTabBar(
                     selectedTab = selectedTab,
                     onSelectTab = { selectedTab = it },
+                    hasUnsavedDns = hasUnsavedDnsChanges,
+                    hasUnsavedAdvanced = hasUnsavedAdvancedChanges,
+                    modifier = Modifier.windowInsetsPadding(
+                        WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal)
+                    ),
                 )
             }
         },
     ) { padding ->
+        val bottomInset = padding.calculateBottomPadding()
         AnimatedContent(
             targetState = selectedTab,
             transitionSpec = { fadeIn(tween(180)) togetherWith fadeOut(tween(120)) },
             modifier = Modifier
                 .fillMaxSize()
-                .padding(padding),
+                .padding(
+                    start = padding.calculateStartPadding(layoutDirection),
+                    top = padding.calculateTopPadding(),
+                    end = padding.calculateEndPadding(layoutDirection),
+                ),
             label = "routing-tab-content",
         ) { tab ->
             when (tab) {
                 RoutingTab.Routes -> RoutesTabContent(
                     config = state.config,
+                    appFilter = state.appFilter,
+                    appliedAppPolicy = state.appliedAppPolicy,
+                    lockdownEnabled = state.lockdownEnabled,
+                    routePlanner = component.routePlanner,
                     isRefreshing = state.isRefreshing,
+                    hasUnsavedChanges = hasUnsavedChanges,
                     listState = routesListState,
                     onSetBypassLan = component::onSetBypassLan,
                     onAddSource = { showAddSource = true },
                     onOpenPresets = { showPresets = true },
                     onToggleSource = component::onSetSourceEnabled,
                     onDeleteSource = component::onRemoveSource,
+                    extraBottomPadding = bottomInset,
                 )
 
                 RoutingTab.Dns -> DnsTabContent(
@@ -254,6 +294,7 @@ fun RoutingContent(component: RoutingComponent, modifier: Modifier = Modifier) {
                     onSetDnsCacheEnabled = component::onSetDnsCacheEnabled,
                     remoteDnsDraft = remoteDnsDraft,
                     directDnsDraft = directDnsDraft,
+                    extraBottomPadding = bottomInset,
                 )
 
                 RoutingTab.Advanced -> AdvancedTabContent(
@@ -261,6 +302,8 @@ fun RoutingContent(component: RoutingComponent, modifier: Modifier = Modifier) {
                     scrollState = advancedScrollState,
                     onSetIpv6Mode = component::onSetIpv6Mode,
                     onSetMtu = component::onSetMtu,
+                    mtuDraft = mtuDraft,
+                    extraBottomPadding = bottomInset,
                 )
             }
         }
@@ -301,6 +344,7 @@ fun RoutingContent(component: RoutingComponent, modifier: Modifier = Modifier) {
                         showDiscardDnsDialog = false
                         remoteDnsDraft.reset()
                         directDnsDraft.reset()
+                        mtuDraft.reset()
                         component.onBackPressed()
                     },
                 ) {
@@ -308,7 +352,16 @@ fun RoutingContent(component: RoutingComponent, modifier: Modifier = Modifier) {
                 }
             },
             dismissButton = {
-                TextButton(onClick = { showDiscardDnsDialog = false }) {
+                TextButton(
+                    onClick = {
+                        showDiscardDnsDialog = false
+                        if (hasUnsavedDnsChanges) {
+                            selectedTab = RoutingTab.Dns
+                        } else if (hasUnsavedAdvancedChanges) {
+                            selectedTab = RoutingTab.Advanced
+                        }
+                    },
+                ) {
                     Text(stringResource(R.string.profile_config_discard_keep))
                 }
             },
@@ -322,6 +375,8 @@ private fun RoutingTabBar(
     selectedTab: RoutingTab,
     onSelectTab: (RoutingTab) -> Unit,
     modifier: Modifier = Modifier,
+    hasUnsavedDns: Boolean = false,
+    hasUnsavedAdvanced: Boolean = false,
 ) {
     val spacing = MaterialTheme.spacing
     val colorScheme = MaterialTheme.colorScheme
@@ -330,6 +385,7 @@ private fun RoutingTabBar(
     val selectedStyle = MaterialTheme.typography.labelLargeEmphasized
     val textMeasurer = rememberTextMeasurer()
     val density = LocalDensity.current
+    val unsavedStateDesc = stringResource(R.string.routing_tab_unsaved_cd)
 
     Surface(
         modifier = modifier
@@ -345,11 +401,16 @@ private fun RoutingTabBar(
         ) {
             val totalGapsPx = with(density) { (TabBarInnerPadding * (tabs.size - 1)).roundToPx() }
             val horizontalPadPx = with(density) { (TabPillHorizontalPadding * 2).roundToPx() }
+            val dotExtraPx = with(density) { (TabUnsavedDotSize + TabUnsavedDotGap).roundToPx() }
             val slotWidthPx = ((constraints.maxWidth - totalGapsPx) / tabs.size.coerceAtLeast(1))
                 .coerceAtLeast(0)
-            val fitsEqually = labels.all { label ->
-                val measured = textMeasurer.measure(text = label, style = selectedStyle, maxLines = 1)
-                measured.size.width + horizontalPadPx <= slotWidthPx && !measured.didOverflowWidth
+            val fitsEqually = tabs.indices.all { index ->
+                val tab = tabs[index]
+                val hasDot = (tab == RoutingTab.Dns && hasUnsavedDns) ||
+                    (tab == RoutingTab.Advanced && hasUnsavedAdvanced)
+                val measured = textMeasurer.measure(text = labels[index], style = selectedStyle, maxLines = 1)
+                val extra = if (hasDot) dotExtraPx else 0
+                measured.size.width + horizontalPadPx + extra <= slotWidthPx && !measured.didOverflowWidth
             }
             val rowModifier = if (fitsEqually) {
                 Modifier
@@ -367,6 +428,8 @@ private fun RoutingTabBar(
             ) {
                 tabs.forEachIndexed { index, tab ->
                     val selected = selectedTab == tab
+                    val hasDot = (tab == RoutingTab.Dns && hasUnsavedDns) ||
+                        (tab == RoutingTab.Advanced && hasUnsavedAdvanced)
                     val containerColor by animateColorAsState(
                         targetValue = if (selected) colorScheme.secondaryContainer else Color.Transparent,
                         label = "routing-tab-container",
@@ -386,11 +449,19 @@ private fun RoutingTabBar(
                     }
                     Surface(
                         modifier = itemModifier
+                            .heightIn(min = 48.dp)
                             .clip(CircleShape)
                             .selectable(
                                 selected = selected,
                                 role = Role.Tab,
                                 onClick = { onSelectTab(tab) },
+                            )
+                            .then(
+                                if (hasDot) {
+                                    Modifier.semantics { stateDescription = unsavedStateDesc }
+                                } else {
+                                    Modifier
+                                }
                             ),
                         shape = CircleShape,
                         color = containerColor,
@@ -403,16 +474,29 @@ private fun RoutingTabBar(
                             ),
                             contentAlignment = Alignment.Center,
                         ) {
-                            Text(
-                                text = labels[index],
-                                style = if (selected) {
-                                    MaterialTheme.typography.labelLargeEmphasized
-                                } else {
-                                    MaterialTheme.typography.labelLarge
-                                },
-                                maxLines = 1,
-                                softWrap = false,
-                            )
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(TabUnsavedDotGap),
+                            ) {
+                                Text(
+                                    text = labels[index],
+                                    style = if (selected) {
+                                        MaterialTheme.typography.labelLargeEmphasized
+                                    } else {
+                                        MaterialTheme.typography.labelLarge
+                                    },
+                                    maxLines = 1,
+                                    softWrap = false,
+                                )
+                                if (hasDot) {
+                                    Box(
+                                        modifier = Modifier
+                                            .size(TabUnsavedDotSize)
+                                            .clip(CircleShape)
+                                            .background(colorScheme.primary),
+                                    )
+                                }
+                            }
                         }
                     }
                 }
@@ -424,6 +508,10 @@ private fun RoutingTabBar(
 @Composable
 internal fun RoutesTabContent(
     config: RoutingConfig,
+    appFilter: AppFilter,
+    appliedAppPolicy: AppliedAppPolicy?,
+    lockdownEnabled: Boolean,
+    routePlanner: RoutePlanner,
     isRefreshing: Boolean,
     listState: LazyListState,
     onSetBypassLan: (Boolean) -> Unit,
@@ -432,14 +520,18 @@ internal fun RoutesTabContent(
     onToggleSource: (String, Boolean) -> Unit,
     onDeleteSource: (String) -> Unit,
     modifier: Modifier = Modifier,
+    hasUnsavedChanges: Boolean = false,
+    extraBottomPadding: Dp = 0.dp,
 ) {
     val spacing = MaterialTheme.spacing
     LazyColumn(
         state = listState,
         modifier = modifier.fillMaxSize(),
         contentPadding = PaddingValues(
-            horizontal = spacing.large,
-            vertical = spacing.small,
+            start = spacing.large,
+            end = spacing.large,
+            top = spacing.small,
+            bottom = spacing.small + extraBottomPadding,
         ),
         verticalArrangement = Arrangement.spacedBy(spacing.medium),
     ) {
@@ -447,6 +539,18 @@ internal fun RoutesTabContent(
             BypassLanCard(
                 bypassLan = config.bypassLan,
                 onSetBypassLan = onSetBypassLan,
+                modifier = Modifier.animateItem(),
+            )
+        }
+
+        item(key = "route-checker", contentType = "route-checker") {
+            RouteCheckerCard(
+                config = config,
+                appFilter = appFilter,
+                appliedAppPolicy = appliedAppPolicy,
+                lockdownEnabled = lockdownEnabled,
+                routePlanner = routePlanner,
+                hasUnsavedChanges = hasUnsavedChanges,
                 modifier = Modifier.animateItem(),
             )
         }
@@ -509,13 +613,19 @@ internal fun DnsTabContent(
         customDns = config.customDns,
     ),
     directDnsDraft: DirectDnsDraftState = rememberDirectDnsDraftState(config),
+    extraBottomPadding: Dp = 0.dp,
 ) {
     val spacing = MaterialTheme.spacing
     Column(
         modifier = modifier
             .fillMaxSize()
             .verticalScroll(scrollState)
-            .padding(horizontal = spacing.large, vertical = spacing.small),
+            .padding(
+                start = spacing.large,
+                end = spacing.large,
+                top = spacing.small,
+                bottom = spacing.small + extraBottomPadding,
+            ),
         verticalArrangement = Arrangement.spacedBy(spacing.medium),
     ) {
         RemoteDnsCard(
@@ -545,13 +655,20 @@ internal fun AdvancedTabContent(
     onSetIpv6Mode: (Ipv6Mode) -> Unit,
     onSetMtu: (Int) -> Unit,
     modifier: Modifier = Modifier,
+    mtuDraft: MtuDraftState = rememberMtuDraftState(config.mtu),
+    extraBottomPadding: Dp = 0.dp,
 ) {
     val spacing = MaterialTheme.spacing
     Column(
         modifier = modifier
             .fillMaxSize()
             .verticalScroll(scrollState)
-            .padding(horizontal = spacing.large, vertical = spacing.small),
+            .padding(
+                start = spacing.large,
+                end = spacing.large,
+                top = spacing.small,
+                bottom = spacing.small + extraBottomPadding,
+            ),
         verticalArrangement = Arrangement.spacedBy(spacing.medium),
     ) {
         Ipv6Card(
@@ -561,6 +678,7 @@ internal fun AdvancedTabContent(
         MtuCard(
             mtu = config.mtu,
             onSetMtu = onSetMtu,
+            draft = mtuDraft,
         )
         Spacer(Modifier.height(spacing.large))
     }
@@ -695,27 +813,54 @@ internal fun EmptySourcesCard(
                 textAlign = TextAlign.Center,
             )
             Spacer(Modifier.height(spacing.small))
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(spacing.small),
-            ) {
-                Button(
-                    onClick = onAdd,
-                    modifier = Modifier.weight(1f),
+            val stackButtons = LocalDensity.current.fontScale >= EmptyActionsStackFontScale
+            if (stackButtons) {
+                Column(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalArrangement = Arrangement.spacedBy(spacing.small),
                 ) {
-                    Icon(
-                        painter = painterResource(R.drawable.ic_add),
-                        contentDescription = null,
-                        modifier = Modifier.size(EmptyActionIconSize),
-                    )
-                    Spacer(Modifier.width(spacing.xSmall))
-                    Text(stringResource(R.string.routing_sources_add_action))
+                    Button(
+                        onClick = onAdd,
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Icon(
+                            painter = painterResource(R.drawable.ic_add),
+                            contentDescription = null,
+                            modifier = Modifier.size(EmptyActionIconSize),
+                        )
+                        Spacer(Modifier.width(spacing.xSmall))
+                        Text(stringResource(R.string.routing_sources_add_action))
+                    }
+                    FilledTonalButton(
+                        onClick = onPresets,
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Text(stringResource(R.string.routing_presets_chip))
+                    }
                 }
-                FilledTonalButton(
-                    onClick = onPresets,
-                    modifier = Modifier.weight(1f),
+            } else {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(spacing.small),
                 ) {
-                    Text(stringResource(R.string.routing_presets_chip))
+                    Button(
+                        onClick = onAdd,
+                        modifier = Modifier.weight(1f),
+                    ) {
+                        Icon(
+                            painter = painterResource(R.drawable.ic_add),
+                            contentDescription = null,
+                            modifier = Modifier.size(EmptyActionIconSize),
+                        )
+                        Spacer(Modifier.width(spacing.xSmall))
+                        Text(stringResource(R.string.routing_sources_add_action))
+                    }
+                    FilledTonalButton(
+                        onClick = onPresets,
+                        modifier = Modifier.weight(1f),
+                    ) {
+                        Text(stringResource(R.string.routing_presets_chip))
+                    }
                 }
             }
         }
@@ -735,6 +880,9 @@ private const val RefreshSpinDurationMs = 1000
 private val TabBarInnerPadding = 4.dp
 private val TabPillHorizontalPadding = 14.dp
 private val TabPillVerticalPadding = 10.dp
+private val TabUnsavedDotSize = 6.dp
+private val TabUnsavedDotGap = 6.dp
+private const val EmptyActionsStackFontScale = 1.3f
 private val EmptyIconContainerSize = 44.dp
 private val EmptyIconSize = 22.dp
 private val EmptyActionIconSize = 18.dp

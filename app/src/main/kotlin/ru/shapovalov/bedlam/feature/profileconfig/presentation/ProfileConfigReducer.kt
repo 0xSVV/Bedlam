@@ -12,6 +12,7 @@ internal sealed interface Msg {
     data object DiscardRequested : Msg
     data object DiscardCancelled : Msg
     data object ChangesDiscarded : Msg
+    data object ChangesReset : Msg
     data class DraftUpdated(val config: HysteriaConfig) : Msg
     data class DraftNameUpdated(val name: String) : Msg
     data class NumericFieldValidityChanged(val field: String, val valid: Boolean) : Msg
@@ -57,6 +58,15 @@ internal object ProfileConfigReducer : Reducer<ProfileConfigStore.State, Msg> {
             saveError = null,
             pendingDiscardConfirmation = false,
             invalidNumericFields = emptySet(),
+        )
+
+        Msg.ChangesReset -> copy(
+            draft = original?.config,
+            draftName = original?.name,
+            saveError = null,
+            pendingDiscardConfirmation = false,
+            invalidNumericFields = emptySet(),
+            resetGeneration = resetGeneration + 1L,
         )
 
         is Msg.DraftUpdated -> copy(

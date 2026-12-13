@@ -10,6 +10,17 @@ import ru.shapovalov.bedlam.core.routing.domain.model.RoutePlan
 import ru.shapovalov.bedlam.core.routing.domain.model.RoutingConfig
 import ru.shapovalov.hysteria.api.DnsTransport
 import ru.shapovalov.hysteria.api.DnsUpstream
+import ru.shapovalov.hysteria.api.TunConfig
+
+data class DetailedRoutePlan(
+    val plan: RoutePlan,
+    val tunPrefixV4: Cidr.V4,
+    val tunPrefixV6: Cidr.V6,
+    val resolverRoutesV4: List<Cidr.V4>,
+    val resolverRoutesV6: List<Cidr.V6>,
+    val acceptedSourceIds: Set<String>,
+    val droppedOverBudgetSourceIds: Set<String>,
+)
 
 class RoutePlanner(
     private val supportsExcludeRoute: Boolean,
@@ -25,7 +36,13 @@ class RoutePlanner(
         config: RoutingConfig,
         appFilter: AppFilter,
         directSystemDnsServers: List<String> = emptyList(),
-    ): RoutePlan {
+    ): RoutePlan = planDetailed(config, appFilter, directSystemDnsServers).plan
+
+    fun planDetailed(
+        config: RoutingConfig,
+        appFilter: AppFilter,
+        directSystemDnsServers: List<String> = emptyList(),
+    ): DetailedRoutePlan {
         val directDns = DirectDnsPlanner.plan(config, directSystemDnsServers)
         val ipv6Enabled = config.ipv6Mode == Ipv6Mode.Enabled
         val baseV4 = listOf(IPV4_DEFAULT)
@@ -78,7 +95,10 @@ class RoutePlanner(
             }
             .sortedBy { it.cidrs.size }
 
-        return if (supportsExcludeRoute) {
+        val acceptedSourceIds = linkedSetOf<String>()
+        val droppedOverBudgetSourceIds = linkedSetOf<String>()
+
+        val plan = if (supportsExcludeRoute) {
             val fixedClaimed = baseV4.size + baseV6.size + resolverRoutesV4.size + resolverRoutesV6.size
             var excludedV4 = CidrMath.PrefixSet.EMPTY_V4
                 .addAll(systemExclusionsV4)
@@ -102,8 +122,10 @@ class RoutePlanner(
                         "Source dropped (over budget): ${resolved.source.label()} " +
                             "(would require $projectedTotal routes, limit $maxTotalRoutes)",
                     )
+                    droppedOverBudgetSourceIds += resolved.source.id
                     continue
                 }
+                acceptedSourceIds += resolved.source.id
                 excludedV4 = candidateV4
                 excludedV6 = candidateV6
             }
@@ -150,8 +172,10 @@ class RoutePlanner(
                         "Source dropped (post-subtraction over budget): ${resolved.source.label()} " +
                             "(would produce $projectedTotal routes, limit $maxTotalRoutes)",
                     )
+                    droppedOverBudgetSourceIds += resolved.source.id
                     continue
                 }
+                acceptedSourceIds += resolved.source.id
                 claimedV4 = candidateV4
                 claimedV6 = candidateV6
             }
@@ -170,6 +194,16 @@ class RoutePlanner(
                 mtu = RoutingConfig.resolveMtu(config.mtu),
             )
         }
+
+        return DetailedRoutePlan(
+            plan = plan,
+            tunPrefixV4 = tunPrefixV4,
+            tunPrefixV6 = tunPrefixV6,
+            resolverRoutesV4 = resolverRoutesV4,
+            resolverRoutesV6 = resolverRoutesV6,
+            acceptedSourceIds = acceptedSourceIds,
+            droppedOverBudgetSourceIds = droppedOverBudgetSourceIds,
+        )
     }
 
     private fun resolveDnsUpstream(
@@ -261,5 +295,19 @@ class RoutePlanner(
 
         val IPV4_DEFAULT: Cidr.V4 = Cidr.parseV4("0.0.0.0/0")
         val IPV6_DEFAULT: Cidr.V6 = Cidr.parseV6("::/0")
+
+        fun offlineDefault(
+            supportsExcludeRoute: Boolean = true,
+            maxTotalRoutes: Int = DEFAULT_MAX_TOTAL_ROUTES,
+            systemDnsServers: () -> List<String> = { emptyList() },
+        ): RoutePlanner = RoutePlanner(
+            supportsExcludeRoute = supportsExcludeRoute,
+            tunPrefixV4 = Cidr.parseV4(TunConfig.IPV4_CIDR),
+            tunPrefixV6 = Cidr.parseV6(TunConfig.IPV6_CIDR),
+            resolverV4 = TunConfig.IPV4_DNS_ADDRESS,
+            resolverV6 = TunConfig.IPV6_DNS_ADDRESS,
+            maxTotalRoutes = maxTotalRoutes,
+            systemDnsServers = systemDnsServers,
+        )
     }
 }

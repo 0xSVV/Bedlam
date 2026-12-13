@@ -24,9 +24,11 @@ import ru.shapovalov.bedlam.core.profile.domain.usecase.SetActiveProfileUseCase
 import ru.shapovalov.bedlam.core.routing.domain.usecase.AddPresetUseCase
 import ru.shapovalov.bedlam.core.routing.domain.usecase.AddRouteSourceUseCase
 import ru.shapovalov.bedlam.core.routing.domain.usecase.RefreshRouteSourcesUseCase
+import ru.shapovalov.bedlam.core.routing.engine.RoutePlanner
 import ru.shapovalov.bedlam.core.vpn.ReconcileConnectionStateUseCase
 import ru.shapovalov.bedlam.core.vpn.VpnRuntimeStateRepository
 import ru.shapovalov.bedlam.core.vpn.VpnServiceLauncher
+import ru.shapovalov.bedlam.core.vpn.VpnSessionCoordinator
 import ru.shapovalov.bedlam.feature.appselection.presentation.AppSelectionComponentFactory
 import ru.shapovalov.bedlam.feature.appselection.presentation.AppSelectionStoreFactory
 import ru.shapovalov.bedlam.feature.dashboard.presentation.DashboardBootstrapper
@@ -69,6 +71,7 @@ class TestGraph(
     val power = FakePowerReliabilityRepository()
     val tile = FakeQuickSettingsTileRepository()
     val sessionInfo = FakeSessionInfoRepository()
+    val vpnCoordinator = VpnSessionCoordinator()
     val updates = FakeUpdateRepository()
     val installer = FakeUpdateInstaller()
 
@@ -91,10 +94,13 @@ class TestGraph(
         RoutingStoreFactory(
             storeFactory,
             routing,
+            appFilter,
+            vpnCoordinator,
             addSource,
             AddPresetUseCase(addSource),
             RefreshRouteSourcesUseCase(routing, resolver),
-        )
+        ),
+        RoutePlanner.offlineDefault(),
     )
 
     val settingsFactory = SettingsComponentFactory(
@@ -118,6 +124,7 @@ class TestGraph(
             client,
             ObserveActiveProfileUseCase(profiles),
             ObserveAppFilterUseCase(appFilter),
+            vpnCoordinator,
         )
     )
 

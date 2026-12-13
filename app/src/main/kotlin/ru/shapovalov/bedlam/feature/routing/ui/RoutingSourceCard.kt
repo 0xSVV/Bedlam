@@ -44,6 +44,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
@@ -85,6 +86,7 @@ internal fun SwipeableSourceCard(
     val latestOnDelete by rememberUpdatedState(onDelete)
 
     var armed by remember { mutableStateOf(true) }
+    var latchedSwipeEnabled by remember { mutableStateOf(resolved.source.enabled) }
 
     @Suppress("DEPRECATION")
     val state = rememberSwipeToDismissBoxState(
@@ -115,10 +117,18 @@ internal fun SwipeableSourceCard(
 
     LaunchedEffect(state) {
         snapshotFlow { runCatching { state.requireOffset() }.getOrNull() ?: 0f }
-            .collect { offset -> if (offset == 0f) armed = true }
+            .collect { offset ->
+                if (offset == 0f) {
+                    armed = true
+                    latchedSwipeEnabled = latestResolved.source.enabled
+                }
+            }
+    }
+    LaunchedEffect(resolved.source.enabled) {
+        if (armed) latchedSwipeEnabled = resolved.source.enabled
     }
 
-    var expanded by remember { mutableStateOf(false) }
+    var expanded by rememberSaveable(resolved.source.id) { mutableStateOf(false) }
 
     Surface(
         modifier = modifier.fillMaxWidth(),
@@ -130,7 +140,7 @@ internal fun SwipeableSourceCard(
             backgroundContent = {
                 SwipeBackground(
                     state.dismissDirection,
-                    resolved.source.enabled
+                    latchedSwipeEnabled,
                 )
             },
             gesturesEnabled = !expanded,
@@ -211,14 +221,25 @@ internal fun SourceRowContent(
     val spacing = MaterialTheme.spacing
     var actionsExpanded by remember { mutableStateOf(false) }
     val dimmed = !resolved.source.enabled
+    val canExpand = resolved.source !is DirectRouteSource.Domain || resolved.lastError != null
+    val effectiveExpanded = expanded && canExpand
     val toggleActionLabel = stringResource(
         if (dimmed) R.string.routing_swipe_enable else R.string.routing_swipe_disable
     )
     val deleteActionLabel = stringResource(R.string.routing_sources_delete_cd)
     val disabledStateText = stringResource(R.string.routing_source_state_disabled)
+    val expandStateText = stringResource(
+        if (effectiveExpanded) R.string.routing_state_expanded else R.string.routing_state_collapsed
+    )
+    val rowStateDescription = when {
+        dimmed && canExpand -> "$disabledStateText, $expandStateText"
+        dimmed -> disabledStateText
+        canExpand -> expandStateText
+        else -> null
+    }
     val baseColor = MaterialTheme.colorScheme.surfaceContainerLow
     val chevronRotation = animateFloatAsState(
-        targetValue = if (expanded) 180f else 0f,
+        targetValue = if (effectiveExpanded) 180f else 0f,
         animationSpec = tween(220),
         label = "chevron-rotation",
     )
@@ -238,7 +259,13 @@ internal fun SourceRowContent(
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .clickable(role = Role.Button, onClick = onToggleExpanded)
+                .then(
+                    if (canExpand) {
+                        Modifier.clickable(role = Role.Button, onClick = onToggleExpanded)
+                    } else {
+                        Modifier
+                    }
+                )
                 .semantics {
                     customActions = listOf(
                         CustomAccessibilityAction(toggleActionLabel) {
@@ -250,9 +277,14 @@ internal fun SourceRowContent(
                             true
                         },
                     )
-                    if (dimmed) stateDescription = disabledStateText
+                    if (rowStateDescription != null) stateDescription = rowStateDescription
                 }
-                .padding(horizontal = spacing.large, vertical = spacing.medium),
+                .padding(
+                    start = spacing.large,
+                    end = if (canExpand) spacing.medium else spacing.xSmall,
+                    top = spacing.medium,
+                    bottom = spacing.medium,
+                ),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Box(
@@ -262,21 +294,19 @@ internal fun SourceRowContent(
                     .background(indicatorColor),
             )
             Spacer(Modifier.width(spacing.medium))
-            Column(modifier = Modifier.weight(1f)) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    KindChip(resolved.source)
-                    Spacer(Modifier.width(spacing.small))
-                    Text(
-                        text = resolved.source.label(),
-                        style = MaterialTheme.typography.titleMedium.copy(fontFamily = FontFamily.Monospace),
-                        color = if (dimmed) MaterialTheme.colorScheme.onSurfaceVariant
-                        else MaterialTheme.colorScheme.onSurface,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                }
+            Column(
+                modifier = Modifier.weight(1f),
+                verticalArrangement = Arrangement.spacedBy(spacing.xSmall),
+            ) {
+                Text(
+                    text = resolved.source.label(),
+                    style = MaterialTheme.typography.titleMedium.copy(fontFamily = FontFamily.Monospace),
+                    color = if (dimmed) MaterialTheme.colorScheme.onSurfaceVariant
+                    else MaterialTheme.colorScheme.onSurface,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                )
                 if (resolved.source.comment.isNotBlank()) {
-                    Spacer(Modifier.height(spacing.xSmall))
                     Text(
                         text = resolved.source.comment,
                         style = MaterialTheme.typography.bodySmall,
@@ -285,15 +315,20 @@ internal fun SourceRowContent(
                         overflow = TextOverflow.Ellipsis,
                     )
                 }
-                Spacer(Modifier.height(spacing.xSmall))
-                Text(
-                    text = resolutionSummary(resolved, isRefreshing),
-                    style = MaterialTheme.typography.labelSmall,
-                    color = if (resolved.lastError != null) MaterialTheme.colorScheme.error
-                    else MaterialTheme.colorScheme.onSurfaceVariant,
-                )
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(spacing.small),
+                ) {
+                    KindChip(resolved.source)
+                    Text(
+                        text = resolutionSummary(resolved, isRefreshing),
+                        style = MaterialTheme.typography.labelSmall,
+                        color = if (resolved.lastError != null) MaterialTheme.colorScheme.error
+                        else MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.weight(1f),
+                    )
+                }
             }
-            Spacer(Modifier.width(spacing.small))
             Box {
                 IconButton(onClick = { actionsExpanded = true }) {
                     Icon(painterResource(R.drawable.ic_more_vert), stringResource(R.string.routing_source_actions))
@@ -315,18 +350,20 @@ internal fun SourceRowContent(
                     )
                 }
             }
-            Icon(
-                painter = painterResource(R.drawable.ic_keyboard_arrow_down),
-                contentDescription = stringResource(
-                    if (expanded) R.string.routing_source_details_collapse_cd
-                    else R.string.routing_source_details_expand_cd
-                ),
-                tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.graphicsLayer { rotationZ = chevronRotation.value },
-            )
+            if (canExpand) {
+                Icon(
+                    painter = painterResource(R.drawable.ic_keyboard_arrow_down),
+                    contentDescription = stringResource(
+                        if (effectiveExpanded) R.string.routing_source_details_collapse_cd
+                        else R.string.routing_source_details_expand_cd
+                    ),
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.graphicsLayer { rotationZ = chevronRotation.value },
+                )
+            }
         }
         AnimatedVisibility(
-            visible = expanded,
+            visible = effectiveExpanded,
             enter = expandVertically(animationSpec = tween(220)) + fadeIn(animationSpec = tween(220)),
             exit = shrinkVertically(animationSpec = tween(180)) + fadeOut(animationSpec = tween(180)),
         ) {
@@ -393,7 +430,7 @@ private fun SourceDetails(resolved: ResolvedSource) {
             Column(verticalArrangement = Arrangement.spacedBy(spacing.xSmall)) {
                 val networksLabel = stringResource(R.string.routing_source_details_networks_header)
                 LazyColumn(
-                    modifier = Modifier.fillMaxWidth().heightIn(max = 320.dp)
+                    modifier = Modifier.fillMaxWidth().heightIn(max = 200.dp)
                         .semantics { contentDescription = networksLabel },
                     verticalArrangement = Arrangement.spacedBy(spacing.xSmall),
                 ) {

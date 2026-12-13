@@ -1,6 +1,7 @@
 package ru.shapovalov.bedlam.core.vpn
 
 import android.util.Log
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.StateFlow
@@ -16,6 +17,31 @@ import ru.shapovalov.hysteria.ConnectionState
 import ru.shapovalov.hysteria.api.HysteriaClient
 import ru.shapovalov.hysteria.isActiveTunnel
 import java.util.UUID
+
+sealed interface ProfileSwitchResult {
+    /** Tunnel started with the target profile (or no tunnel was active). */
+    data object Switched : ProfileSwitchResult
+
+    /** A newer stop request or disconnect superseded this switch attempt. */
+    data object Superseded : ProfileSwitchResult
+
+    /**
+     * Switch did not complete. [previousTunnelStillActive] is true only when the previous
+     * tunnel was never stopped (e.g., missing VPN consent or stop timeout while still active).
+     */
+    data class Failed(
+        val reason: Reason,
+        val previousTunnelStillActive: Boolean,
+    ) : ProfileSwitchResult {
+        enum class Reason {
+            ConsentRequired,
+            StopTimeout,
+            MissingTarget,
+            StartFailed,
+            StartTimeout,
+        }
+    }
+}
 
 class ReconnectProfileUseCase internal constructor(
     private val clientState: StateFlow<ConnectionState>,
@@ -57,23 +83,75 @@ class ReconnectProfileUseCase internal constructor(
         }
     }
 
-    suspend fun switchTo(profileId: String) {
+    suspend fun switchTo(profileId: String): ProfileSwitchResult =
         withContext(NonCancellable) {
-            if (clientState.value.isActiveTunnel && restartWith(profileId)) awaitTunnelStarting()
+            if (!clientState.value.isActiveTunnel) {
+                return@withContext ProfileSwitchResult.Switched
+            }
+            when (val restart = restartWith(profileId)) {
+                is RestartOutcome.Started -> awaitTunnelStarting(restart.stopRequestId)
+                RestartOutcome.Superseded -> ProfileSwitchResult.Superseded
+                is RestartOutcome.Failed -> ProfileSwitchResult.Failed(
+                    reason = restart.reason,
+                    previousTunnelStillActive = restart.previousTunnelStillActive,
+                )
+            }
         }
+
+    private sealed interface RestartOutcome {
+        data class Started(val stopRequestId: String) : RestartOutcome
+        data object Superseded : RestartOutcome
+        data class Failed(
+            val reason: ProfileSwitchResult.Failed.Reason,
+            val previousTunnelStillActive: Boolean,
+        ) : RestartOutcome
     }
 
-    private suspend fun awaitTunnelStarting() {
-        withTimeoutOrNull(START_TIMEOUT_MS) {
-            combine(clientState, runtimeState) { state, runtime -> state.effectiveWith(runtime) }
-                .first { it !is ConnectionState.Disconnected }
+    private suspend fun awaitTunnelStarting(stopRequestId: String): ProfileSwitchResult {
+        val observed = withTimeoutOrNull(START_TIMEOUT_MS) {
+            combine(clientState, runtimeState) { state, runtime ->
+                val superseded = runtime.status == VpnRuntimeStatus.Stopped &&
+                    runtime.stopRequestId != null &&
+                    runtime.stopRequestId != stopRequestId
+                if (superseded) {
+                    ProfileSwitchResult.Superseded
+                } else {
+                    when (state.effectiveWith(runtime)) {
+                        is ConnectionState.Disconnected -> null
+                        is ConnectionState.Error -> ProfileSwitchResult.Failed(
+                            reason = ProfileSwitchResult.Failed.Reason.StartFailed,
+                            previousTunnelStillActive = false,
+                        )
+                        else -> ProfileSwitchResult.Switched
+                    }
+                }
+            }.filterNotNull().first()
         }
+        return observed ?: ProfileSwitchResult.Failed(
+            reason = ProfileSwitchResult.Failed.Reason.StartTimeout,
+            previousTunnelStillActive = false,
+        )
     }
 
-    private suspend fun restartWith(profileId: String): Boolean {
-        if (consentRequired()) return false
+    private suspend fun restartWith(profileId: String): RestartOutcome {
+        if (consentRequired()) {
+            return RestartOutcome.Failed(
+                reason = ProfileSwitchResult.Failed.Reason.ConsentRequired,
+                previousTunnelStillActive = clientState.value.isActiveTunnel,
+            )
+        }
         val stopRequestId = UUID.randomUUID().toString()
-        stopTunnel(stopRequestId)
+        try {
+            stopTunnel(stopRequestId)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Log.w(TAG, "Failed to request tunnel stop", e)
+            return RestartOutcome.Failed(
+                reason = ProfileSwitchResult.Failed.Reason.StartFailed,
+                previousTunnelStillActive = clientState.value.isActiveTunnel,
+            )
+        }
         val stopped = withTimeoutOrNull(STOP_TIMEOUT_MS) {
             combine(clientState, runtimeState) { state, runtime ->
                 runtime.takeIf {
@@ -83,15 +161,39 @@ class ReconnectProfileUseCase internal constructor(
         }
         if (stopped == null) {
             Log.w(TAG, "Tunnel did not stop within $STOP_TIMEOUT_MS ms, not restarting")
-            return false
+            return RestartOutcome.Failed(
+                reason = ProfileSwitchResult.Failed.Reason.StopTimeout,
+                previousTunnelStillActive = clientState.value.isActiveTunnel,
+            )
         }
         if (stopped.stopRequestId != stopRequestId) {
             Log.i(TAG, "Another stop request followed the reconnect, not restarting")
-            return false
+            return RestartOutcome.Superseded
         }
-        val profile = loadProfile(profileId) ?: return false
-        startTunnel(profile)
-        return true
+        val profile = try {
+            loadProfile(profileId)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Log.w(TAG, "Failed to load target profile $profileId", e)
+            null
+        } ?: return RestartOutcome.Failed(
+            reason = ProfileSwitchResult.Failed.Reason.MissingTarget,
+            previousTunnelStillActive = false,
+        )
+
+        return try {
+            startTunnel(profile)
+            RestartOutcome.Started(stopRequestId)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Log.w(TAG, "Failed to start target profile $profileId after stopping previous tunnel", e)
+            RestartOutcome.Failed(
+                reason = ProfileSwitchResult.Failed.Reason.StartFailed,
+                previousTunnelStillActive = false,
+            )
+        }
     }
 
     private companion object {

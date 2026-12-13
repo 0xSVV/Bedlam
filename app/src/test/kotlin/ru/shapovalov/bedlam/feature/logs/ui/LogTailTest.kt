@@ -6,14 +6,57 @@ import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
+import ru.shapovalov.hysteria.api.HysteriaClient.LogEntry
+import ru.shapovalov.hysteria.api.HysteriaClient.LogLevel
+import java.time.LocalDate
+import java.time.ZoneOffset
 
 class LogTailTest {
 
     @Test
-    fun `the tail index counts the dropped lines notice`() {
+    fun `the tail index counts the dropped lines notice and extra headers`() {
         assertEquals(-1, logTailIndex(lineCount = 0, droppedCount = 0L))
         assertEquals(2, logTailIndex(lineCount = 3, droppedCount = 0L))
         assertEquals(3, logTailIndex(lineCount = 3, droppedCount = 12L))
+        assertEquals(5, logTailIndex(lineCount = 3, droppedCount = 12L, extraItems = 2))
+    }
+
+    @Test
+    fun `buildLogListItems omits day headers when all entries fall on one day`() {
+        val day1Start = LocalDate.of(2026, 6, 1).atTime(10, 0).toInstant(ZoneOffset.UTC).toEpochMilli()
+        val entries = listOf(
+            LogEntry(LogLevel.INFO, "vpn", "a", day1Start, seq = 1L),
+            LogEntry(LogLevel.INFO, "vpn", "b", day1Start + 60_000L, seq = 2L),
+        )
+
+        val (items, headers) = buildLogListItems(entries, zone = ZoneOffset.UTC)
+
+        assertEquals(0, headers)
+        assertEquals(2, items.size)
+        assertTrue(items.all { it is LogListItem.Entry })
+    }
+
+    @Test
+    fun `buildLogListItems inserts day headers when entries span multiple days`() {
+        val day1 = LocalDate.of(2026, 6, 1).atTime(23, 59).toInstant(ZoneOffset.UTC).toEpochMilli()
+        val day2 = LocalDate.of(2026, 6, 2).atTime(0, 1).toInstant(ZoneOffset.UTC).toEpochMilli()
+        val entries = listOf(
+            LogEntry(LogLevel.INFO, "vpn", "late", day1, seq = 1L),
+            LogEntry(LogLevel.INFO, "vpn", "early", day2, seq = 2L),
+        )
+
+        val (items, headers) = buildLogListItems(entries, zone = ZoneOffset.UTC)
+
+        assertEquals(2, headers)
+        assertEquals(
+            listOf(
+                LogListItem.DayHeader(LocalDate.of(2026, 6, 1), keySeq = 1L),
+                LogListItem.Entry(entries[0]),
+                LogListItem.DayHeader(LocalDate.of(2026, 6, 2), keySeq = 2L),
+                LogListItem.Entry(entries[1]),
+            ),
+            items,
+        )
     }
 
     @Test

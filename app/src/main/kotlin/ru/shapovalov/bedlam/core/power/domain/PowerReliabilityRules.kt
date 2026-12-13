@@ -6,7 +6,34 @@ import ru.shapovalov.bedlam.core.power.domain.model.PowerRiskLevel
 import ru.shapovalov.bedlam.core.power.domain.model.PowerVendor
 import ru.shapovalov.bedlam.core.power.domain.model.StandbyBucket
 
+enum class ReliabilityIssue {
+    BackgroundRestricted,
+    BatteryOptimization,
+    VendorPolicy,
+    NotificationsDisabled,
+}
+
 object PowerReliabilityRules {
+
+    fun outstandingIssues(
+        snapshot: PowerReliabilitySnapshot,
+        confirmedFingerprint: String?,
+    ): List<ReliabilityIssue> = buildList {
+        if (snapshot.backgroundRestricted || snapshot.standbyBucket == StandbyBucket.Restricted) {
+            add(ReliabilityIssue.BackgroundRestricted)
+        }
+        if (!snapshot.batteryUnrestricted) {
+            add(ReliabilityIssue.BatteryOptimization)
+        }
+        val vendorNeedsReview = snapshot.vendor.needsManualBackgroundAccess &&
+            confirmedFingerprint != snapshot.buildFingerprint
+        if (vendorNeedsReview) {
+            add(ReliabilityIssue.VendorPolicy)
+        }
+        if (!snapshot.notificationsAllowed) {
+            add(ReliabilityIssue.NotificationsDisabled)
+        }
+    }
 
     fun riskLevel(
         vendor: PowerVendor,

@@ -12,6 +12,7 @@ import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -19,6 +20,7 @@ import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonGroupDefaults
@@ -40,13 +42,14 @@ import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.res.painterResource
@@ -54,6 +57,7 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextOverflow
@@ -186,14 +190,83 @@ internal fun MtuCard(
     mtu: Int,
     onSetMtu: (Int) -> Unit,
     modifier: Modifier = Modifier,
+    draft: MtuDraftState = rememberMtuDraftState(mtu),
 ) {
     Surface(
         modifier = modifier.fillMaxWidth(),
         shape = RoutingCardShape,
         color = MaterialTheme.colorScheme.surfaceContainerLow,
     ) {
-        MtuEditor(mtu = mtu, onChange = onSetMtu)
+        MtuEditor(mtu = mtu, draft = draft, onChange = onSetMtu)
     }
+}
+
+internal class MtuDraftState(
+    initialCustomSelected: Boolean,
+    initialText: String,
+    initialPersistedMtu: Int,
+) {
+    var persistedMtu by mutableIntStateOf(initialPersistedMtu)
+        private set
+    var customSelected by mutableStateOf(initialCustomSelected)
+    var text by mutableStateOf(initialText)
+
+    val isCustomPersisted: Boolean
+        get() = persistedMtu != RoutingConfig.AUTO_MTU && persistedMtu !in MtuPresets
+
+    val persistedText: String
+        get() = if (persistedMtu == RoutingConfig.AUTO_MTU) "" else persistedMtu.toString()
+
+    val isDirty: Boolean
+        get() = customSelected && (!isCustomPersisted || text.trim() != persistedText)
+
+    fun syncPersisted(mtu: Int) {
+        if (mtu == persistedMtu) return
+        val wasDirty = isDirty
+        val matchesDraft = text.trim().toIntOrNull() == mtu
+        persistedMtu = mtu
+        if (!wasDirty || matchesDraft) {
+            customSelected = isCustomPersisted
+            text = persistedText
+        }
+    }
+
+    fun selectPreset(preset: Int) {
+        customSelected = false
+        text = if (preset == RoutingConfig.AUTO_MTU) "" else preset.toString()
+    }
+
+    fun reset() {
+        customSelected = isCustomPersisted
+        text = persistedText
+    }
+}
+
+@Composable
+internal fun rememberMtuDraftState(mtu: Int): MtuDraftState {
+    val state = rememberSaveable(
+        saver = androidx.compose.runtime.saveable.listSaver(
+            save = { listOf(it.customSelected, it.text, it.persistedMtu) },
+            restore = { saved ->
+                MtuDraftState(
+                    initialCustomSelected = saved[0] as Boolean,
+                    initialText = saved[1] as String,
+                    initialPersistedMtu = saved[2] as Int,
+                )
+            },
+        ),
+    ) {
+        val isCustom = mtu != RoutingConfig.AUTO_MTU && mtu !in MtuPresets
+        MtuDraftState(
+            initialCustomSelected = isCustom,
+            initialText = if (mtu == RoutingConfig.AUTO_MTU) "" else mtu.toString(),
+            initialPersistedMtu = mtu,
+        )
+    }
+    SideEffect {
+        state.syncPersisted(mtu)
+    }
+    return state
 }
 
 @Composable
@@ -224,12 +297,26 @@ internal fun RemoteDnsCard(
         ).isUsingRemoteDnsFallback
     }
     val focus = LocalFocusManager.current
+    var serversTouched by rememberSaveable(draft.baselineMode) { mutableStateOf(false) }
 
     RoutingCard(modifier) {
         CardHeader(
             title = stringResource(R.string.routing_remote_dns_title),
             subtitle = stringResource(R.string.routing_remote_dns_subtitle),
         )
+        AnimatedVisibility(visible = changed) {
+            Text(
+                text = dnsStagedStatusText(
+                    baselineMode = draft.baselineMode,
+                    baselineTransport = draft.baselineTransport,
+                    currentMode = mode,
+                    currentTransport = effectiveTransport,
+                ),
+                style = MaterialTheme.typography.labelMedium,
+                color = MaterialTheme.colorScheme.primary,
+                modifier = Modifier.padding(horizontal = spacing.large, vertical = spacing.xSmall),
+            )
+        }
         DropdownRow(
             title = stringResource(R.string.routing_dns_provider_title),
             value = mode.shortLabel(),
@@ -246,14 +333,8 @@ internal fun RemoteDnsCard(
             renderLabel = { it.label() },
             onPick = { picked ->
                 val nextTransport = DnsPresets.effectiveTransport(picked, draft.transport)
-                if (picked != DnsMode.Custom) {
-                    focus.clearFocus()
-                    draft.commit(picked, nextTransport, customDns)
-                    onSave(picked, nextTransport, customDns)
-                } else {
-                    draft.mode = picked
-                    draft.transport = nextTransport
-                }
+                draft.mode = picked
+                draft.transport = nextTransport
             },
         )
         DropdownRow(
@@ -268,13 +349,7 @@ internal fun RemoteDnsCard(
             options = transportOptions,
             renderLabel = { it.label() },
             onPick = { pickedTransport ->
-                if (mode != DnsMode.Custom) {
-                    focus.clearFocus()
-                    draft.commit(mode, pickedTransport, customDns)
-                    onSave(mode, pickedTransport, customDns)
-                } else {
-                    draft.transport = pickedTransport
-                }
+                draft.transport = pickedTransport
             },
         )
         AnimatedVisibility(visible = mode == DnsMode.Custom) {
@@ -289,25 +364,23 @@ internal fun RemoteDnsCard(
                         color = extendedColors.statusWarning,
                     )
                 }
-                val showErrors = changed || validation !is RemoteDnsValidation.Valid
-                val serverError = if (showErrors) {
-                    when (validation) {
-                        RemoteDnsValidation.EmptyServers ->
-                            stringResource(R.string.routing_direct_dns_error_empty)
+                val serverError = when (validation) {
+                    RemoteDnsValidation.EmptyServers ->
+                        if (serversTouched) stringResource(R.string.routing_direct_dns_error_empty) else null
 
-                        is RemoteDnsValidation.InvalidServer ->
-                            stringResource(R.string.routing_direct_dns_error_server, validation.raw)
+                    is RemoteDnsValidation.InvalidServer ->
+                        stringResource(R.string.routing_direct_dns_error_server, validation.raw)
 
-                        is RemoteDnsValidation.Valid -> null
-                    }
-                } else {
-                    null
+                    is RemoteDnsValidation.Valid -> null
                 }
 
                 @Suppress("DEPRECATION")
                 OutlinedTextField(
                     value = servers,
-                    onValueChange = { draft.servers = it },
+                    onValueChange = {
+                        serversTouched = true
+                        draft.servers = it
+                    },
                     shape = MaterialTheme.shapes.medium,
                     label = { Text(stringResource(R.string.routing_dns_custom_label)) },
                     placeholder = { Text(effectiveTransport.placeholder()) },
@@ -321,34 +394,50 @@ internal fun RemoteDnsCard(
                     minLines = 1,
                     maxLines = 4,
                 )
-
-                AnimatedVisibility(visible = changed) {
-                    val validServers = (validation as? RemoteDnsValidation.Valid)?.servers
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Button(
-                            enabled = validServers != null,
-                            onClick = {
-                                val valid = validServers ?: return@Button
-                                focus.clearFocus()
-                                draft.commit(mode, effectiveTransport, valid)
-                                onSave(mode, effectiveTransport, valid)
-                            },
-                        ) {
-                            Text(stringResource(R.string.action_save))
+            }
+        }
+        AnimatedVisibility(visible = changed) {
+            val validServers = (validation as? RemoteDnsValidation.Valid)?.servers
+            val canSave = mode != DnsMode.Custom || validServers != null
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = spacing.large, vertical = spacing.small),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Button(
+                    enabled = canSave,
+                    onClick = {
+                        focus.clearFocus()
+                        if (mode == DnsMode.Custom) {
+                            val valid = validServers ?: return@Button
+                            draft.markPendingSave(
+                                canonicalMode = mode,
+                                canonicalTransport = effectiveTransport,
+                                canonicalServers = RemoteDnsDraftState.formatServers(valid),
+                            )
+                            onSave(mode, effectiveTransport, valid)
+                        } else {
+                            draft.markPendingSave(
+                                canonicalMode = mode,
+                                canonicalTransport = effectiveTransport,
+                                canonicalServers = RemoteDnsDraftState.formatServers(customDns),
+                            )
+                            onSave(mode, effectiveTransport, customDns)
                         }
-                        Spacer(Modifier.width(spacing.small))
-                        TextButton(
-                            onClick = {
-                                focus.clearFocus()
-                                draft.reset()
-                            },
-                        ) {
-                            Text(stringResource(R.string.action_cancel))
-                        }
-                    }
+                    },
+                ) {
+                    Text(stringResource(R.string.action_save))
+                }
+                Spacer(Modifier.width(spacing.small))
+                TextButton(
+                    onClick = {
+                        focus.clearFocus()
+                        serversTouched = false
+                        draft.reset()
+                    },
+                ) {
+                    Text(stringResource(R.string.action_cancel))
                 }
             }
         }
@@ -410,7 +499,9 @@ private fun <T> AdaptiveRadioGroup(
 
             if (fitsHorizontally) {
                 Row(
-                    modifier = Modifier.fillMaxWidth(),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .selectableGroup(),
                     horizontalArrangement = Arrangement.spacedBy(ButtonGroupDefaults.ConnectedSpaceBetween),
                 ) {
                     options.forEachIndexed { index, option ->
@@ -557,6 +648,7 @@ internal fun <T> DropdownRow(
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
+                    .heightIn(min = 48.dp)
                     .clickable(role = Role.DropdownList) { expanded = true }
                     .padding(horizontal = spacing.large, vertical = DropdownRowVerticalPadding),
                 verticalArrangement = Arrangement.spacedBy(spacing.xSmall),
@@ -599,6 +691,7 @@ internal fun <T> DropdownRow(
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
+                    .heightIn(min = 48.dp)
                     .clickable(role = Role.DropdownList) { expanded = true }
                     .padding(
                         start = spacing.large,
@@ -654,7 +747,11 @@ internal fun <T> DropdownRow(
                 }
             }
         }
-        Box(modifier = Modifier.align(Alignment.BottomEnd)) {
+        Box(
+            modifier = Modifier
+                .align(if (stackValue) Alignment.BottomStart else Alignment.BottomEnd)
+                .padding(horizontal = spacing.large),
+        ) {
             DropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
                 options.forEach { option ->
                     val isSelected = option == selected
@@ -692,28 +789,27 @@ internal fun <T> DropdownRow(
 @Composable
 private fun MtuEditor(
     mtu: Int,
+    draft: MtuDraftState,
     onChange: (Int) -> Unit,
 ) {
     val spacing = MaterialTheme.spacing
     val colorScheme = MaterialTheme.colorScheme
-    var text by remember { mutableStateOf(if (mtu == RoutingConfig.AUTO_MTU) "" else mtu.toString()) }
-    var focused by remember { mutableStateOf(false) }
+    val focus = LocalFocusManager.current
+    val customSelected = draft.customSelected
+    val text = draft.text
     val range = RoutingConfig.MIN_TUN_MTU..RoutingConfig.MAX_TUN_MTU
     val entered = remember(text) { text.trim().toIntOrNull() }
     val blank = remember(text) { text.isBlank() }
     val outOfRange = !blank && (entered == null || entered !in range)
+    val canApplyCustom = entered != null && entered in range && entered != mtu
+    val effectiveMtu = if (mtu == RoutingConfig.AUTO_MTU) RoutingConfig.AUTO_TUN_MTU else mtu
+    val showActions = draft.isDirty
 
-    // The store loads the saved config after first composition, and later
-    // writes echo back through Room; sync only while the user is not typing.
-    SideEffect(mtu, focused, outOfRange) {
-        if (!focused && !outOfRange &&
-            mtu != (text.trim().toIntOrNull() ?: RoutingConfig.AUTO_MTU)
-        ) {
-            text = if (mtu == RoutingConfig.AUTO_MTU) "" else mtu.toString()
-        }
+    fun applyCustomIfValid() {
+        val valid = entered?.takeIf { it in range && it != mtu } ?: return
+        focus.clearFocus()
+        onChange(valid)
     }
-
-    val showingAuto = !focused && blank
 
     Column(
         modifier = Modifier
@@ -732,15 +828,25 @@ private fun MtuEditor(
                 style = MaterialTheme.typography.bodySmall,
                 color = colorScheme.onSurfaceVariant,
             )
+            Text(
+                text = if (mtu == RoutingConfig.AUTO_MTU) {
+                    stringResource(R.string.routing_mtu_effective_auto, effectiveMtu)
+                } else {
+                    stringResource(R.string.routing_mtu_effective_custom, effectiveMtu)
+                },
+                style = MaterialTheme.typography.labelMedium.copy(fontFeatureSettings = "tnum"),
+                color = colorScheme.primary,
+            )
         }
         FlowRow(
             horizontalArrangement = Arrangement.spacedBy(spacing.small),
             verticalArrangement = Arrangement.spacedBy(spacing.xSmall),
         ) {
             FilterChip(
-                selected = mtu == RoutingConfig.AUTO_MTU && blank,
+                selected = !customSelected && mtu == RoutingConfig.AUTO_MTU,
                 onClick = {
-                    text = ""
+                    draft.selectPreset(RoutingConfig.AUTO_MTU)
+                    focus.clearFocus()
                     onChange(RoutingConfig.AUTO_MTU)
                 },
                 label = {
@@ -753,9 +859,10 @@ private fun MtuEditor(
             )
             MtuPresets.forEach { preset ->
                 FilterChip(
-                    selected = mtu == preset && entered == preset,
+                    selected = !customSelected && mtu == preset,
                     onClick = {
-                        text = preset.toString()
+                        draft.selectPreset(preset)
+                        focus.clearFocus()
                         onChange(preset)
                     },
                     label = {
@@ -767,52 +874,104 @@ private fun MtuEditor(
                     },
                 )
             }
-        }
-        @Suppress("DEPRECATION")
-        OutlinedTextField(
-            value = if (showingAuto) RoutingConfig.AUTO_TUN_MTU.toString() else text,
-            onValueChange = { input ->
-                text = input
-                val parsed = input.trim().toIntOrNull()
-                when {
-                    input.isBlank() -> onChange(RoutingConfig.AUTO_MTU)
-                    parsed == null || parsed !in range -> Unit
-                    else -> onChange(parsed)
-                }
-            },
-            shape = MaterialTheme.shapes.medium,
-            suffix = if (showingAuto) {
-                { Text(stringResource(R.string.routing_mtu_auto_suffix)) }
-            } else {
-                null
-            },
-            placeholder = {
-                Text(stringResource(R.string.routing_mtu_auto_placeholder, RoutingConfig.AUTO_TUN_MTU))
-            },
-            supportingText = if (outOfRange) {
-                {
+            FilterChip(
+                selected = customSelected,
+                onClick = {
+                    draft.customSelected = true
+                    if (draft.text.isBlank() && mtu != RoutingConfig.AUTO_MTU) {
+                        draft.text = mtu.toString()
+                    }
+                },
+                label = {
                     Text(
-                        text = stringResource(
-                            R.string.routing_mtu_range_error,
-                            RoutingConfig.MIN_TUN_MTU,
-                            RoutingConfig.MAX_TUN_MTU,
-                        ),
+                        text = stringResource(R.string.routing_dns_custom),
+                        maxLines = 1,
+                        softWrap = false,
                     )
+                },
+            )
+        }
+        AnimatedVisibility(visible = customSelected) {
+            Column(verticalArrangement = Arrangement.spacedBy(spacing.small)) {
+                @Suppress("DEPRECATION")
+                OutlinedTextField(
+                    value = text,
+                    onValueChange = { input -> draft.text = input },
+                    shape = MaterialTheme.shapes.medium,
+                    label = { Text(stringResource(R.string.routing_mtu_custom_field_label)) },
+                    placeholder = {
+                        Text(stringResource(R.string.routing_mtu_auto_placeholder, RoutingConfig.AUTO_TUN_MTU))
+                    },
+                    supportingText = if (outOfRange) {
+                        {
+                            Text(
+                                text = stringResource(
+                                    R.string.routing_mtu_range_error,
+                                    RoutingConfig.MIN_TUN_MTU,
+                                    RoutingConfig.MAX_TUN_MTU,
+                                ),
+                            )
+                        }
+                    } else {
+                        null
+                    },
+                    isError = outOfRange,
+                    keyboardOptions = KeyboardOptions(
+                        keyboardType = KeyboardType.Number,
+                        autoCorrectEnabled = false,
+                        imeAction = ImeAction.Done,
+                    ),
+                    keyboardActions = KeyboardActions(
+                        onDone = { applyCustomIfValid() },
+                    ),
+                    modifier = Modifier.fillMaxWidth(),
+                    singleLine = true,
+                )
+                AnimatedVisibility(visible = showActions) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Button(
+                            enabled = canApplyCustom,
+                            onClick = ::applyCustomIfValid,
+                        ) {
+                            Text(stringResource(R.string.action_apply))
+                        }
+                        Spacer(Modifier.width(spacing.small))
+                        TextButton(
+                            onClick = {
+                                focus.clearFocus()
+                                draft.reset()
+                            },
+                        ) {
+                            Text(stringResource(R.string.action_cancel))
+                        }
+                    }
                 }
-            } else {
-                null
-            },
-            isError = outOfRange,
-            keyboardOptions = KeyboardOptions(
-                keyboardType = KeyboardType.Number,
-                autoCorrectEnabled = false,
-            ),
-            modifier = Modifier
-                .fillMaxWidth()
-                .onFocusChanged { focused = it.isFocused },
-            singleLine = true,
-        )
+            }
+        }
     }
+}
+
+@Composable
+internal fun dnsStagedStatusText(
+    baselineMode: DnsMode,
+    baselineTransport: DnsTransport,
+    currentMode: DnsMode,
+    currentTransport: DnsTransport,
+): String = when {
+    baselineMode != currentMode -> stringResource(
+        R.string.routing_dns_staged_status,
+        baselineMode.shortLabel(),
+        currentMode.shortLabel(),
+    )
+    baselineTransport != currentTransport -> stringResource(
+        R.string.routing_dns_staged_transport,
+        baselineTransport.label(),
+        currentTransport.label(),
+    )
+    else -> stringResource(R.string.routing_dns_staged_unsaved)
 }
 
 @Composable

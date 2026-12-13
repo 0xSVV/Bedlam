@@ -23,6 +23,7 @@ class ProfileConfigComponent(
     fun onCancelEdit() = store.accept(ProfileConfigStore.Intent.LeaveEditMode)
     fun onKeepEditing() = store.accept(ProfileConfigStore.Intent.CancelDiscard)
     fun onDiscardChanges() = store.accept(ProfileConfigStore.Intent.DiscardChanges)
+    fun onResetChanges() = store.accept(ProfileConfigStore.Intent.ResetChanges)
     fun onDraftChanged(config: HysteriaConfig) =
         store.accept(ProfileConfigStore.Intent.UpdateDraft(config))
 

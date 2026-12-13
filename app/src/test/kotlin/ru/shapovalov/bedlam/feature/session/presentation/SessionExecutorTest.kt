@@ -140,17 +140,4 @@ class SessionExecutorTest {
             assertEquals("timeout", store.state.errorMessage)
         }
     }
-
-    @Test
-    fun `privacy mask toggles on and off`() = runTest {
-        val repository = FakeSessionInfoRepository()
-        val actions = TestBootstrapper<Action>()
-        store(repository, actions).disposeAfter { store ->
-            assertFalse(store.state.privacyMasked)
-            store.accept(SessionStore.Intent.TogglePrivacyMask)
-            assertTrue(store.state.privacyMasked)
-            store.accept(SessionStore.Intent.TogglePrivacyMask)
-            assertFalse(store.state.privacyMasked)
-        }
-    }
 }

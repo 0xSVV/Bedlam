@@ -15,7 +15,11 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalFocusManager
@@ -51,12 +55,28 @@ internal fun DirectDnsCard(
     }
     val changed = draft.isDirty
     val focus = LocalFocusManager.current
+    var serversTouched by rememberSaveable(draft.baselineMode) { mutableStateOf(false) }
+    var bootstrapTouched by rememberSaveable(draft.baselineMode) { mutableStateOf(false) }
 
     RoutingCard(modifier) {
         CardHeader(
             title = stringResource(R.string.routing_direct_dns_title),
             subtitle = stringResource(R.string.routing_direct_dns_hint),
         )
+        AnimatedVisibility(visible = changed) {
+            val stagedStatus = dnsStagedStatusText(
+                baselineMode = draft.baselineMode,
+                baselineTransport = draft.baselineTransport,
+                currentMode = mode,
+                currentTransport = transport,
+            )
+            Text(
+                text = stagedStatus,
+                style = MaterialTheme.typography.labelMedium,
+                color = MaterialTheme.colorScheme.primary,
+                modifier = Modifier.padding(horizontal = spacing.large, vertical = spacing.xSmall),
+            )
+        }
         DropdownRow(
             title = stringResource(R.string.routing_dns_provider_title),
             value = mode.shortLabel(),
@@ -71,14 +91,8 @@ internal fun DirectDnsCard(
                 } else {
                     directTransports(picked).last()
                 }
-                if (picked != DnsMode.Custom) {
-                    focus.clearFocus()
-                    draft.commit(picked, nextTransport, config.directCustomDns, config.directDnsBootstrap)
-                    onSave(picked, nextTransport, config.directCustomDns, config.directDnsBootstrap)
-                } else {
-                    draft.mode = picked
-                    draft.transport = nextTransport
-                }
+                draft.mode = picked
+                draft.transport = nextTransport
             },
         )
         DropdownRow(
@@ -93,13 +107,7 @@ internal fun DirectDnsCard(
             options = transports,
             renderLabel = { it.label() },
             onPick = { pickedTransport ->
-                if (mode != DnsMode.Custom) {
-                    focus.clearFocus()
-                    draft.commit(mode, pickedTransport, config.directCustomDns, config.directDnsBootstrap)
-                    onSave(mode, pickedTransport, config.directCustomDns, config.directDnsBootstrap)
-                } else {
-                    draft.transport = pickedTransport
-                }
+                draft.transport = pickedTransport
             },
         )
         AnimatedVisibility(visible = mode == DnsMode.Custom) {
@@ -107,25 +115,23 @@ internal fun DirectDnsCard(
                 modifier = Modifier.padding(horizontal = spacing.large, vertical = spacing.small),
                 verticalArrangement = Arrangement.spacedBy(spacing.small),
             ) {
-                val showErrors = changed || validation !is DirectDnsValidation.Valid
-                val serverError = if (showErrors) {
-                    when (validation) {
-                        DirectDnsValidation.EmptyServers ->
-                            stringResource(R.string.routing_direct_dns_error_empty)
+                val serverError = when (validation) {
+                    DirectDnsValidation.EmptyServers ->
+                        if (serversTouched) stringResource(R.string.routing_direct_dns_error_empty) else null
 
-                        is DirectDnsValidation.InvalidServer ->
-                            stringResource(R.string.routing_direct_dns_error_server, validation.raw)
+                    is DirectDnsValidation.InvalidServer ->
+                        stringResource(R.string.routing_direct_dns_error_server, validation.raw)
 
-                        else -> null
-                    }
-                } else {
-                    null
+                    else -> null
                 }
 
                 @Suppress("DEPRECATION")
                 OutlinedTextField(
                     value = servers,
-                    onValueChange = { draft.servers = it },
+                    onValueChange = {
+                        serversTouched = true
+                        draft.servers = it
+                    },
                     shape = MaterialTheme.shapes.medium,
                     label = { Text(stringResource(R.string.routing_dns_custom_label)) },
                     placeholder = { Text(transport.placeholder()) },
@@ -141,40 +147,43 @@ internal fun DirectDnsCard(
                 )
 
                 AnimatedVisibility(visible = requiredBootstrapHosts.isNotEmpty()) {
-                    val bootstrapError = if (showErrors) {
-                        when (validation) {
-                            DirectDnsValidation.InvalidBootstrapFormat ->
-                                stringResource(R.string.routing_direct_dns_error_bootstrap_format)
+                    val bootstrapError = when (validation) {
+                        DirectDnsValidation.InvalidBootstrapFormat ->
+                            stringResource(R.string.routing_direct_dns_error_bootstrap_format)
 
-                            is DirectDnsValidation.DuplicateBootstrapHost ->
-                                stringResource(
-                                    R.string.routing_direct_dns_error_bootstrap_duplicate,
-                                    validation.host,
-                                )
+                        is DirectDnsValidation.DuplicateBootstrapHost ->
+                            stringResource(
+                                R.string.routing_direct_dns_error_bootstrap_duplicate,
+                                validation.host,
+                            )
 
-                            is DirectDnsValidation.MissingBootstrap ->
+                        is DirectDnsValidation.MissingBootstrap ->
+                            if (bootstrapTouched || bootstrap.isNotBlank()) {
                                 stringResource(
                                     R.string.routing_direct_dns_error_bootstrap_missing,
                                     validation.host,
                                 )
+                            } else {
+                                null
+                            }
 
-                            is DirectDnsValidation.InvalidBootstrapIp ->
-                                stringResource(
-                                    R.string.routing_direct_dns_error_bootstrap_ip,
-                                    validation.host,
-                                    validation.rawIp,
-                                )
+                        is DirectDnsValidation.InvalidBootstrapIp ->
+                            stringResource(
+                                R.string.routing_direct_dns_error_bootstrap_ip,
+                                validation.host,
+                                validation.rawIp,
+                            )
 
-                            else -> null
-                        }
-                    } else {
-                        null
+                        else -> null
                     }
                     val placeholderHost = requiredBootstrapHosts.firstOrNull() ?: "dns.example"
                     @Suppress("DEPRECATION")
                     OutlinedTextField(
                         value = bootstrap,
-                        onValueChange = { draft.bootstrap = it },
+                        onValueChange = {
+                            bootstrapTouched = true
+                            draft.bootstrap = it
+                        },
                         shape = MaterialTheme.shapes.medium,
                         label = { Text(stringResource(R.string.routing_direct_dns_bootstrap_label)) },
                         placeholder = { Text("$placeholderHost=192.0.2.1") },
@@ -196,34 +205,54 @@ internal fun DirectDnsCard(
                         maxLines = 4,
                     )
                 }
+            }
+        }
 
-                AnimatedVisibility(visible = changed) {
-                    val validConfig = (validation as? DirectDnsValidation.Valid)?.config
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Button(
-                            enabled = validConfig != null,
-                            onClick = {
-                                val valid = validConfig ?: return@Button
-                                focus.clearFocus()
-                                draft.commit(mode, transport, valid.servers, valid.bootstrap)
-                                onSave(mode, transport, valid.servers, valid.bootstrap)
-                            },
-                        ) {
-                            Text(stringResource(R.string.action_save))
+        AnimatedVisibility(visible = changed) {
+            val validConfig = (validation as? DirectDnsValidation.Valid)?.config
+            val canSave = mode != DnsMode.Custom || validConfig != null
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = spacing.large, vertical = spacing.small),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Button(
+                    enabled = canSave,
+                    onClick = {
+                        focus.clearFocus()
+                        if (mode == DnsMode.Custom) {
+                            val valid = validConfig ?: return@Button
+                            draft.markPendingSave(
+                                canonicalMode = mode,
+                                canonicalTransport = transport,
+                                canonicalServers = DirectDnsDraftState.formatServers(valid.servers),
+                                canonicalBootstrap = DirectDnsDraftState.formatBootstrap(valid.bootstrap),
+                            )
+                            onSave(mode, transport, valid.servers, valid.bootstrap)
+                        } else {
+                            draft.markPendingSave(
+                                canonicalMode = mode,
+                                canonicalTransport = transport,
+                                canonicalServers = DirectDnsDraftState.formatServers(config.directCustomDns),
+                                canonicalBootstrap = DirectDnsDraftState.formatBootstrap(config.directDnsBootstrap),
+                            )
+                            onSave(mode, transport, config.directCustomDns, config.directDnsBootstrap)
                         }
-                        Spacer(Modifier.width(spacing.small))
-                        TextButton(
-                            onClick = {
-                                focus.clearFocus()
-                                draft.reset()
-                            },
-                        ) {
-                            Text(stringResource(R.string.action_cancel))
-                        }
-                    }
+                    },
+                ) {
+                    Text(stringResource(R.string.action_save))
+                }
+                Spacer(Modifier.width(spacing.small))
+                TextButton(
+                    onClick = {
+                        focus.clearFocus()
+                        serversTouched = false
+                        bootstrapTouched = false
+                        draft.reset()
+                    },
+                ) {
+                    Text(stringResource(R.string.action_cancel))
                 }
             }
         }

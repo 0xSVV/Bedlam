@@ -31,6 +31,7 @@ class AppSelectionComponent(
     fun onDismissClearedSelection() = store.accept(AppSelectionStore.Intent.DismissClearedSelection)
     fun onQueryChanged(query: String) = store.accept(AppSelectionStore.Intent.UpdateQuery(query))
     fun onToggleSelectedOnly() = store.accept(AppSelectionStore.Intent.ToggleSelectedOnly)
+    fun onRemoveUnavailablePackages() = store.accept(AppSelectionStore.Intent.RemoveUnavailablePackages)
     fun onBackPressed() = onBack.invoke()
 
     fun interface OnBack {

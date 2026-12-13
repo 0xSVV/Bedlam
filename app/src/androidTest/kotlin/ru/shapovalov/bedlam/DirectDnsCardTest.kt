@@ -28,8 +28,10 @@ class DirectDnsCardTest {
                     config = RoutingConfig(),
                     onSave = { mode, transport, servers, bootstrap ->
                         saved = RoutingConfig(
-                            directDnsMode = mode, directDnsTransport = transport,
-                            directCustomDns = servers, directDnsBootstrap = bootstrap,
+                            directDnsMode = mode,
+                            directDnsTransport = transport,
+                            directCustomDns = servers,
+                            directDnsBootstrap = bootstrap,
                         )
                     },
                 )
@@ -75,7 +77,7 @@ class DirectDnsCardTest {
     }
 
     @Test
-    fun presetsPreserveTlsAndSaveImmediatelyWithoutCustomBootstrapInput() {
+    fun presetsStageChangesAndPreserveTlsUntilExplicitSave() {
         var savedMode: DnsMode? = null
         var savedTransport: DnsTransport? = null
         compose.setContent {
@@ -90,18 +92,40 @@ class DirectDnsCardTest {
         compose.onNodeWithText("OpenDNS").performClick()
         compose.onNodeWithText("DNS over TLS").assertExists()
         compose.onNodeWithText("Bootstrap IP addresses").assertDoesNotExist()
-        compose.onNodeWithText("Save").assertDoesNotExist()
+        compose.onNodeWithText("Using Cloudflare · Editing OpenDNS").assertExists()
+        assertNull(savedMode)
+        compose.onNodeWithText("Save").assertIsEnabled().performClick()
         compose.runOnIdle {
             assertEquals(DnsMode.OpenDns, savedMode)
             assertEquals(DnsTransport.Tls, savedTransport)
         }
+    }
+
+    @Test
+    fun switchingCustomToPresetAndBackPreservesUnsavedServerDraft() {
+        var saved: Triple<DnsMode, DnsTransport, List<String>>? = null
+        compose.setContent {
+            MaterialTheme {
+                RemoteDnsCard(
+                    dnsMode = DnsMode.Cloudflare,
+                    dnsTransport = DnsTransport.Tcp,
+                    customDns = emptyList(),
+                    onSave = { mode, transport, servers -> saved = Triple(mode, transport, servers) },
+                )
+            }
+        }
         compose.onNodeWithText("Provider").performClick()
-        compose.onNodeWithText("AdGuard (ad and tracker blocking)").performClick()
-        compose.onNodeWithText("DNS over TLS").assertExists()
-        compose.onNodeWithText("Save").assertDoesNotExist()
+        compose.onNodeWithText("Custom").performClick()
+        compose.onNodeWithText("DNS servers").performTextInput("192.0.2.1")
+        compose.onNodeWithText("Provider").performClick()
+        compose.onNodeWithText("Google").performClick()
+        assertNull(saved)
+        compose.onNodeWithText("Provider").performClick()
+        compose.onNodeWithText("Custom").performClick()
+        compose.onNodeWithText("192.0.2.1").assertExists()
+        compose.onNodeWithText("Save").assertIsEnabled().performClick()
         compose.runOnIdle {
-            assertEquals(DnsMode.AdGuard, savedMode)
-            assertEquals(DnsTransport.Tls, savedTransport)
+            assertEquals(Triple(DnsMode.Custom, DnsTransport.Tcp, listOf("192.0.2.1:53")), saved)
         }
     }
 

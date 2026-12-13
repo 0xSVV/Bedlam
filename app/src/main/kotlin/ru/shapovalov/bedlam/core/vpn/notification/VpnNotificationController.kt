@@ -14,10 +14,13 @@ import ru.shapovalov.bedlam.R
 import ru.shapovalov.bedlam.core.util.formatBytes
 import ru.shapovalov.bedlam.core.util.formatRate
 import ru.shapovalov.bedlam.core.vpn.BedlamVpnService
+import ru.shapovalov.bedlam.core.vpn.VpnPhaseDescriptions
 import ru.shapovalov.hysteria.ConnectionState
 import ru.shapovalov.hysteria.api.HysteriaClient
 
-class VpnNotificationController(private val context: Context) {
+class VpnNotificationController(
+    private val context: Context,
+) {
 
     @Volatile
     var connectionName: String = ""
@@ -168,7 +171,7 @@ class VpnNotificationController(private val context: Context) {
         when (state) {
             is ConnectionState.Connecting -> {
                 clearSparklineLocked()
-                builder.setContentText(context.getString(R.string.notification_state_connecting))
+                builder.setContentText(VpnPhaseDescriptions.phaseLabel(context, state))
                 builder.addAction(stopAction())
             }
 
@@ -206,7 +209,7 @@ class VpnNotificationController(private val context: Context) {
                 builder.setContentText(rateLine)
                 builder.setStyle(
                     Notification.BigTextStyle()
-                        .bigText(listOf(rateLine, sessionLine, serverLine).joinToString("\n")),
+                        .bigText("$rateLine\n$sessionLine\n$serverLine"),
                 )
                 val elapsedConnectedMs =
                     (SystemClock.elapsedRealtime() - state.connectedSinceElapsedRealtime).coerceAtLeast(0L)
@@ -220,7 +223,7 @@ class VpnNotificationController(private val context: Context) {
             is ConnectionState.Reconnecting -> {
                 lastSparkline?.let { builder.setLargeIcon(it) }
                 builder.setContentText(
-                    context.getString(R.string.notification_state_reconnecting, state.attempt),
+                    VpnPhaseDescriptions.phaseLabel(context, state),
                 )
                 builder.setSubText(state.reason)
                 builder.addAction(reconnectAction())
@@ -238,7 +241,7 @@ class VpnNotificationController(private val context: Context) {
 
             is ConnectionState.Disconnected -> {
                 clearSparklineLocked()
-                builder.setContentText(context.getString(R.string.notification_state_disconnected))
+                builder.setContentText(VpnPhaseDescriptions.phaseLabel(context, state))
                 builder.addAction(stopAction())
             }
         }

@@ -29,6 +29,8 @@ import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.arkivanov.decompose.extensions.compose.stack.Children
 import com.arkivanov.decompose.extensions.compose.stack.animation.fade
@@ -53,11 +55,6 @@ fun RootContent(component: RootComponent, modifier: Modifier = Modifier) {
     val showBottomNavigation = activeChild.shouldShowBottomNavigation()
 
     val useRail = windowWidth() >= RailMinWindowWidth
-    val contentMaxWidth = if (activeChild is Child.Dashboard && showBottomNavigation) {
-        DashboardMaxWidth
-    } else {
-        ContentMaxWidth
-    }
     TabNavigationChrome(
         showNavigation = showBottomNavigation,
         useRail = useRail,
@@ -67,10 +64,7 @@ fun RootContent(component: RootComponent, modifier: Modifier = Modifier) {
     ) {
         Children(
             stack = stack,
-            modifier = Modifier
-                .widthIn(max = contentMaxWidth)
-                .fillMaxWidth()
-                .fillMaxHeight(),
+            modifier = Modifier.fillMaxSize(),
             animation = stackAnimation(fade()),
         ) { created ->
             when (val child = created.instance) {
@@ -82,6 +76,7 @@ fun RootContent(component: RootComponent, modifier: Modifier = Modifier) {
                             useRail = useRail,
                             activeTab = Tab.Dashboard,
                             onTabSelected = component::onTabSelected,
+                            contentMaxWidth = DashboardMaxWidth,
                             content = content,
                         )
                     },
@@ -95,14 +90,35 @@ fun RootContent(component: RootComponent, modifier: Modifier = Modifier) {
                             useRail = useRail,
                             activeTab = Tab.Settings,
                             onTabSelected = component::onTabSelected,
+                            contentMaxWidth = ContentMaxWidth,
                             content = content,
                         )
                     },
                 )
 
-                is Child.Logs -> LogsContent(child.component)
-                is Child.Update -> UpdateContent(child.component)
+                is Child.Logs -> CenteredMaxWidth(ContentMaxWidth) { LogsContent(child.component) }
+                is Child.Update -> CenteredMaxWidth(ContentMaxWidth) { UpdateContent(child.component) }
             }
+        }
+    }
+}
+
+@Composable
+private fun CenteredMaxWidth(
+    maxWidth: Dp,
+    content: @Composable () -> Unit,
+) {
+    Box(
+        modifier = Modifier.fillMaxSize(),
+        contentAlignment = Alignment.TopCenter,
+    ) {
+        Box(
+            modifier = Modifier
+                .widthIn(max = maxWidth)
+                .fillMaxWidth()
+                .fillMaxHeight(),
+        ) {
+            content()
         }
     }
 }
@@ -114,6 +130,7 @@ private fun TabNavigationChrome(
     activeTab: Tab,
     onTabSelected: (Tab) -> Unit,
     modifier: Modifier = Modifier,
+    contentMaxWidth: Dp = Dp.Unspecified,
     content: @Composable () -> Unit,
 ) {
     Scaffold(
@@ -128,7 +145,13 @@ private fun TabNavigationChrome(
                             selected = activeTab == tab,
                             onClick = { onTabSelected(tab) },
                             icon = { TabIcon(tab) },
-                            label = { Text(label) },
+                            label = {
+                                Text(
+                                    text = label,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            },
                             modifier = Modifier.semantics { contentDescription = label },
                         )
                     }
@@ -155,7 +178,13 @@ private fun TabNavigationChrome(
                             selected = activeTab == tab,
                             onClick = { onTabSelected(tab) },
                             icon = { TabIcon(tab) },
-                            label = { Text(label) },
+                            label = {
+                                Text(
+                                    text = label,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            },
                             modifier = Modifier.semantics { contentDescription = label },
                         )
                     }
@@ -174,7 +203,18 @@ private fun TabNavigationChrome(
                     ),
                 contentAlignment = Alignment.TopCenter,
             ) {
-                content()
+                if (contentMaxWidth != Dp.Unspecified) {
+                    Box(
+                        modifier = Modifier
+                            .widthIn(max = contentMaxWidth)
+                            .fillMaxWidth()
+                            .fillMaxHeight(),
+                    ) {
+                        content()
+                    }
+                } else {
+                    content()
+                }
             }
         }
     }

@@ -29,24 +29,35 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.AssistChipDefaults
 import androidx.compose.material3.ElevatedAssistChip
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.FloatingActionButtonDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LoadingIndicatorDefaults
+import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialShapes
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.MotionScheme
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.ripple
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableLongStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.layout.boundsInWindow
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.toRect
 import androidx.compose.ui.graphics.Brush
@@ -66,6 +77,7 @@ import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.onClick
@@ -104,6 +116,7 @@ internal fun ConnectionHero(
     onImport: (() -> Unit)? = null,
     isImporting: Boolean = false,
     compactHeight: Boolean = false,
+    onActionButtonsVisibilityChanged: ((Boolean) -> Unit)? = null,
 ) {
     val spacing = MaterialTheme.spacing
     val colorScheme = MaterialTheme.colorScheme
@@ -114,6 +127,7 @@ internal fun ConnectionHero(
     val isError = connectionState is ConnectionState.Error
     val isConfirming = pendingSwitchName != null
     val isBlueprint = !hasProfiles && connectionState is ConnectionState.Disconnected && !isConfirming
+    var showWhereToGetHelp by rememberSaveable { mutableStateOf(false) }
     val buttonMode = when {
         isConfirming -> ConnectionButtonMode.ConfirmSwitch
         isConnecting -> ConnectionButtonMode.Loading
@@ -155,6 +169,7 @@ internal fun ConnectionHero(
 
     val headlineColorState = animateColorAsState(
         targetValue = if (isBlueprint) colorScheme.onSurfaceVariant else colorScheme.onSurface,
+        animationSpec = motionScheme.defaultEffectsSpec(),
         label = "hero-headline-color",
     )
     val connectionButtonColorState = animateColorAsState(
@@ -165,21 +180,24 @@ internal fun ConnectionHero(
             isConnected -> colorScheme.primaryContainer
             else -> colorScheme.surfaceContainerHigh
         },
+        animationSpec = motionScheme.defaultEffectsSpec(),
         label = "connection-button-color",
     )
     val connectionButtonContentColorState = animateColorAsState(
         targetValue = when {
             isBlueprint -> colorScheme.primary
-            isConfirming -> colorScheme.onPrimary
+            isConfirming || isConnecting -> colorScheme.onPrimary
             isError -> colorScheme.onErrorContainer
+            isConnected -> colorScheme.onPrimaryContainer
             else -> colorScheme.onSurface
         },
+        animationSpec = motionScheme.defaultEffectsSpec(),
         label = "connection-button-content-color",
     )
     val cancelButtonColor = colorScheme.surfaceContainerHigh
 
     val stateText = if (isBlueprint) {
-        stringResource(R.string.dashboard_empty_state_headline)
+        stringResource(R.string.dashboard_empty_title)
     } else {
         connectionState.displayText()
     }
@@ -195,9 +213,12 @@ internal fun ConnectionHero(
                 rank = HeadlineRankConfirmSwitch,
             )
 
-            isConnected -> HeroHeadline.ConnectedTimer
+            isConnected -> HeroHeadline.ConnectedState
             isConnecting -> HeroHeadline.Text(value = stateText, rank = HeadlineRankConnecting)
-            isBlueprint -> HeroHeadline.Text(value = stateText, rank = HeadlineRankBlueprint)
+            isBlueprint -> HeroHeadline.Text(
+                value = stringResource(R.string.dashboard_empty_title),
+                rank = HeadlineRankBlueprint,
+            )
             else -> HeroHeadline.Text(value = stateText, rank = HeadlineRankIdle)
         }
         AnimatedContent(
@@ -223,18 +244,27 @@ internal fun ConnectionHero(
                     modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
                 )
 
-                HeroHeadline.ConnectedTimer -> ConnectedDurationHeadline(
-                    connectedSinceMillis = connectedSinceMillis,
-                    style = style,
-                    color = headlineColorState.value,
-                )
+                HeroHeadline.ConnectedState -> Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                    Text(
+                        text = stringResource(R.string.dashboard_state_connected),
+                        style = style,
+                        color = headlineColorState.value,
+                        textAlign = TextAlign.Center,
+                        modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
+                    )
+                    ConnectedDurationHeadline(
+                        connectedSinceMillis = connectedSinceMillis,
+                        style = MaterialTheme.typography.titleMedium.copy(fontFeatureSettings = "tnum"),
+                        color = colorScheme.primary,
+                    )
+                }
             }
         }
         val profileName = pendingSwitchName ?: activeProfileName
         val subtitle = when {
             profileName != null -> HeroSubtitle(text = profileName, isHint = false)
             isBlueprint -> HeroSubtitle(
-                text = stringResource(R.string.dashboard_empty_hero_subtitle),
+                text = stringResource(R.string.dashboard_empty_import_prompt),
                 isHint = true,
             )
 
@@ -269,7 +299,8 @@ internal fun ConnectionHero(
         val toggleCd = stringResource(
             when {
                 isBlueprint -> R.string.dashboard_action_import_cd
-                isConnected || isConnecting -> R.string.action_disconnect
+                isConnected -> R.string.action_disconnect
+                isConnecting -> R.string.action_cancel
                 isError -> R.string.action_reconnect
                 else -> R.string.action_connect
             }
@@ -279,14 +310,33 @@ internal fun ConnectionHero(
         val iconRes = when {
             isConfirming -> R.drawable.ic_check
             isBlueprint -> R.drawable.ic_add
+            isConnecting -> R.drawable.ic_close
             isConnected -> R.drawable.ic_pause
             else -> R.drawable.ic_power_settings_new
         }
+        if (onActionButtonsVisibilityChanged != null) {
+            DisposableEffect(onActionButtonsVisibilityChanged) {
+                onDispose { onActionButtonsVisibilityChanged(false) }
+            }
+        }
         Box(
-            modifier = Modifier.size(
-                width = ConnectionFabContainerSize * 2 + ConnectionFabSplitGap,
-                height = ConnectionFabContainerSize,
-            ),
+            modifier = Modifier
+                .size(
+                    width = ConnectionFabContainerSize * 2 + ConnectionFabSplitGap,
+                    height = ConnectionFabContainerSize,
+                )
+                .then(
+                    if (onActionButtonsVisibilityChanged != null) {
+                        Modifier.onGloballyPositioned { coords ->
+                            val bounds = coords.boundsInWindow()
+                            onActionButtonsVisibilityChanged(
+                                coords.isAttached && bounds.height >= coords.size.height * 0.5f
+                            )
+                        }
+                    } else {
+                        Modifier
+                    }
+                ),
             contentAlignment = Alignment.Center,
         ) {
             if (buttonMorph.isSplit) {
@@ -295,6 +345,7 @@ internal fun ConnectionHero(
                     containerColor = {
                         lerp(connectionButtonColorState.value, cancelButtonColor, buttonMorph.split.coerceIn(0f, 1f))
                     },
+                    contentColor = colorScheme.onSurface,
                     alpha = { (buttonMorph.split * CancelButtonFadeSpeed).coerceIn(0f, 1f) },
                     onClick = onCancelSwitch,
                     modifier = Modifier
@@ -319,6 +370,7 @@ internal fun ConnectionHero(
             ConnectionFab(
                 shape = buttonMorph.button,
                 containerColor = { connectionButtonColorState.value },
+                contentColor = connectionButtonContentColorState.value,
                 alpha = { 1f },
                 dashedBorderColor = if (isBlueprint) {
                     { colorScheme.outline.copy(alpha = blueprintPulseAlpha?.value ?: BlueprintDashMaxAlpha) }
@@ -333,7 +385,7 @@ internal fun ConnectionHero(
                     .size(ConnectionFabContainerSize)
                     .semantics {
                         contentDescription = confirmCd ?: toggleCd
-                        stateDescription = stateText
+                        if (!isBlueprint) stateDescription = stateText
                     },
             ) {
                 ConnectionButtonIcon(
@@ -344,18 +396,44 @@ internal fun ConnectionHero(
                 )
             }
         }
-        Spacer(Modifier.height(if (compactHeight) spacing.medium else spacing.large))
+        val actionHintLabel = when {
+            isConfirming -> null
+            isBlueprint -> stringResource(R.string.dashboard_action_import_cd)
+            isConnected -> stringResource(R.string.action_disconnect)
+            isConnecting -> stringResource(R.string.action_cancel)
+            isError -> stringResource(R.string.action_reconnect)
+            hasActiveProfile -> stringResource(R.string.action_connect)
+            else -> null
+        }
+        if (actionHintLabel != null) {
+            Text(
+                text = actionHintLabel,
+                style = MaterialTheme.typography.labelLargeEmphasized,
+                color = if (isConnected || isBlueprint) colorScheme.primary else colorScheme.onSurfaceVariant,
+                modifier = Modifier
+                    .padding(top = spacing.small)
+                    .clearAndSetSemantics {},
+            )
+        }
+        if (isBlueprint) {
+            TextButton(onClick = { showWhereToGetHelp = true }) {
+                Text(stringResource(R.string.dashboard_empty_help_link))
+            }
+        }
+        Spacer(Modifier.height(if (compactHeight) spacing.small else spacing.medium))
         val chipLabelColor = when (connectionState) {
             is ConnectionState.Connected -> colorScheme.primary
             is ConnectionState.Error -> colorScheme.error
             else -> colorScheme.onSurfaceVariant
         }
         val sessionChipLabel = stringResource(
-            if (isConnected) {
-                R.string.dashboard_session_vpn
-            } else {
-                R.string.dashboard_session_direct
-            },
+            when (connectionState) {
+                is ConnectionState.Connected -> R.string.dashboard_session_vpn
+                ConnectionState.Connecting -> R.string.dashboard_session_connecting
+                is ConnectionState.Reconnecting -> R.string.dashboard_session_reconnecting
+                is ConnectionState.Error -> R.string.session_title
+                is ConnectionState.Disconnected -> R.string.dashboard_session_direct
+            }
         )
         val openSessionCd = stringResource(R.string.dashboard_open_session_cd)
         ElevatedAssistChip(
@@ -383,7 +461,6 @@ internal fun ConnectionHero(
                     onOpenSession()
                     true
                 }
-                liveRegion = LiveRegionMode.Polite
             },
         )
         if (hasProfiles && !hasActiveProfile && connectionState is ConnectionState.Disconnected) {
@@ -405,6 +482,19 @@ internal fun ConnectionHero(
                 overflow = TextOverflow.Ellipsis,
             )
         }
+    }
+
+    if (showWhereToGetHelp) {
+        AlertDialog(
+            onDismissRequest = { showWhereToGetHelp = false },
+            title = { Text(stringResource(R.string.dashboard_empty_help_link)) },
+            text = { Text(stringResource(R.string.dashboard_empty_help_body)) },
+            confirmButton = {
+                TextButton(onClick = { showWhereToGetHelp = false }) {
+                    Text(stringResource(R.string.action_done))
+                }
+            },
+        )
     }
 }
 
@@ -460,7 +550,7 @@ private sealed interface HeroHeadline {
 
     data class Text(val value: String, override val rank: Int) : HeroHeadline
 
-    data object ConnectedTimer : HeroHeadline {
+    data object ConnectedState : HeroHeadline {
         override val rank: Int = HeadlineRankConnected
     }
 }
@@ -503,6 +593,7 @@ private fun ConnectedDurationHeadline(
 private fun ConnectionFab(
     shape: MorphingShape,
     containerColor: () -> Color,
+    contentColor: Color,
     alpha: () -> Float,
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
@@ -514,77 +605,79 @@ private fun ConnectionFab(
     val geometry = remember { MorphGeometry() }
     val drawShadow = MaterialTheme.colorScheme.surface.luminance() >= 0.5f && dashedBorderColor == null
     val contentPaint = remember { Paint() }
-    Box(
-        modifier = modifier
-            .drawWithContent {
-                val opacity = alpha()
-                val path = geometry.path(morph, shape.progress, size)
-                // Fast GPU radial shadow halo in light theme; avoids per-frame CPU/GPU BlurMaskFilter
-                // rasterization and skips shadow entirely in dark theme where it is invisible.
-                if (drawShadow && opacity > 0f) {
-                    val shadowRadius = size.minDimension * 0.62f
-                    val shadowCenter = Offset(
-                        x = size.width / 2f,
-                        y = size.height / 2f + ConnectionFabShadowOffset.toPx(),
-                    )
-                    drawCircle(
-                        brush = Brush.radialGradient(
-                            colorStops = arrayOf(
-                                0.0f to ConnectionFabShadowColor.copy(alpha = ConnectionFabShadowColor.alpha * opacity),
-                                0.65f to ConnectionFabShadowColor.copy(alpha = ConnectionFabShadowColor.alpha * 0.45f * opacity),
-                                1.0f to Color.Transparent,
+    CompositionLocalProvider(LocalContentColor provides contentColor) {
+        Box(
+            modifier = modifier
+                .drawWithContent {
+                    val opacity = alpha()
+                    val path = geometry.path(morph, shape.progress, size)
+                    // Fast GPU radial shadow halo in light theme; avoids per-frame CPU/GPU BlurMaskFilter
+                    // rasterization and skips shadow entirely in dark theme where it is invisible.
+                    if (drawShadow && opacity > 0f) {
+                        val shadowRadius = size.minDimension * 0.62f
+                        val shadowCenter = Offset(
+                            x = size.width / 2f,
+                            y = size.height / 2f + ConnectionFabShadowOffset.toPx(),
+                        )
+                        drawCircle(
+                            brush = Brush.radialGradient(
+                                colorStops = arrayOf(
+                                    0.0f to ConnectionFabShadowColor.copy(alpha = ConnectionFabShadowColor.alpha * opacity),
+                                    0.65f to ConnectionFabShadowColor.copy(alpha = ConnectionFabShadowColor.alpha * 0.45f * opacity),
+                                    1.0f to Color.Transparent,
+                                ),
+                                center = shadowCenter,
+                                radius = shadowRadius,
                             ),
-                            center = shadowCenter,
                             radius = shadowRadius,
-                        ),
-                        radius = shadowRadius,
-                        center = shadowCenter,
-                    )
-                }
-                drawPath(path, color = containerColor(), alpha = opacity)
-                if (dashedBorderColor != null) {
-                    val strokePx = BlueprintDashStrokeWidth.toPx()
-                    val insetScale = ((size.minDimension - strokePx) / size.minDimension).coerceIn(0f, 1f)
-                    val dashEffect = PathEffect.dashPathEffect(
-                        floatArrayOf(BlueprintDashLength.toPx(), BlueprintDashGap.toPx()),
-                        0f,
-                    )
-                    scale(scale = insetScale, pivot = center) {
-                        drawPath(
-                            path = path,
-                            color = dashedBorderColor(),
-                            alpha = opacity,
-                            style = Stroke(
-                                width = strokePx,
-                                cap = StrokeCap.Round,
-                                pathEffect = dashEffect,
-                            ),
+                            center = shadowCenter,
                         )
                     }
-                }
-                clipPath(path) {
-                    if (opacity < 1f) {
-                        contentPaint.alpha = opacity
-                        drawIntoCanvas { canvas ->
-                            canvas.withSaveLayer(size.toRect(), contentPaint) {
-                                this@drawWithContent.drawContent()
-                            }
+                    drawPath(path, color = containerColor(), alpha = opacity)
+                    if (dashedBorderColor != null) {
+                        val strokePx = BlueprintDashStrokeWidth.toPx()
+                        val insetScale = ((size.minDimension - strokePx) / size.minDimension).coerceIn(0f, 1f)
+                        val dashEffect = PathEffect.dashPathEffect(
+                            floatArrayOf(BlueprintDashLength.toPx(), BlueprintDashGap.toPx()),
+                            0f,
+                        )
+                        scale(scale = insetScale, pivot = center) {
+                            drawPath(
+                                path = path,
+                                color = dashedBorderColor(),
+                                alpha = opacity,
+                                style = Stroke(
+                                    width = strokePx,
+                                    cap = StrokeCap.Round,
+                                    pathEffect = dashEffect,
+                                ),
+                            )
                         }
-                    } else {
-                        this@drawWithContent.drawContent()
+                    }
+                    clipPath(path) {
+                        if (opacity < 1f) {
+                            contentPaint.alpha = opacity
+                            drawIntoCanvas { canvas ->
+                                canvas.withSaveLayer(size.toRect(), contentPaint) {
+                                    this@drawWithContent.drawContent()
+                                }
+                            }
+                        } else {
+                            this@drawWithContent.drawContent()
+                        }
                     }
                 }
-            }
-            .clickable(
-                enabled = enabled,
-                interactionSource = remember { MutableInteractionSource() },
-                indication = ripple(),
-                role = Role.Button,
-                onClick = onClick,
-            ),
-        contentAlignment = Alignment.Center,
-    ) {
-        content()
+                .clickable(
+                    enabled = enabled,
+                    interactionSource = remember { MutableInteractionSource() },
+                    indication = ripple(color = contentColor),
+                    role = Role.Button,
+                    onClick = onClick,
+                ),
+            contentAlignment = Alignment.Center,
+        ) {
+            content()
+        }
     }
 }
 

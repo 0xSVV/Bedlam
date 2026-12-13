@@ -15,6 +15,8 @@ import ru.shapovalov.bedlam.core.routing.domain.repository.DirectRouteResolver
 import ru.shapovalov.bedlam.core.routing.domain.usecase.AddPresetUseCase
 import ru.shapovalov.bedlam.core.routing.domain.usecase.AddRouteSourceUseCase
 import ru.shapovalov.bedlam.core.routing.domain.usecase.RefreshRouteSourcesUseCase
+import ru.shapovalov.bedlam.core.vpn.VpnSessionCoordinator
+import ru.shapovalov.bedlam.testing.FakeAppFilterRepository
 import ru.shapovalov.bedlam.testing.FakeRoutingRepository
 import ru.shapovalov.bedlam.testing.MainDispatcherExtension
 import ru.shapovalov.bedlam.testing.disposeAfter
@@ -32,11 +34,17 @@ class RoutingExecutorTest {
             error("Undo must restore cached routes without a network refresh")
     }
 
-    private fun store(repository: FakeRoutingRepository): RoutingStore {
+    private fun store(
+        repository: FakeRoutingRepository,
+        appFilterRepository: FakeAppFilterRepository = FakeAppFilterRepository(),
+        vpnCoordinator: VpnSessionCoordinator = VpnSessionCoordinator(),
+    ): RoutingStore {
         val add = AddRouteSourceUseCase(repository, resolver)
         return RoutingStoreFactory(
             DefaultStoreFactory(),
             repository,
+            appFilterRepository,
+            vpnCoordinator,
             add,
             AddPresetUseCase(add),
             RefreshRouteSourcesUseCase(repository, resolver),
@@ -85,6 +93,43 @@ class RoutingExecutorTest {
             assertEquals(second, store.state.removedSource)
             store.accept(RoutingStore.Intent.UndoRemoveSource(second.source.id))
             assertEquals(listOf(second), repository.config.value.sources)
+        }
+    }
+
+    @Test
+    fun `routing store observes app filter, applied policy, lockdown, and increments DNS save revisions`() = runTest {
+        val repository = FakeRoutingRepository()
+        val appFilterRepo = FakeAppFilterRepository()
+        val coordinator = VpnSessionCoordinator()
+        store(repository, appFilterRepo, coordinator).disposeAfter { store ->
+            appFilterRepo.setMode(ru.shapovalov.bedlam.core.appfilter.domain.model.AppFilterMode.Allowlist)
+            appFilterRepo.setPackages(setOf("com.example.browser"))
+            coordinator.recordPolicyApplied(
+                ru.shapovalov.bedlam.core.vpn.AppliedAppPolicy.Allowlist(
+                    appliedCount = 1,
+                    requestedCount = 1,
+                    bedlamOnlyFallback = false,
+                )
+            )
+            coordinator.recordLockdown(true)
+
+            assertEquals(
+                ru.shapovalov.bedlam.core.appfilter.domain.model.AppFilterMode.Allowlist,
+                store.state.appFilter.mode,
+            )
+            assertEquals(setOf("com.example.browser"), store.state.appFilter.packages)
+            assertTrue(store.state.appliedAppPolicy is ru.shapovalov.bedlam.core.vpn.AppliedAppPolicy.Allowlist)
+            assertTrue(store.state.lockdownEnabled)
+
+            val prevRemoteRev = store.state.remoteDnsSaveRevision
+            store.accept(
+                RoutingStore.Intent.SetRemoteDns(
+                    ru.shapovalov.bedlam.core.routing.domain.model.DnsMode.Custom,
+                    ru.shapovalov.hysteria.api.DnsTransport.Tcp,
+                    listOf("192.0.2.1:53"),
+                )
+            )
+            assertEquals(prevRemoteRev + 1L, store.state.remoteDnsSaveRevision)
         }
     }
 }

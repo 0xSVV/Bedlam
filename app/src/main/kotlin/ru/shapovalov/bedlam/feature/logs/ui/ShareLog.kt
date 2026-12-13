@@ -20,21 +20,25 @@ private const val TAG = "ShareLog"
 
 internal suspend fun Context.shareLog(
     export: suspend (LogExportDevice, ZonedDateTime) -> String,
-) {
-    if (!exportLock.tryLock()) return
+): Boolean = shareLogText { export(exportDevice(), ZonedDateTime.now()) }
+
+internal suspend fun Context.shareLogText(
+    textProvider: suspend () -> String,
+): Boolean {
+    if (!exportLock.tryLock()) return false
     val uri = try {
         withContext(Dispatchers.IO) {
-            val text = export(exportDevice(), ZonedDateTime.now())
+            val text = textProvider()
             val directory = File(cacheDir, "logs").apply { mkdirs() }
             val file = File(directory, "bedlam-log.txt")
             file.writeText(text)
-            FileProvider.getUriForFile(this@shareLog, "$packageName.fileprovider", file)
+            FileProvider.getUriForFile(this@shareLogText, "$packageName.fileprovider", file)
         }
     } catch (e: CancellationException) {
         throw e
     } catch (e: Exception) {
         Log.w(TAG, "Failed to export diagnostic log", e)
-        return
+        return false
     } finally {
         exportLock.unlock()
     }
@@ -44,17 +48,19 @@ internal suspend fun Context.shareLog(
         putExtra(Intent.EXTRA_STREAM, uri)
         addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
     }
-    try {
+    return try {
         startActivity(
             Intent.createChooser(send, getString(R.string.logs_action_share_cd))
                 .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
         )
+        true
     } catch (e: Exception) {
         Log.w(TAG, "Unable to launch log share chooser", e)
+        false
     }
 }
 
-private fun Context.exportDevice(): LogExportDevice {
+internal fun Context.exportDevice(): LogExportDevice {
     val packageInfo = runCatching { packageManager.getPackageInfo(packageName, 0) }.getOrNull()
     return LogExportDevice(
         appVersionName = packageInfo?.versionName.orEmpty(),

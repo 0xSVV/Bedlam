@@ -10,21 +10,24 @@ import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.WindowInsetsSides
-import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.defaultMinSize
+import androidx.compose.foundation.layout.displayCutout
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.union
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.lazy.LazyColumn
@@ -43,23 +46,27 @@ import androidx.compose.material3.Snackbar
 import androidx.compose.material3.SnackbarDuration
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.SnackbarResult
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalClipboard
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -69,7 +76,6 @@ import ru.shapovalov.bedlam.R
 import ru.shapovalov.bedlam.feature.dashboard.presentation.DashboardComponent
 import ru.shapovalov.bedlam.feature.dashboard.presentation.DashboardStore
 import ru.shapovalov.bedlam.ui.layout.windowHeight
-import ru.shapovalov.bedlam.ui.layout.windowWidth
 import ru.shapovalov.bedlam.ui.theme.spacing
 import ru.shapovalov.hysteria.ConnectionState
 
@@ -85,21 +91,31 @@ fun DashboardContent(component: DashboardComponent, modifier: Modifier = Modifie
     val spacing = MaterialTheme.spacing
 
     val errorText = state.error?.resolve()
+    val switchFailure = state.error as? DashboardStore.ErrorReason.SwitchFailed
     val connectionFailure = state.error is DashboardStore.ErrorReason.ConnectionFailed
     val listsFailures = (state.error as? DashboardStore.ErrorReason.ProfilesImported)?.failures?.isNotEmpty() == true
+    val retryLabel = stringResource(R.string.session_action_retry)
     val sheetOpen = state.importSheet != null
     val connectionSnackbar = remember { mutableStateOf<Job?>(null) }
-    LaunchedEffect(errorText, sheetOpen, resumed) {
+    LaunchedEffect(errorText, switchFailure, sheetOpen, resumed) {
         val msg = errorText ?: return@LaunchedEffect
         if (sheetOpen || !resumed) return@LaunchedEffect
         component.onDismissError()
         if (snackbarHostState.currentSnackbarData?.visuals?.message == msg) return@LaunchedEffect
         val snackbar = scope.launch {
-            snackbarHostState.showSnackbar(
+            val result = snackbarHostState.showSnackbar(
                 message = msg,
-                withDismissAction = listsFailures,
-                duration = if (listsFailures) SnackbarDuration.Long else SnackbarDuration.Short,
+                actionLabel = if (switchFailure != null) retryLabel else null,
+                withDismissAction = listsFailures || switchFailure != null,
+                duration = if (listsFailures || switchFailure != null) {
+                    SnackbarDuration.Long
+                } else {
+                    SnackbarDuration.Short
+                },
             )
+            if (result == SnackbarResult.ActionPerformed && switchFailure != null) {
+                component.onRetrySwitch(switchFailure.targetId)
+            }
         }
         if (connectionFailure) connectionSnackbar.value = snackbar
     }
@@ -117,22 +133,15 @@ fun DashboardContent(component: DashboardComponent, modifier: Modifier = Modifie
             component.onOpenImport(pasted)
         }
     }
-    val width = windowWidth()
     val height = windowHeight()
     val isCompactHeight = height < CompactHeightBreakpoint
-    val expanded = width >= ExpandedWidthBreakpoint ||
-        (width >= LandscapeTwoColumnMinWidth && isCompactHeight)
-    val bottomInset = WindowInsets.safeDrawing.only(WindowInsetsSides.Bottom)
-        .asPaddingValues()
-        .calculateBottomPadding()
+    val bottomBarInsets = WindowInsets.navigationBars.union(WindowInsets.displayCutout)
+        .only(WindowInsetsSides.Bottom)
     val narrowListState = rememberLazyListState()
-    val heroVisible by remember(narrowListState) {
-        derivedStateOf {
-            narrowListState.layoutInfo.visibleItemsInfo.any { it.key == "dashboard-hero" }
-        }
-    }
+    var heroButtonsVisible by remember { mutableStateOf(true) }
     val pendingSwitchTarget = state.pendingSwitchProfile
-    val showStickySwitchBar = !expanded && pendingSwitchTarget != null && !heroVisible
+    val showStickySwitchBar = pendingSwitchTarget != null && !heroButtonsVisible
+    val extraBottomForStickyBar = if (showStickySwitchBar) StickySwitchBarReserveHeight else 0.dp
     val showTopImportAction = state.profilesLoaded && state.profiles.isNotEmpty()
     val hero: @Composable () -> Unit = {
         ConnectionHero(
@@ -149,15 +158,18 @@ fun DashboardContent(component: DashboardComponent, modifier: Modifier = Modifie
             onImport = onImport,
             isImporting = state.isImporting,
             compactHeight = isCompactHeight,
+            onActionButtonsVisibilityChanged = { heroButtonsVisible = it },
         )
     }
-    Box(
+    BoxWithConstraints(
         modifier = modifier
             .fillMaxSize()
             .windowInsetsPadding(
                 WindowInsets.safeDrawing.only(WindowInsetsSides.Top + WindowInsetsSides.Horizontal)
             ),
     ) {
+        val expanded = maxWidth >= ExpandedWidthBreakpoint ||
+            (maxWidth >= LandscapeTwoColumnMinWidth && isCompactHeight)
         if (expanded) {
             Column(modifier = Modifier.fillMaxSize()) {
                 DashboardTopBar(
@@ -168,7 +180,8 @@ fun DashboardContent(component: DashboardComponent, modifier: Modifier = Modifie
                 )
                 if (state.profilesLoaded) {
                     val columnTopPadding = if (isCompactHeight) spacing.small else spacing.large
-                    val columnBottomPadding = (if (isCompactHeight) spacing.medium else spacing.large) + bottomInset
+                    val columnBottomPadding = (if (isCompactHeight) spacing.medium else spacing.large) +
+                        extraBottomForStickyBar
                     Row(
                         modifier = Modifier
                             .fillMaxSize()
@@ -179,7 +192,8 @@ fun DashboardContent(component: DashboardComponent, modifier: Modifier = Modifie
                             modifier = Modifier
                                 .weight(1f)
                                 .verticalScroll(rememberScrollState())
-                                .padding(top = columnTopPadding, bottom = columnBottomPadding),
+                                .padding(top = columnTopPadding, bottom = columnBottomPadding)
+                                .windowInsetsPadding(bottomBarInsets),
                         ) { hero() }
                         LazyColumn(
                             modifier = Modifier.weight(1f),
@@ -188,6 +202,7 @@ fun DashboardContent(component: DashboardComponent, modifier: Modifier = Modifie
                             profilesCardItems(
                                 profiles = state.profiles,
                                 activeProfileId = state.activeProfileId,
+                                pendingSwitchProfileId = state.pendingSwitchProfileId,
                                 latencies = state.latencies,
                                 latencyMeasuredAt = state.latencyMeasuredAt,
                                 onSelect = component::onSelectProfile,
@@ -197,16 +212,18 @@ fun DashboardContent(component: DashboardComponent, modifier: Modifier = Modifie
                                 onImport = onImport,
                                 isImporting = state.isImporting,
                             )
+                            item(key = "dashboard-bottom-inset", contentType = "bottom-inset") {
+                                Spacer(Modifier.windowInsetsPadding(bottomBarInsets))
+                            }
                         }
                     }
                 }
             }
         } else {
-            val extraBottomForStickyBar = if (showStickySwitchBar) StickySwitchBarReserveHeight else 0.dp
             LazyColumn(
                 state = narrowListState,
                 modifier = Modifier.fillMaxSize(),
-                contentPadding = PaddingValues(bottom = spacing.large + bottomInset + extraBottomForStickyBar),
+                contentPadding = PaddingValues(bottom = spacing.large + extraBottomForStickyBar),
                 horizontalAlignment = Alignment.CenterHorizontally,
             ) {
                 item(key = "dashboard-top-bar", contentType = "top-bar") {
@@ -227,6 +244,7 @@ fun DashboardContent(component: DashboardComponent, modifier: Modifier = Modifie
                     profilesCardItems(
                         profiles = state.profiles,
                         activeProfileId = state.activeProfileId,
+                        pendingSwitchProfileId = state.pendingSwitchProfileId,
                         latencies = state.latencies,
                         latencyMeasuredAt = state.latencyMeasuredAt,
                         onSelect = component::onSelectProfile,
@@ -237,32 +255,35 @@ fun DashboardContent(component: DashboardComponent, modifier: Modifier = Modifie
                         onImport = onImport,
                         isImporting = state.isImporting,
                     )
+                    item(key = "dashboard-bottom-inset", contentType = "bottom-inset") {
+                        Spacer(Modifier.windowInsetsPadding(bottomBarInsets))
+                    }
                 }
             }
         }
-        AnimatedVisibility(
-            visible = showStickySwitchBar,
-            enter = slideInVertically { it } + fadeIn(),
-            exit = slideOutVertically { it } + fadeOut(),
+        Column(
             modifier = Modifier
                 .align(Alignment.BottomCenter)
-                .padding(horizontal = spacing.large, vertical = spacing.medium)
-                .padding(bottom = bottomInset),
+                .fillMaxWidth()
+                .windowInsetsPadding(bottomBarInsets),
+            horizontalAlignment = Alignment.CenterHorizontally,
         ) {
-            pendingSwitchTarget?.let { target ->
-                StickySwitchConfirmationBar(
-                    targetName = target.name,
-                    onConfirm = component::onConfirmSwitch,
-                    onCancel = component::onCancelSwitch,
-                )
+            SnackbarHost(hostState = snackbarHostState) { data -> Snackbar(snackbarData = data) }
+            AnimatedVisibility(
+                visible = showStickySwitchBar,
+                enter = slideInVertically { it } + fadeIn(),
+                exit = slideOutVertically { it } + fadeOut(),
+                modifier = Modifier.padding(horizontal = spacing.large, vertical = spacing.medium),
+            ) {
+                pendingSwitchTarget?.let { target ->
+                    StickySwitchConfirmationBar(
+                        targetName = target.name,
+                        onConfirm = component::onConfirmSwitch,
+                        onCancel = component::onCancelSwitch,
+                    )
+                }
             }
         }
-        SnackbarHost(
-            hostState = snackbarHostState,
-            modifier = Modifier
-                .align(Alignment.BottomCenter)
-                .padding(bottom = bottomInset),
-        ) { data -> Snackbar(snackbarData = data) }
     }
 
     state.importSheet?.let { seed ->
@@ -289,6 +310,7 @@ private fun StickySwitchConfirmationBar(
     onCancel: () -> Unit,
 ) {
     val spacing = MaterialTheme.spacing
+    val stackActions = LocalDensity.current.fontScale >= StickySwitchStackFontScale
     Surface(
         shape = MaterialTheme.shapes.large,
         color = MaterialTheme.colorScheme.secondaryContainer,
@@ -297,25 +319,54 @@ private fun StickySwitchConfirmationBar(
         shadowElevation = 4.dp,
         modifier = Modifier.fillMaxWidth(),
     ) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(start = spacing.large, end = spacing.small, top = spacing.small, bottom = spacing.small),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Text(
-                text = stringResource(R.string.dashboard_sticky_switch_prompt, targetName),
-                style = MaterialTheme.typography.titleSmallEmphasized,
-                maxLines = 2,
-                overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.weight(1f),
-            )
-            Spacer(Modifier.width(spacing.small))
-            TextButton(onClick = onCancel) {
-                Text(stringResource(R.string.action_cancel))
+        if (stackActions) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = spacing.large, vertical = spacing.small),
+                verticalArrangement = Arrangement.spacedBy(spacing.xSmall),
+            ) {
+                Text(
+                    text = stringResource(R.string.dashboard_sticky_switch_prompt, targetName),
+                    style = MaterialTheme.typography.titleSmallEmphasized,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.End,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    TextButton(onClick = onCancel) {
+                        Text(stringResource(R.string.action_cancel), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    }
+                    Spacer(Modifier.width(spacing.xSmall))
+                    Button(onClick = onConfirm) {
+                        Text(stringResource(R.string.dashboard_action_switch), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    }
+                }
             }
-            Button(onClick = onConfirm) {
-                Text(stringResource(R.string.dashboard_action_switch))
+        } else {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(start = spacing.large, end = spacing.small, top = spacing.small, bottom = spacing.small),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    text = stringResource(R.string.dashboard_sticky_switch_prompt, targetName),
+                    style = MaterialTheme.typography.titleSmallEmphasized,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f),
+                )
+                Spacer(Modifier.width(spacing.small))
+                TextButton(onClick = onCancel) {
+                    Text(stringResource(R.string.action_cancel), maxLines = 1)
+                }
+                Button(onClick = onConfirm) {
+                    Text(stringResource(R.string.dashboard_action_switch), maxLines = 1)
+                }
             }
         }
     }
@@ -353,8 +404,11 @@ private fun DashboardTopBar(
                 ),
             ) {
                 if (isImporting) {
+                    val importingCd = stringResource(R.string.import_action_importing_cd)
                     CircularProgressIndicator(
-                        modifier = Modifier.size(SmallIconSize),
+                        modifier = Modifier
+                            .size(SmallIconSize)
+                            .semantics { contentDescription = importingCd },
                         strokeWidth = 2.dp,
                     )
                 } else {
@@ -375,6 +429,12 @@ private fun DashboardStore.ErrorReason.resolve(): String = when (this) {
         stringResource(R.string.dashboard_error_duplicate_profile, name)
     is DashboardStore.ErrorReason.ConnectionFailed ->
         stringResource(R.string.dashboard_connection_error, message)
+    is DashboardStore.ErrorReason.SwitchFailed ->
+        if (!currentName.isNullOrBlank()) {
+            stringResource(R.string.dashboard_switch_failed_still_using, targetName, currentName)
+        } else {
+            stringResource(R.string.dashboard_switch_failed, targetName)
+        }
     is DashboardStore.ErrorReason.ImportFailed ->
         if (message.isBlank()) {
             stringResource(R.string.import_error_failed)
@@ -393,6 +453,7 @@ private val ExpandedWidthBreakpoint = 840.dp
 private val LandscapeTwoColumnMinWidth = 600.dp
 private val CompactHeightBreakpoint = 500.dp
 private val StickySwitchBarReserveHeight = 84.dp
+private const val StickySwitchStackFontScale = 1.3f
 private val SmallIconSize = 20.dp
 private val TopBarActionMinHeight = 48.dp
 private val TopBarCompactMinHeight = 40.dp

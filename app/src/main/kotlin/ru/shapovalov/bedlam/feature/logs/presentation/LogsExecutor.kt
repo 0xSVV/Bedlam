@@ -15,6 +15,9 @@ internal class LogsExecutor(
         when (intent) {
             is LogsStore.Intent.SetForeground -> setForeground(intent.foreground)
             is LogsStore.Intent.ChangeMinLevel -> dispatch(Msg.MinLevelChanged(intent.level))
+            is LogsStore.Intent.ChangeQuery -> dispatch(Msg.QueryChanged(intent.query))
+            is LogsStore.Intent.SelectSource -> dispatch(Msg.SourceSelected(intent.source))
+            LogsStore.Intent.ResetFilters -> dispatch(Msg.FiltersReset)
             LogsStore.Intent.TogglePaused -> {
                 val s = state()
                 if (s.isPaused) dispatch(Msg.Resumed)

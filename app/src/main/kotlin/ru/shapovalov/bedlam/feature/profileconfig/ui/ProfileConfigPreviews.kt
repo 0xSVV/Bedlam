@@ -148,9 +148,7 @@ private fun ProfileActionsToolbarPreview() {
         ProfileActionsToolbar(
             visible = true,
             onDelete = {},
-            onShareLink = {},
-            onCopyLink = {},
-            onCopyConfig = {},
+            onExport = {},
             onEdit = {},
         )
     }

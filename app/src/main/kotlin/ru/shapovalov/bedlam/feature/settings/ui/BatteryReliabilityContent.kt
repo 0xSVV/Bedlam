@@ -12,10 +12,17 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.WindowInsetsSides
+import androidx.compose.foundation.layout.calculateEndPadding
+import androidx.compose.foundation.layout.calculateStartPadding
+import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
@@ -34,16 +41,21 @@ import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
+import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringArrayResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
@@ -80,8 +92,13 @@ fun BatteryReliabilityContent(
         onNotificationPermissionRequested()
     }
 
+    val scrollBehavior = TopAppBarDefaults.pinnedScrollBehavior()
+    val layoutDirection = LocalLayoutDirection.current
     Scaffold(
-        modifier = modifier.fillMaxSize(),
+        modifier = modifier
+            .fillMaxSize()
+            .nestedScroll(scrollBehavior.nestedScrollConnection),
+        contentWindowInsets = WindowInsets.safeDrawing,
         topBar = {
             TopAppBar(
                 title = {
@@ -98,6 +115,10 @@ fun BatteryReliabilityContent(
                         )
                     }
                 },
+                windowInsets = WindowInsets.safeDrawing.only(
+                    WindowInsetsSides.Top + WindowInsetsSides.Horizontal
+                ),
+                scrollBehavior = scrollBehavior,
             )
         },
     ) { padding ->
@@ -116,10 +137,16 @@ fun BatteryReliabilityContent(
         LazyColumn(
             modifier = Modifier
                 .fillMaxSize()
-                .padding(padding),
+                .padding(
+                    start = padding.calculateStartPadding(layoutDirection),
+                    top = padding.calculateTopPadding(),
+                    end = padding.calculateEndPadding(layoutDirection),
+                ),
             contentPadding = PaddingValues(
-                horizontal = spacing.large,
-                vertical = spacing.small,
+                start = spacing.large,
+                end = spacing.large,
+                top = spacing.small,
+                bottom = spacing.small + padding.calculateBottomPadding(),
             ),
             verticalArrangement = Arrangement.spacedBy(spacing.large),
         ) {
@@ -141,7 +168,6 @@ fun BatteryReliabilityContent(
                     onOpenAppInfo = { PowerSettingsLauncher.openAppInfo(context) },
                     onRequestNotifications = {
                         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-                            onNotificationPermissionRequested()
                             notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
                         } else {
                             PowerSettingsLauncher.openNotificationSettings(context)
@@ -219,22 +245,44 @@ private fun ReliabilityHero(
             stringResource(R.string.settings_reliability_hero_low_body, snapshot.vendor.displayName)
         }
     }
-    Column(
-        modifier = modifier
-            .fillMaxWidth()
-            .padding(horizontal = spacing.xSmall, vertical = spacing.xSmall),
-        verticalArrangement = Arrangement.spacedBy(spacing.xSmall),
+    val heroTone = when (outstandingRisk) {
+        PowerRiskLevel.High -> CheckTone.Error
+        PowerRiskLevel.Medium -> CheckTone.Warning
+        PowerRiskLevel.Low -> CheckTone.Good
+    }
+    Surface(
+        modifier = modifier.fillMaxWidth(),
+        shape = ReliabilityCardShape,
+        color = MaterialTheme.colorScheme.surfaceContainerLow,
     ) {
-        Text(
-            text = title,
-            style = MaterialTheme.typography.titleLargeEmphasized,
-            color = MaterialTheme.colorScheme.onSurface,
-        )
-        Text(
-            text = body,
-            style = MaterialTheme.typography.bodyMedium,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-        )
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(spacing.large),
+            horizontalArrangement = Arrangement.spacedBy(spacing.medium),
+            verticalAlignment = Alignment.Top,
+        ) {
+            ToneIconBadge(
+                tone = heroTone,
+                containerSize = HeroBadgeSize,
+                iconSize = HeroBadgeIconSize,
+            )
+            Column(
+                modifier = Modifier.weight(1f),
+                verticalArrangement = Arrangement.spacedBy(spacing.xSmall),
+            ) {
+                Text(
+                    text = title,
+                    style = MaterialTheme.typography.titleMediumEmphasized,
+                    color = MaterialTheme.colorScheme.onSurface,
+                )
+                Text(
+                    text = body,
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+        }
     }
 }
 
@@ -245,6 +293,7 @@ private data class CheckItemData(
     val tone: CheckTone,
     val actionLabel: String?,
     val onAction: (() -> Unit)?,
+    val externalAction: Boolean = true,
 )
 
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)
@@ -361,6 +410,8 @@ private fun ChecklistSection(
                 NotificationPermissionState.NotRequested -> onRequestNotifications
                 NotificationPermissionState.Denied -> onOpenNotifications
             },
+            externalAction = snapshot.notificationPermissionState != NotificationPermissionState.NotRequested ||
+                Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU,
         ),
         CheckItemData(
             title = stringResource(R.string.settings_reliability_check_always_on_title),
@@ -384,7 +435,9 @@ private fun ChecklistSection(
             text = stringResource(R.string.settings_reliability_checklist_title),
             style = MaterialTheme.typography.labelLargeEmphasized,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
-            modifier = Modifier.padding(start = spacing.xSmall, bottom = spacing.small),
+            modifier = Modifier
+                .padding(start = spacing.xSmall, bottom = spacing.small)
+                .semantics { heading() },
         )
         Column(verticalArrangement = Arrangement.spacedBy(SegmentedItemGap)) {
             items.forEachIndexed { index, item ->
@@ -477,7 +530,13 @@ private fun CheckRow(
             if (item.onAction != null) {
                 Spacer(Modifier.width(spacing.small))
                 Icon(
-                    painter = painterResource(R.drawable.ic_open_in_new),
+                    painter = painterResource(
+                        if (item.externalAction) {
+                            R.drawable.ic_open_in_new
+                        } else {
+                            R.drawable.ic_keyboard_arrow_right
+                        }
+                    ),
                     contentDescription = null,
                     tint = trailingColor,
                     modifier = Modifier.size(TrailingOpenIconSize),
@@ -585,7 +644,7 @@ private fun VendorGuideCard(
                 if (index != steps.lastIndex) Spacer(Modifier.height(spacing.medium))
             }
             Spacer(Modifier.height(spacing.large))
-            if (requiresManualAction) {
+            if (requiresManualAction && !confirmed) {
                 Button(onClick = onOpenAppInfo, modifier = Modifier.fillMaxWidth()) {
                     Text(stringResource(R.string.settings_reliability_action_app_info))
                     Spacer(Modifier.width(spacing.small))
@@ -689,12 +748,15 @@ private fun ExplanationNote(modifier: Modifier = Modifier) {
 private fun StepRow(index: Int, text: String) {
     Row(verticalAlignment = Alignment.Top) {
         Surface(
-            modifier = Modifier.size(StepBadgeSize),
+            modifier = Modifier.defaultMinSize(minWidth = StepBadgeSize, minHeight = StepBadgeSize),
             shape = CircleShape,
             color = MaterialTheme.colorScheme.secondaryContainer,
             contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
         ) {
-            Box(contentAlignment = Alignment.Center) {
+            Box(
+                modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
+                contentAlignment = Alignment.Center,
+            ) {
                 Text(
                     text = index.toString(),
                     style = MaterialTheme.typography.labelMedium,
@@ -722,6 +784,8 @@ private val SegmentedInnerRadius = 4.dp
 private val SegmentedItemGap = 2.dp
 private val CheckBadgeSize = 36.dp
 private val CheckBadgeIconSize = 18.dp
+private val HeroBadgeSize = 40.dp
+private val HeroBadgeIconSize = 22.dp
 private val TrailingOpenIconSize = 18.dp
 private val RowSubtitleGap = 2.dp
 private val StepBadgeSize = 26.dp

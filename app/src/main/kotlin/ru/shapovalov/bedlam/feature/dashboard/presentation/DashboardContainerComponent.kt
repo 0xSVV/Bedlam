@@ -23,6 +23,8 @@ class DashboardContainerComponent(
     private val profileConfigFactory: ProfileConfigComponentFactory,
     private val onStartVpn: OnStartVpn,
     private val onStopVpn: OnStopVpn,
+    private val onOpenAppSelection: () -> Unit = {},
+    private val onOpenLogs: () -> Unit = {},
 ) : ComponentContext by componentContext {
 
     private val navigation = StackNavigation<Config>()
@@ -49,6 +51,8 @@ class DashboardContainerComponent(
                         ctx,
                         SessionComponent.OnBack { navigation.pop() },
                         SessionComponent.OnOpenSpeedTest { navigation.pushNew(Config.SpeedTest) },
+                        SessionComponent.OnOpenAppSelection { onOpenAppSelection() },
+                        SessionComponent.OnOpenLogs { onOpenLogs() },
                     )
                 )
 

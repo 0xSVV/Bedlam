@@ -49,6 +49,7 @@ class DashboardComponent(
     fun onSelectProfile(id: String) = store.accept(DashboardStore.Intent.SelectProfile(id))
     fun onConfirmSwitch() = store.accept(DashboardStore.Intent.ConfirmSwitch)
     fun onCancelSwitch() = store.accept(DashboardStore.Intent.CancelSwitch)
+    fun onRetrySwitch(id: String) = store.accept(DashboardStore.Intent.RetrySwitch(id))
     fun onOpenImport(prefill: String) = store.accept(DashboardStore.Intent.OpenImport(prefill))
     fun onCloseImport() = store.accept(DashboardStore.Intent.CloseImport)
     fun onImportProfile(format: ProfileImportFormat, text: String, name: String) =

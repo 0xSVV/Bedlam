@@ -11,6 +11,8 @@ class SessionComponent(
     storeFactory: SessionStoreFactory,
     private val onBack: OnBack,
     private val onOpenSpeedTest: OnOpenSpeedTest,
+    private val onOpenAppSelection: OnOpenAppSelection = OnOpenAppSelection {},
+    private val onOpenLogs: OnOpenLogs = OnOpenLogs {},
 ) : ComponentContext by componentContext {
 
     private val store = instanceKeeper.getStore { storeFactory.create() }
@@ -19,15 +21,24 @@ class SessionComponent(
     val state: StateFlow<SessionStore.State> = store.stateFlow(scope)
 
     fun onRefresh() = store.accept(SessionStore.Intent.Refresh)
-    fun onTogglePrivacyMask() = store.accept(SessionStore.Intent.TogglePrivacyMask)
     fun onBackPressed() = onBack.invoke()
     fun onOpenSpeedTest() = onOpenSpeedTest.invoke()
+    fun onOpenAppSelection() = onOpenAppSelection.invoke()
+    fun onOpenLogs() = onOpenLogs.invoke()
 
     fun interface OnBack {
         fun invoke()
     }
 
     fun interface OnOpenSpeedTest {
+        fun invoke()
+    }
+
+    fun interface OnOpenAppSelection {
+        fun invoke()
+    }
+
+    fun interface OnOpenLogs {
         fun invoke()
     }
 }

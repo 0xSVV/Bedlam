@@ -27,12 +27,16 @@ internal fun ProfileSection(
     editMode: Boolean,
     onNameChanged: (String) -> Unit,
 ) {
+    val nameMissing = editMode && name.isBlank()
     SectionCard(title = stringResource(R.string.profile_config_section_profile)) {
         TextFieldRow(
             label = "name",
             value = name,
             editMode = editMode,
             showDivider = false,
+            isError = nameMissing,
+            errorMessage = if (nameMissing) stringResource(R.string.profile_config_name_required) else null,
+            autoCorrectEnabled = true,
             onChange = onNameChanged,
         )
     }

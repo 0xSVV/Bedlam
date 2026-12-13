@@ -1,10 +1,9 @@
 package ru.shapovalov.bedlam.feature.profileconfig.ui
 
-import android.annotation.SuppressLint
 import android.content.ClipData
 import android.content.ClipDescription
-import android.content.ClipboardManager
 import android.content.Intent
+import android.os.Build
 import android.os.PersistableBundle
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedContent
@@ -15,22 +14,38 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.WindowInsetsSides
+import androidx.compose.foundation.layout.calculateEndPadding
+import androidx.compose.foundation.layout.calculateStartPadding
+import androidx.compose.foundation.layout.consumeWindowInsets
+import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.consumeWindowInsets
 import androidx.compose.foundation.layout.imePadding
-import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.selectableGroup
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.AssistChip
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.ButtonGroupDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.CircularWavyProgressIndicator
 import androidx.compose.material3.DropdownMenu
@@ -42,16 +57,19 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
-import androidx.compose.material3.ScaffoldDefaults
 import androidx.compose.material3.Snackbar
 import androidx.compose.material3.SnackbarDuration
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.SnackbarResult
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.ToggleButton
 import androidx.compose.material3.TopAppBar
+import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -64,11 +82,21 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.input.nestedscroll.nestedScroll
+import androidx.compose.ui.platform.ClipEntry
+import androidx.compose.ui.platform.LocalClipboard
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.launch
 import kotlinx.serialization.json.Json
@@ -84,6 +112,9 @@ import ru.shapovalov.bedlam.ui.theme.spacing
 import ru.shapovalov.hysteria.config.HysteriaConfig
 
 private val SaveProgressSize = 18.dp
+private val SaveActionMinWidth = 64.dp
+private val FloatingToolbarReserveHeight = 96.dp
+private val RealmNumericFields = setOf("stunTimeoutMs", "punchTimeoutMs")
 
 private val ProfileConfigStore.State.toolbarVisible: Boolean
     get() = (draft != null) && !editMode && !isLoading && !notFound && !isDeleting
@@ -93,53 +124,55 @@ private val ClipboardJson = Json {
     encodeDefaults = true
 }
 
-// Android's nullable getter/non-null setter cannot be used as a writable Kotlin property.
-@Suppress("UsePropertyAccessSyntax")
 @Composable
 fun ProfileConfigContent(component: ProfileConfigComponent, modifier: Modifier = Modifier) {
     val state by component.state.collectAsStateWithLifecycle()
     val snackbarHostState = remember { SnackbarHostState() }
     val scope = rememberCoroutineScope()
     val context = LocalContext.current
-    val clipboardManager = remember(context) {
-        context.getSystemService(ClipboardManager::class.java)
-    }
+    val clipboard = LocalClipboard.current
     val clipboardLabel = stringResource(R.string.profile_config_clip_label)
     val copiedMessage = stringResource(R.string.profile_config_copy_success)
     val linkClipLabel = stringResource(R.string.profile_config_link_clip_label)
     val linkCopiedMessage = stringResource(R.string.profile_config_link_copy_success)
     val linkShareTitle = stringResource(R.string.profile_config_action_share_link)
-    val linkUnavailableMessage = stringResource(R.string.profile_config_link_unavailable)
-    var pendingLink by remember { mutableStateOf<PendingLink?>(null) }
+    val jsonShareTitle = stringResource(R.string.profile_config_action_share_json)
+    var showExportDialog by rememberSaveable { mutableStateOf(false) }
 
-    fun deliverLink(action: LinkAction, uri: String) {
-        when (action) {
-            LinkAction.Share -> {
-                val send = Intent(Intent.ACTION_SEND)
-                    .setType("text/plain")
-                    .putExtra(Intent.EXTRA_TEXT, uri)
-                try {
-                    context.startActivity(Intent.createChooser(send, linkShareTitle))
-                } catch (_: Exception) {
-                    // No share target available on device.
+    fun deliverExport(
+        text: String,
+        clipLabel: String,
+        copiedToast: String,
+        shareTitle: String,
+        share: Boolean,
+    ) {
+        if (share) {
+            val send = Intent(Intent.ACTION_SEND)
+                .setType("text/plain")
+                .putExtra(Intent.EXTRA_TEXT, text)
+            try {
+                context.startActivity(Intent.createChooser(send, shareTitle))
+            } catch (_: Exception) {
+                // No share target available on device.
+            }
+        } else {
+            scope.launch {
+                val clip = ClipData.newPlainText(clipLabel, text).apply {
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                        description.extras = PersistableBundle().apply {
+                            putBoolean(ClipDescription.EXTRA_IS_SENSITIVE, true)
+                        }
+                    }
+                }
+                clipboard.setClipEntry(ClipEntry(clip))
+                if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) {
+                    snackbarHostState.currentSnackbarData?.dismiss()
+                    snackbarHostState.showSnackbar(
+                        message = copiedToast,
+                        duration = SnackbarDuration.Short,
+                    )
                 }
             }
-
-            LinkAction.Copy -> {
-                val clip = ClipData.newPlainText(linkClipLabel, uri)
-                clip.description.extras = sensitiveClipExtras()
-                clipboardManager?.setPrimaryClip(clip)
-                scope.launch { snackbarHostState.showSnackbar(linkCopiedMessage) }
-            }
-        }
-    }
-
-    fun exportLink(action: LinkAction) {
-        val current = state.draft ?: return
-        when (val export = planLinkExport(current, state.original?.name.orEmpty())) {
-            is LinkExport.Ready -> deliverLink(action, export.uri)
-            is LinkExport.NeedsConfirmation -> pendingLink = PendingLink(action, export)
-            LinkExport.Unavailable -> scope.launch { snackbarHostState.showSnackbar(linkUnavailableMessage) }
         }
     }
 
@@ -178,9 +211,14 @@ fun ProfileConfigContent(component: ProfileConfigComponent, modifier: Modifier =
         if (state.notFound) component.onClose()
     }
 
+    val scrollBehavior = TopAppBarDefaults.pinnedScrollBehavior()
+    val layoutDirection = LocalLayoutDirection.current
+    val toolbarReserve = if (state.toolbarVisible) FloatingToolbarReserveHeight else 0.dp
     Scaffold(
-        modifier = modifier.fillMaxSize(),
-        contentWindowInsets = ScaffoldDefaults.contentWindowInsets,
+        modifier = modifier
+            .fillMaxSize()
+            .nestedScroll(scrollBehavior.nestedScrollConnection),
+        contentWindowInsets = WindowInsets.safeDrawing,
         topBar = {
             TopAppBar(
                 title = {
@@ -198,63 +236,76 @@ fun ProfileConfigContent(component: ProfileConfigComponent, modifier: Modifier =
                         enabled = !state.isSaving,
                     ) {
                         Icon(
-                            painterResource(R.drawable.ic_arrow_back),
-                            contentDescription = stringResource(R.string.action_back),
+                            painterResource(
+                                if (state.editMode) R.drawable.ic_close else R.drawable.ic_arrow_back
+                            ),
+                            contentDescription = stringResource(
+                                if (state.editMode) R.string.action_cancel else R.string.action_back
+                            ),
                         )
                     }
                 },
                 actions = { TopActions(state, component) },
+                windowInsets = WindowInsets.safeDrawing.only(
+                    WindowInsetsSides.Top + WindowInsetsSides.Horizontal
+                ),
+                scrollBehavior = scrollBehavior,
             )
         },
-        bottomBar = {
-            Box(Modifier.fillMaxWidth().navigationBarsPadding(), contentAlignment = Alignment.Center) {
-                ProfileActionsToolbar(
-                    visible = state.toolbarVisible,
-                    onDelete = component::onRequestDelete,
-                    onShareLink = { exportLink(LinkAction.Share) },
-                    onCopyLink = { exportLink(LinkAction.Copy) },
-                    onCopyConfig = {
-                        val current = state.draft ?: return@ProfileActionsToolbar
-                        val clip = ClipData.newPlainText(
-                            clipboardLabel,
-                            current.toClipboardText(state.original?.name.orEmpty()),
-                        )
-                        clip.description.extras = sensitiveClipExtras()
-                        clipboardManager?.setPrimaryClip(clip)
-                        scope.launch { snackbarHostState.showSnackbar(copiedMessage) }
-                    },
-                    onEdit = component::onEnterEditMode,
-                    modifier = Modifier
-                        .padding(vertical = FloatingToolbarDefaults.ScreenOffset),
-                )
-            }
-        },
         snackbarHost = {
-            SnackbarHost(hostState = snackbarHostState) { Snackbar(snackbarData = it) }
+            SnackbarHost(
+                hostState = snackbarHostState,
+                modifier = Modifier.padding(bottom = toolbarReserve),
+            ) { Snackbar(snackbarData = it) }
         },
     ) { padding ->
+        val contentPadding = PaddingValues(
+            start = padding.calculateStartPadding(layoutDirection),
+            top = padding.calculateTopPadding(),
+            end = padding.calculateEndPadding(layoutDirection),
+            bottom = 0.dp,
+        )
         Box(
             modifier = Modifier
                 .fillMaxSize()
-                .padding(padding)
-                .consumeWindowInsets(padding)
+                .padding(contentPadding)
+                .consumeWindowInsets(contentPadding)
                 .imePadding(),
         ) {
             val draft = state.draft
+            val hasAdvancedNumericErrors = state.invalidNumericFields.any { it !in RealmNumericFields }
             when {
                 state.isLoading -> CenteredSpinner()
                 state.notFound -> NotFoundMessage()
                 draft != null -> ConfigBody(
                     draft = draft,
+                    original = state.original?.config,
                     name = state.draftName.orEmpty(),
+                    originalName = state.original?.name.orEmpty(),
                     editMode = state.editMode,
                     onDraftChanged = component::onDraftChanged,
                     onNameChanged = component::onDraftNameChanged,
                     onNumericValidityChanged = component::onNumericFieldValidityChanged,
+                    onResetChanges = component::onResetChanges,
                     hasNumericErrors = state.invalidNumericFields.isNotEmpty(),
+                    hasAdvancedNumericErrors = hasAdvancedNumericErrors,
+                    resetGeneration = state.resetGeneration,
+                    extraBottomPadding = padding.calculateBottomPadding() + toolbarReserve,
                 )
             }
 
+            ProfileActionsToolbar(
+                visible = state.toolbarVisible,
+                onDelete = component::onRequestDelete,
+                onExport = { showExportDialog = true },
+                onEdit = component::onEnterEditMode,
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .windowInsetsPadding(
+                        WindowInsets.safeDrawing.only(WindowInsetsSides.Bottom + WindowInsetsSides.Horizontal)
+                    )
+                    .padding(vertical = FloatingToolbarDefaults.ScreenOffset),
+            )
         }
     }
 
@@ -272,53 +323,171 @@ fun ProfileConfigContent(component: ProfileConfigComponent, modifier: Modifier =
         )
     }
 
-    pendingLink?.let { pending ->
-        LinkWarningDialog(
-            pending = pending,
-            onConfirm = {
-                pendingLink = null
-                deliverLink(pending.action, pending.export.uri)
-            },
-        ) { pendingLink = null }
+    if (showExportDialog) {
+        val current = state.draft
+        val currentName = state.original?.name.orEmpty()
+        if (current != null) {
+            ProfileExportDialog(
+                config = current,
+                profileName = currentName,
+                onDeliver = { text, isLink, share ->
+                    showExportDialog = false
+                    deliverExport(
+                        text = text,
+                        clipLabel = if (isLink) linkClipLabel else clipboardLabel,
+                        copiedToast = if (isLink) linkCopiedMessage else copiedMessage,
+                        shareTitle = if (isLink) linkShareTitle else jsonShareTitle,
+                        share = share,
+                    )
+                },
+                onDismiss = { showExportDialog = false },
+            )
+        }
     }
 }
 
-private enum class LinkAction { Share, Copy }
+private enum class ExportFormat { Link, Json }
 
-private data class PendingLink(val action: LinkAction, val export: LinkExport.NeedsConfirmation)
-
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun LinkWarningDialog(
-    pending: PendingLink,
-    onConfirm: () -> Unit,
+internal fun ProfileExportDialog(
+    config: HysteriaConfig,
+    profileName: String,
+    onDeliver: (text: String, isLink: Boolean, share: Boolean) -> Unit,
     onDismiss: () -> Unit,
 ) {
-    val warnings = pending.export.warnings
-    val gaps = warnings - LinkWarning.InsecureWithoutPinElsewhere
+    val spacing = MaterialTheme.spacing
+    val linkPlan = remember(config, profileName) { planLinkExport(config, profileName) }
+    val defaultFormat = if (linkPlan is LinkExport.Unavailable) ExportFormat.Json else ExportFormat.Link
+    var format by rememberSaveable { mutableStateOf(defaultFormat) }
+
+    val linkUri = when (linkPlan) {
+        is LinkExport.Ready -> linkPlan.uri
+        is LinkExport.NeedsConfirmation -> linkPlan.uri
+        LinkExport.Unavailable -> null
+    }
+    val linkWarnings = (linkPlan as? LinkExport.NeedsConfirmation)?.warnings.orEmpty()
+    val gaps = linkWarnings - LinkWarning.InsecureWithoutPinElsewhere
+    val jsonText = remember(config, profileName) { config.toClipboardText(profileName) }
+    val activePayload = if (format == ExportFormat.Link) linkUri else jsonText
+    val canDeliver = activePayload != null
+
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text(stringResource(R.string.profile_config_link_warning_title)) },
+        title = { Text(stringResource(R.string.profile_config_export_title)) },
         text = {
-            Column(verticalArrangement = Arrangement.spacedBy(MaterialTheme.spacing.small)) {
-                if (LinkWarning.InsecureWithoutPinElsewhere in warnings) {
-                    Text(stringResource(R.string.profile_config_link_warning_insecure_pin))
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(spacing.small),
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .selectableGroup(),
+                    horizontalArrangement = Arrangement.spacedBy(ButtonGroupDefaults.ConnectedSpaceBetween),
+                ) {
+                    ToggleButton(
+                        checked = format == ExportFormat.Link,
+                        onCheckedChange = { if (it) format = ExportFormat.Link },
+                        shapes = ButtonGroupDefaults.connectedLeadingButtonShapes(),
+                        modifier = Modifier
+                            .weight(1f)
+                            .semantics { role = Role.RadioButton },
+                    ) {
+                        Text(
+                            text = stringResource(R.string.import_format_link),
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                    ToggleButton(
+                        checked = format == ExportFormat.Json,
+                        onCheckedChange = { if (it) format = ExportFormat.Json },
+                        shapes = ButtonGroupDefaults.connectedTrailingButtonShapes(),
+                        modifier = Modifier
+                            .weight(1f)
+                            .semantics { role = Role.RadioButton },
+                    ) {
+                        Text(
+                            text = stringResource(R.string.profile_config_export_format_json),
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
                 }
-                if (gaps.isNotEmpty()) {
-                    Text(stringResource(R.string.profile_config_link_warning_intro))
-                    gaps.forEach { Text("• ${it.label()}") }
+
+                Text(
+                    text = stringResource(R.string.profile_config_export_credentials_warning),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.error,
+                )
+
+                if (format == ExportFormat.Link) {
+                    if (linkUri == null) {
+                        Text(
+                            text = stringResource(R.string.profile_config_link_unavailable),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    } else {
+                        Text(
+                            text = stringResource(R.string.profile_config_export_link_desc),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                        if (LinkWarning.InsecureWithoutPinElsewhere in linkWarnings) {
+                            Text(
+                                text = stringResource(R.string.profile_config_link_warning_insecure_pin),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.error,
+                            )
+                        }
+                        if (gaps.isNotEmpty()) {
+                            Text(
+                                text = stringResource(R.string.profile_config_link_warning_intro),
+                                style = MaterialTheme.typography.labelMedium,
+                            )
+                            gaps.forEach {
+                                Text(
+                                    text = "• ${it.label()}",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
+                        }
+                    }
+                } else {
+                    Text(
+                        text = stringResource(R.string.profile_config_export_json_desc),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
                 }
             }
         },
         confirmButton = {
-            TextButton(onClick = onConfirm) {
-                Text(
-                    stringResource(
-                        when (pending.action) {
-                            LinkAction.Share -> R.string.profile_config_action_share_link
-                            LinkAction.Copy -> R.string.profile_config_action_copy_link
-                        },
-                    ),
-                )
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(spacing.xSmall),
+                verticalArrangement = Arrangement.spacedBy(spacing.xSmall),
+            ) {
+                TextButton(
+                    enabled = canDeliver,
+                    onClick = {
+                        activePayload?.let { onDeliver(it, format == ExportFormat.Link, false) }
+                    },
+                ) {
+                    Text(stringResource(R.string.profile_config_action_copy_menu))
+                }
+                TextButton(
+                    enabled = canDeliver,
+                    onClick = {
+                        activePayload?.let { onDeliver(it, format == ExportFormat.Link, true) }
+                    },
+                ) {
+                    Text(stringResource(R.string.session_action_share))
+                }
             }
         },
         dismissButton = {
@@ -347,11 +516,6 @@ private fun SnackbarHostState.dismissShowing(message: String) {
     currentSnackbarData?.takeIf { it.visuals.message == message }?.dismiss()
 }
 
-@SuppressLint("InlinedApi")
-private fun sensitiveClipExtras() = PersistableBundle().apply {
-    putBoolean(ClipDescription.EXTRA_IS_SENSITIVE, true)
-}
-
 @Composable
 private fun TopActions(
     state: ProfileConfigStore.State,
@@ -371,22 +535,21 @@ private fun TopActions(
         if (!editMode) {
             Spacer(Modifier.size(0.dp))
         } else {
-            Row {
-                TextButton(onClick = component::onCancelEdit, enabled = !state.isSaving) {
-                    Text(stringResource(R.string.action_cancel))
-                }
-                TextButton(
-                    onClick = component::onSave,
-                    enabled = !state.isSaving && state.canSave,
-                ) {
-                    if (state.isSaving) {
-                        CircularProgressIndicator(
-                            modifier = Modifier.size(SaveProgressSize),
-                            strokeWidth = 2.dp,
-                        )
-                    } else {
-                        Text(stringResource(R.string.action_save))
-                    }
+            TextButton(
+                onClick = component::onSave,
+                enabled = !state.isSaving && state.canSave,
+                modifier = Modifier.defaultMinSize(minWidth = SaveActionMinWidth),
+            ) {
+                if (state.isSaving) {
+                    val savingCd = stringResource(R.string.profile_config_saving_cd)
+                    CircularProgressIndicator(
+                        modifier = Modifier
+                            .size(SaveProgressSize)
+                            .semantics { contentDescription = savingCd },
+                        strokeWidth = 2.dp,
+                    )
+                } else {
+                    Text(stringResource(R.string.action_save))
                 }
             }
         }
@@ -397,13 +560,11 @@ private fun TopActions(
 internal fun ProfileActionsToolbar(
     visible: Boolean,
     onDelete: () -> Unit,
-    onShareLink: () -> Unit,
-    onCopyLink: () -> Unit,
-    onCopyConfig: () -> Unit,
+    onExport: () -> Unit,
     onEdit: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    var copyMenuOpen by remember { mutableStateOf(value = false) }
+    var overflowOpen by remember { mutableStateOf(value = false) }
     val motion = MaterialTheme.motionScheme
     AnimatedVisibility(
         visible = visible,
@@ -425,39 +586,37 @@ internal fun ProfileActionsToolbar(
                 }
             },
         ) {
-            IconButton(onClick = onDelete) {
-                Icon(
-                    painterResource(R.drawable.ic_delete),
-                    contentDescription = stringResource(R.string.profile_config_action_delete),
-                    tint = MaterialTheme.colorScheme.error,
-                )
-            }
-            IconButton(onClick = onShareLink) {
+            IconButton(onClick = onExport) {
                 Icon(
                     painter = painterResource(R.drawable.ic_share),
-                    contentDescription = stringResource(R.string.profile_config_action_share_link),
+                    contentDescription = stringResource(R.string.profile_config_export_title),
                 )
             }
             Box {
-                IconButton(onClick = { copyMenuOpen = true }) {
+                IconButton(onClick = { overflowOpen = true }) {
                     Icon(
-                        painter = painterResource(R.drawable.ic_content_copy),
-                        contentDescription = stringResource(R.string.profile_config_action_copy_menu),
+                        painter = painterResource(R.drawable.ic_more_vert),
+                        contentDescription = stringResource(R.string.profile_config_action_more_cd),
                     )
                 }
-                DropdownMenu(expanded = copyMenuOpen, onDismissRequest = { copyMenuOpen = false }) {
+                DropdownMenu(expanded = overflowOpen, onDismissRequest = { overflowOpen = false }) {
                     DropdownMenuItem(
-                        text = { Text(stringResource(R.string.profile_config_action_copy_link)) },
-                        onClick = {
-                            copyMenuOpen = false
-                            onCopyLink()
+                        text = {
+                            Text(
+                                text = stringResource(R.string.profile_config_action_delete),
+                                color = MaterialTheme.colorScheme.error,
+                            )
                         },
-                    )
-                    DropdownMenuItem(
-                        text = { Text(stringResource(R.string.profile_config_action_copy)) },
+                        leadingIcon = {
+                            Icon(
+                                painter = painterResource(R.drawable.ic_delete),
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.error,
+                            )
+                        },
                         onClick = {
-                            copyMenuOpen = false
-                            onCopyConfig()
+                            overflowOpen = false
+                            onDelete()
                         },
                     )
                 }
@@ -523,10 +682,23 @@ internal fun ConfigBody(
     editMode: Boolean,
     onDraftChanged: (HysteriaConfig) -> Unit,
     onNameChanged: (String) -> Unit,
+    original: HysteriaConfig? = null,
+    originalName: String = name,
     onNumericValidityChanged: (String, Boolean) -> Unit = { _, _ -> },
+    onResetChanges: () -> Unit = {
+        if (original != null) {
+            onDraftChanged(original)
+            onNameChanged(originalName)
+        }
+    },
     hasNumericErrors: Boolean = false,
+    hasAdvancedNumericErrors: Boolean = hasNumericErrors,
+    resetGeneration: Long = 0L,
+    extraBottomPadding: Dp = 0.dp,
 ) {
     var advancedExpanded by rememberSaveable { mutableStateOf(value = false) }
+    val listState = rememberLazyListState()
+    val scope = rememberCoroutineScope()
     val latestDraft by rememberUpdatedState(draft)
     val onServerChanged = remember(onDraftChanged) {
         { value: ru.shapovalov.hysteria.config.ServerCredentials ->
@@ -573,29 +745,117 @@ internal fun ConfigBody(
             onDraftChanged(latestDraft.copy(behavior = value))
         }
     }
-    LazyColumn(
-        modifier = Modifier.fillMaxSize(),
-        contentPadding = PaddingValues(
-            start = MaterialTheme.spacing.large,
-            end = MaterialTheme.spacing.large,
-            top = MaterialTheme.spacing.medium,
-            bottom = MaterialTheme.spacing.medium,
-        ),
-        verticalArrangement = Arrangement.spacedBy(MaterialTheme.spacing.medium),
-    ) {
+
+    val changedSectionsCount = remember(draft, original, name, originalName) {
+        if (original == null) {
+            0
+        } else {
+            var count = 0
+            if (name != originalName) count++
+            if (draft.server != original.server) count++
+            if (draft.realm != original.realm) count++
+            if (draft.tls != original.tls) count++
+            if (draft.obfuscation != original.obfuscation) count++
+            if (draft.quic != original.quic) count++
+            if (draft.congestion != original.congestion) count++
+            if (draft.bandwidth != original.bandwidth) count++
+            if (draft.transport != original.transport) count++
+            if (draft.behavior != original.behavior) count++
+            count
+        }
+    }
+    val showChangedSummary = editMode && original != null && (changedSectionsCount > 0 || hasNumericErrors)
+    val effectiveChangedCount = maxOf(changedSectionsCount, if (hasNumericErrors) 1 else 0)
+    val hasRealm = isRealmAddress(draft.server.address) || (draft.realm != null)
+    val serverIndex = if (showChangedSummary) 3 else 2
+    val tlsIndex = serverIndex + if (hasRealm) 2 else 1
+    val advancedIndex = tlsIndex + 1
+
+    CompositionLocalProvider(LocalProfileEditorResetGeneration provides resetGeneration) {
+        LazyColumn(
+            state = listState,
+            modifier = Modifier.fillMaxSize(),
+            contentPadding = PaddingValues(
+                start = MaterialTheme.spacing.large,
+                end = MaterialTheme.spacing.large,
+                top = MaterialTheme.spacing.medium,
+                bottom = MaterialTheme.spacing.medium + extraBottomPadding,
+            ),
+            verticalArrangement = Arrangement.spacedBy(MaterialTheme.spacing.medium),
+        ) {
+            item(key = "section-nav", contentType = "section-nav") {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(MaterialTheme.spacing.small),
+                ) {
+                    AssistChip(
+                        onClick = { scope.launch { listState.animateScrollToItem(serverIndex) } },
+                        label = { Text(stringResource(R.string.profile_config_section_server)) },
+                    )
+                    AssistChip(
+                        onClick = { scope.launch { listState.animateScrollToItem(tlsIndex) } },
+                        label = { Text(stringResource(R.string.profile_config_section_tls)) },
+                    )
+                    AssistChip(
+                        onClick = {
+                            advancedExpanded = true
+                            scope.launch { listState.animateScrollToItem(advancedIndex) }
+                        },
+                        label = { Text(stringResource(R.string.routing_tab_advanced)) },
+                    )
+                }
+            }
+            if (showChangedSummary) {
+                item(key = "changed-summary", contentType = "changed-summary") {
+                    Surface(
+                        shape = MaterialTheme.shapes.medium,
+                        color = MaterialTheme.colorScheme.secondaryContainer,
+                        contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(
+                                    start = MaterialTheme.spacing.medium,
+                                    end = MaterialTheme.spacing.xSmall,
+                                    top = MaterialTheme.spacing.xSmall,
+                                    bottom = MaterialTheme.spacing.xSmall,
+                                ),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                        ) {
+                            Text(
+                                text = pluralStringResource(
+                                    R.plurals.profile_config_changed_sections,
+                                    effectiveChangedCount,
+                                    effectiveChangedCount,
+                                ),
+                                style = MaterialTheme.typography.labelLarge,
+                                modifier = Modifier.weight(1f),
+                            )
+                            TextButton(onClick = onResetChanges) {
+                                Text(stringResource(R.string.profile_config_action_reset_changes))
+                            }
+                        }
+                    }
+                }
+            }
         item(key = "profile", contentType = "profile") { ProfileSection(name, editMode, onNameChanged) }
         item(key = "server", contentType = "server") { ServerSection(draft.server, editMode, onServerChanged) }
-        if (isRealmAddress(draft.server.address) || (draft.realm != null)) {
+        if (hasRealm) {
             item(key = "realm", contentType = "realm") {
                 RealmSection(draft.realm, editMode, onRealmChanged, onNumericValidityChanged)
             }
         }
         item(key = "tls", contentType = "tls") { TlsSection(draft.tls, editMode, onTlsChanged) }
-        val showAdvanced = advancedExpanded || hasNumericErrors
+        val showAdvanced = advancedExpanded || hasAdvancedNumericErrors
         item(key = "advanced-toggle", contentType = "advanced-toggle") {
             TextButton(
                 onClick = { advancedExpanded = !advancedExpanded },
-                enabled = !hasNumericErrors,
+                enabled = !hasAdvancedNumericErrors,
                 modifier = Modifier.fillMaxWidth(),
             ) {
                 Text(
@@ -630,6 +890,7 @@ internal fun ConfigBody(
             }
         }
         item(key = "docs", contentType = "docs") { DocsFooter() }
+        }
     }
 }
 
@@ -658,8 +919,8 @@ private fun DocsFooter() {
             style = MaterialTheme.typography.titleSmallEmphasized,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.weight(1f),
         )
-        Spacer(Modifier.weight(1f))
         Icon(
             painterResource(R.drawable.ic_keyboard_arrow_right),
             contentDescription = null,

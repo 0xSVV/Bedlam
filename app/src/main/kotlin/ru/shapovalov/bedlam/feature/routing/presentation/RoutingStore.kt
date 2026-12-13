@@ -1,11 +1,13 @@
 package ru.shapovalov.bedlam.feature.routing.presentation
 
 import com.arkivanov.mvikotlin.core.store.Store
+import ru.shapovalov.bedlam.core.appfilter.domain.model.AppFilter
 import ru.shapovalov.bedlam.core.routing.domain.model.DirectRouteSource
 import ru.shapovalov.bedlam.core.routing.domain.model.DnsMode
 import ru.shapovalov.bedlam.core.routing.domain.model.Ipv6Mode
 import ru.shapovalov.bedlam.core.routing.domain.model.ResolvedSource
 import ru.shapovalov.bedlam.core.routing.domain.model.RoutingConfig
+import ru.shapovalov.bedlam.core.vpn.AppliedAppPolicy
 import ru.shapovalov.hysteria.api.DnsTransport
 
 interface RoutingStore : Store<RoutingStore.Intent, RoutingStore.State, Nothing> {
@@ -43,7 +45,12 @@ interface RoutingStore : Store<RoutingStore.Intent, RoutingStore.State, Nothing>
 
     data class State(
         val config: RoutingConfig = RoutingConfig(),
+        val appFilter: AppFilter = AppFilter(),
+        val appliedAppPolicy: AppliedAppPolicy? = null,
+        val lockdownEnabled: Boolean = false,
         val isRefreshing: Boolean = false,
         val removedSource: ResolvedSource? = null,
+        val remoteDnsSaveRevision: Long = 0L,
+        val directDnsSaveRevision: Long = 0L,
     )
 }

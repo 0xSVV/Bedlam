@@ -15,6 +15,8 @@ class DashboardContainerComponentFactory(
         componentContext: ComponentContext,
         onStartVpn: DashboardContainerComponent.OnStartVpn,
         onStopVpn: DashboardContainerComponent.OnStopVpn,
+        onOpenAppSelection: () -> Unit = {},
+        onOpenLogs: () -> Unit = {},
     ): DashboardContainerComponent = DashboardContainerComponent(
         componentContext,
         dashboardFactory,
@@ -22,5 +24,7 @@ class DashboardContainerComponentFactory(
         profileConfigFactory,
         onStartVpn,
         onStopVpn,
+        onOpenAppSelection,
+        onOpenLogs,
     )
 }

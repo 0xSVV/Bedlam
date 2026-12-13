@@ -47,6 +47,70 @@ class LogsReducerTest {
     }
 
     @Test
+    fun `query filters messages and sources case-insensitively and updates incrementally`() {
+        val initial = listOf(
+            LogEntry(LogLevel.INFO, "dns", "resolved example.com", 1000L, seq = 1L),
+            LogEntry(LogLevel.WARN, "vpn", "handshake timeout", 2000L, seq = 2L),
+            LogEntry(LogLevel.ERROR, "quic", "DNS fallback failed", 3000L, seq = 3L),
+        )
+        val live = reduce(LogsStore.State(), Msg.LiveUpdated(initial, DroppedLines(), 0L))
+
+        val queried = reduce(live, Msg.QueryChanged("  dns "))
+        assertEquals(listOf(1L, 3L), queried.visibleEntries.seqs())
+
+        val appended = initial + listOf(
+            LogEntry(LogLevel.INFO, "vpn", "tunnel established", 4000L, seq = 4L),
+            LogEntry(LogLevel.INFO, "dns", "upstream ready", 5000L, seq = 5L),
+        )
+        val updated = reduce(queried, Msg.LiveUpdated(appended, DroppedLines(), 0L))
+        assertEquals(listOf(1L, 3L, 5L), updated.visibleEntries.seqs())
+    }
+
+    @Test
+    fun `source filter narrows visible entries and reset restores all`() {
+        val entries = listOf(
+            LogEntry(LogLevel.DEBUG, "dns", "cache miss", 1000L, seq = 1L),
+            LogEntry(LogLevel.INFO, "vpn", "connected", 2000L, seq = 2L),
+            LogEntry(LogLevel.WARN, "dns", "upstream slow", 3000L, seq = 3L),
+        )
+        val live = reduce(LogsStore.State(), Msg.LiveUpdated(entries, DroppedLines(), 0L))
+
+        val dnsOnly = reduce(live, Msg.SourceSelected("DNS"))
+        assertEquals(listOf(3L), dnsOnly.visibleEntries.seqs())
+
+        val reset = reduce(
+            reduce(dnsOnly, Msg.QueryChanged("missing")),
+            Msg.FiltersReset,
+        )
+        assertEquals(LogLevel.DEBUG, reset.minLevel)
+        assertEquals("", reset.query)
+        assertEquals(null, reset.selectedSource)
+        assertEquals(listOf(1L, 2L, 3L), reset.visibleEntries.seqs())
+    }
+
+    @Test
+    fun `paused state counts live entries arriving after the frozen snapshot`() {
+        val live = reduce(LogsStore.State(), Msg.LiveUpdated(lines(0..2), DroppedLines(), 0L))
+        val paused = reduce(live, Msg.Paused(live.liveEntries))
+        assertEquals(0, paused.pausedNewCount)
+
+        val arrived = reduce(paused, Msg.LiveUpdated(lines(0..6), DroppedLines(), 0L))
+        assertEquals(4, arrived.pausedNewCount)
+
+        val resumed = reduce(arrived, Msg.Resumed)
+        assertEquals(0, resumed.pausedNewCount)
+    }
+
+    @Test
+    fun `paused on empty buffer counts first seq-0 entry as new`() {
+        val paused = reduce(LogsStore.State(), Msg.Paused(emptyList()))
+        assertEquals(0, paused.pausedNewCount)
+
+        val arrived = reduce(paused, Msg.LiveUpdated(lines(0..1), DroppedLines(), 0L))
+        assertEquals(2, arrived.pausedNewCount)
+    }
+
+    @Test
     fun `evicted lines leave the visible list`() {
         val full = reduce(LogsStore.State(), Msg.LiveUpdated(lines(0..99), DroppedLines(), 0L))
 

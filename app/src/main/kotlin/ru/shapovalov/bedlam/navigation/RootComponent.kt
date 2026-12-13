@@ -51,6 +51,8 @@ class RootComponent(
                         ctx,
                         { profile -> dispatchStartVpn(profile) },
                         { onStopVpn.invoke() },
+                        onOpenAppSelection = { openAppSelection() },
+                        onOpenLogs = { onTabSelected(Tab.Logs) },
                     )
                 )
 
@@ -91,6 +93,11 @@ class RootComponent(
     fun onImportLink(link: String) {
         navigation.bringToFront(Config.Dashboard)
         (childStack.value.active.instance as? Child.Dashboard)?.component?.onImportLink(link)
+    }
+
+    fun openAppSelection() {
+        navigation.bringToFront(Config.Settings)
+        (childStack.value.active.instance as? Child.Settings)?.component?.onOpenAppSelection()
     }
 
     private fun dispatchStartVpn(profile: Profile) {

@@ -11,6 +11,7 @@ interface ProfileConfigStore : Store<ProfileConfigStore.Intent, ProfileConfigSto
         data object LeaveEditMode : Intent
         data object CancelDiscard : Intent
         data object DiscardChanges : Intent
+        data object ResetChanges : Intent
         data class UpdateDraft(val config: HysteriaConfig) : Intent
         data class UpdateDraftName(val name: String) : Intent
         data class SetNumericFieldValidity(val field: String, val valid: Boolean) : Intent
@@ -38,6 +39,7 @@ interface ProfileConfigStore : Store<ProfileConfigStore.Intent, ProfileConfigSto
         val offerReconnect: Boolean = false,
         val saveError: String? = null,
         val invalidNumericFields: Set<String> = emptySet(),
+        val resetGeneration: Long = 0L,
     ) {
         val isDirty: Boolean
             get() = draft != null && original != null &&

@@ -1,7 +1,9 @@
 package ru.shapovalov.bedlam.ui.theme
 
 import androidx.compose.foundation.isSystemInDarkTheme
+import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.MotionScheme
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
@@ -110,17 +112,19 @@ private val darkScheme = darkColorScheme(
     surfaceContainerHighest = surfaceContainerHighestDark,
 )
 
+@OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 fun BedlamTheme(
     darkTheme: Boolean = isSystemInDarkTheme(),
     content: @Composable () -> Unit,
 ) {
     CompositionLocalProvider(
-        LocalSpacing provides Spacing(),
+        LocalSpacing provides DefaultSpacing,
         LocalExtendedColors provides if (darkTheme) darkExtendedColors else lightExtendedColors,
     ) {
         MaterialTheme(
             colorScheme = if (darkTheme) darkScheme else lightScheme,
+            motionScheme = MotionScheme.expressive(),
             typography = BedlamTypography,
             content = content,
         )

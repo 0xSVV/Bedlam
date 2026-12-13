@@ -138,20 +138,20 @@ class UpdateExecutorTest {
     }
 
     @Test
-    fun `back on the offer counts as a skip`() = runTest {
+    fun `back on the offer dismisses without counting a skip`() = runTest {
         val repository = FakeUpdateRepository()
         store(repository).disposeAfter { store ->
             val labels = store.recordLabels()
 
             store.accept(UpdateStore.Intent.Back)
 
-            assertEquals(listOf("9.9.9"), repository.skipped)
+            assertEquals(emptyList<String>(), repository.skipped)
             assertEquals(listOf(UpdateStore.Label.Dismiss), labels)
         }
     }
 
     @Test
-    fun `back after a failed install counts as a skip`() = runTest {
+    fun `back after a failed install dismisses without counting a skip`() = runTest {
         val repository = FakeUpdateRepository()
         val installer = FakeUpdateInstaller()
         store(repository, installer).disposeAfter { store ->
@@ -160,8 +160,33 @@ class UpdateExecutorTest {
 
             store.accept(UpdateStore.Intent.Back)
 
-            assertEquals(listOf("9.9.9"), repository.skipped)
+            assertEquals(emptyList<String>(), repository.skipped)
             assertEquals(listOf(UpdateStore.Label.Dismiss), labels)
+        }
+    }
+
+    @Test
+    fun `back on manual check dismisses without counting a skip`() = runTest {
+        val repository = FakeUpdateRepository()
+        store(repository, trigger = UpdateTrigger.ManualCheck).disposeAfter { store ->
+            val labels = store.recordLabels()
+
+            store.accept(UpdateStore.Intent.Back)
+
+            assertEquals(emptyList<String>(), repository.skipped)
+            assertEquals(listOf(UpdateStore.Label.Dismiss), labels)
+        }
+    }
+
+    @Test
+    fun `cancelled install returning to idle resets installing phase`() = runTest {
+        val installer = FakeUpdateInstaller()
+        store(FakeUpdateRepository(), installer).disposeAfter { store ->
+            installer.status.value = InstallStatus.InProgress
+            assertEquals(UpdateStore.State.Phase.Installing, store.state.phase)
+
+            installer.status.value = InstallStatus.Idle
+            assertEquals(UpdateStore.State.Phase.Idle, store.state.phase)
         }
     }
 

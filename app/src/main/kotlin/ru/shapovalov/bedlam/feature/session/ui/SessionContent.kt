@@ -1,7 +1,9 @@
 package ru.shapovalov.bedlam.feature.session.ui
 
 import android.content.ClipData
+import android.content.ClipDescription
 import android.os.Build
+import android.os.PersistableBundle
 import android.text.format.DateFormat
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedContent
@@ -20,10 +22,16 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.WindowInsetsSides
+import androidx.compose.foundation.layout.calculateEndPadding
+import androidx.compose.foundation.layout.calculateStartPadding
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -38,6 +46,7 @@ import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
+import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -50,24 +59,32 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.MotionDurationScale
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.platform.ClipEntry
 import androidx.compose.ui.platform.LocalClipboard
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalInspectionMode
+import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.hideFromAccessibility
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.IntSize
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.launch
 import ru.shapovalov.bedlam.R
-import ru.shapovalov.bedlam.core.appfilter.domain.model.AppFilterMode
+import ru.shapovalov.bedlam.core.vpn.BedlamLookupPolicy
+import ru.shapovalov.bedlam.core.vpn.resolveBedlamLookupPolicy
 import ru.shapovalov.bedlam.feature.session.data.WorldMapAssetLoader
 import ru.shapovalov.bedlam.feature.session.domain.model.WorldMapData
 import ru.shapovalov.bedlam.feature.session.presentation.SessionComponent
@@ -90,9 +107,10 @@ fun SessionContent(component: SessionComponent, modifier: Modifier = Modifier) {
         state = state,
         worldMapData = worldMapData,
         onRefresh = component::onRefresh,
-        onTogglePrivacyMask = component::onTogglePrivacyMask,
         onBack = component::onBackPressed,
         onOpenSpeedTest = component::onOpenSpeedTest,
+        onOpenAppSelection = component::onOpenAppSelection,
+        onOpenLogs = component::onOpenLogs,
         modifier = modifier,
     )
 }
@@ -103,10 +121,11 @@ internal fun SessionScreen(
     state: SessionStore.State,
     worldMapData: WorldMapData?,
     onRefresh: () -> Unit,
-    onTogglePrivacyMask: () -> Unit,
     onBack: () -> Unit,
     onOpenSpeedTest: () -> Unit,
     modifier: Modifier = Modifier,
+    onOpenAppSelection: () -> Unit = {},
+    onOpenLogs: () -> Unit = {},
 ) {
     val spacing = MaterialTheme.spacing
     val clipboard = LocalClipboard.current
@@ -117,6 +136,8 @@ internal fun SessionScreen(
     var isMapOpen by rememberSaveable { mutableStateOf(false) }
     var isMapMounted by rememberSaveable { mutableStateOf(isMapOpen) }
     val explorerAssets = rememberSessionMapExplorerAssets(worldMapData)
+    val mapLauncherFocusRequester = remember { FocusRequester() }
+    var restoreFocusAfterMapClose by remember { mutableStateOf(false) }
 
     var rootPosInRoot by remember { mutableStateOf(Offset.Zero) }
     var rootSize by remember { mutableStateOf(IntSize.Zero) }
@@ -128,14 +149,22 @@ internal fun SessionScreen(
         val motionScale = currentCoroutineContext()[MotionDurationScale] ?: return@LaunchedEffect
         snapshotFlow { motionScale.scaleFactor > 0f }.collect { motionEnabled = it }
     }
-    LaunchedEffect(state.privacyMasked) {
-        if (state.privacyMasked && isMapOpen) {
-            isMapOpen = false
+    LaunchedEffect(isMapMounted) {
+        if (!isMapMounted && restoreFocusAfterMapClose) {
+            restoreFocusAfterMapClose = false
+            try {
+                mapLauncherFocusRequester.requestFocus()
+            } catch (_: Exception) {
+                // Launcher not currently attached.
+            }
         }
     }
-    // Single shared rose phase passed without reading .value here so the card and fullscreen map
-    // stay rotationally locked across transitions with zero recomposition of SessionScreen.
-    val sharedRosePhase = if (motionEnabled && !isPreview) {
+
+    val infoLat = state.info?.latitude
+    val infoLon = state.info?.longitude
+    val hasVisibleMarker = infoLat != null && infoLon != null && infoLat.isFinite() && infoLon.isFinite()
+    // Single shared rose phase active only when a marker is visible (stopped on empty/error).
+    val sharedRosePhase = if (motionEnabled && !isPreview && hasVisibleMarker) {
         rememberInfiniteTransition(label = "session-shared-rose").animateFloat(
             initialValue = 0f,
             targetValue = 1f,
@@ -150,6 +179,7 @@ internal fun SessionScreen(
     }
 
     BackHandler(enabled = isMapOpen) {
+        restoreFocusAfterMapClose = true
         isMapOpen = false
     }
 
@@ -161,7 +191,14 @@ internal fun SessionScreen(
 
     val onCopy: (String, String) -> Unit = { label, value ->
         scope.launch {
-            clipboard.setClipEntry(ClipEntry(ClipData.newPlainText(label, value)))
+            val clipData = ClipData.newPlainText(label, value).apply {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                    description.extras = PersistableBundle().apply {
+                        putBoolean(ClipDescription.EXTRA_IS_SENSITIVE, true)
+                    }
+                }
+            }
+            clipboard.setClipEntry(ClipEntry(clipData))
             if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) {
                 snackbarHostState.currentSnackbarData?.dismiss()
                 snackbarHostState.showSnackbar(
@@ -179,7 +216,7 @@ internal fun SessionScreen(
         }
     }
 
-    val spinRotation = if (!isMapOpen && state.isLoading) {
+    val spinRotation = if (!isMapOpen && state.isLoading && motionEnabled) {
         rememberInfiniteTransition(label = "session-refresh-spin").animateFloat(
             initialValue = 0f,
             targetValue = 360f,
@@ -201,8 +238,23 @@ internal fun SessionScreen(
                 rootSize = coords.size
             },
     ) {
+        val scaffoldIsolation = if (isMapOpen) {
+            Modifier
+                .focusProperties { canFocus = false }
+                .semantics { hideFromAccessibility() }
+                .clearAndSetSemantics {}
+        } else {
+            Modifier
+        }
+
+        val scrollBehavior = TopAppBarDefaults.pinnedScrollBehavior()
+        val layoutDirection = LocalLayoutDirection.current
         Scaffold(
-            modifier = Modifier.fillMaxSize(),
+            modifier = Modifier
+                .fillMaxSize()
+                .nestedScroll(scrollBehavior.nestedScrollConnection)
+                .then(scaffoldIsolation),
+            contentWindowInsets = WindowInsets.safeDrawing,
             snackbarHost = {
                 SnackbarHost(hostState = snackbarHostState) { data -> Snackbar(snackbarData = data) }
             },
@@ -215,7 +267,7 @@ internal fun SessionScreen(
                         )
                     },
                     navigationIcon = {
-                        IconButton(onClick = onBack) {
+                        IconButton(onClick = onBack, enabled = !isMapOpen) {
                             Icon(
                                 painterResource(R.drawable.ic_arrow_back),
                                 contentDescription = stringResource(R.string.action_back),
@@ -223,7 +275,10 @@ internal fun SessionScreen(
                         }
                     },
                     actions = {
-                        IconButton(onClick = onRefresh, enabled = !state.isLoading) {
+                        IconButton(
+                            onClick = onRefresh,
+                            enabled = !isMapOpen && !state.isLoading && !state.isRouteInFlux,
+                        ) {
                             Icon(
                                 painterResource(R.drawable.ic_refresh),
                                 contentDescription = stringResource(R.string.session_action_refresh_cd),
@@ -233,31 +288,37 @@ internal fun SessionScreen(
                             )
                         }
                     },
+                    windowInsets = WindowInsets.safeDrawing.only(
+                        WindowInsetsSides.Top + WindowInsetsSides.Horizontal
+                    ),
+                    scrollBehavior = scrollBehavior,
                 )
             },
         ) { padding ->
             Column(
                 modifier = Modifier
                     .fillMaxSize()
-                    .padding(padding)
+                    .padding(
+                        start = padding.calculateStartPadding(layoutDirection),
+                        top = padding.calculateTopPadding(),
+                        end = padding.calculateEndPadding(layoutDirection),
+                    )
                     .verticalScroll(rememberScrollState())
-                    .padding(horizontal = spacing.large, vertical = spacing.medium),
+                    .padding(
+                        start = spacing.large,
+                        end = spacing.large,
+                        top = spacing.medium,
+                        bottom = spacing.medium + padding.calculateBottomPadding(),
+                    ),
                 verticalArrangement = Arrangement.spacedBy(spacing.medium),
             ) {
-                ConnectionDetailsCard(
-                    connectionState = state.connectionState,
-                    activeProfileName = state.activeProfileName,
-                    appFilterMode = state.appFilterMode,
-                    lastCheckedText = lastCheckedText,
-                    privacyMasked = state.privacyMasked,
-                    onTogglePrivacyMask = onTogglePrivacyMask,
-                )
-
                 val errorMessage = state.errorMessage
                 val info = state.info
                 val unknownErrorText = stringResource(R.string.session_error_unknown)
                 val resolvedError = errorMessage?.let { it.takeIf(String::isNotBlank) ?: unknownErrorText }
+                val isInFlux = state.isRouteInFlux
                 val cardState: CardState = when {
+                    isInFlux && info == null -> CardState.InFlux(state.connectionState)
                     state.isLoading && info == null -> CardState.Loading
                     resolvedError != null && info == null -> CardState.Error(resolvedError)
                     info != null -> CardState.Success(info)
@@ -285,39 +346,57 @@ internal fun SessionScreen(
                     contentKey = { it::class },
                     label = "session-card",
                 ) { target ->
-                    when (target) {
-                        CardState.Loading -> SkeletonInfoCard()
-                        is CardState.Error -> ErrorCard(
-                            message = target.message,
-                            onRetry = onRefresh,
-                        )
-
-                        is CardState.Success -> InfoCard(
-                            info = target.info,
-                            mapData = worldMapData,
-                            sharedRosePhase = sharedRosePhase,
-                            onMapBoundsInRootChanged = { bounds ->
-                                if (mapBoundsInRoot != bounds) mapBoundsInRoot = bounds
-                            },
-                            onCopy = onCopy,
-                            onOpenMap = onOpenMap,
-                            privacyMasked = state.privacyMasked,
-                            refreshErrorMessage = resolvedError,
-                            lastCheckedText = lastCheckedText,
-                            onRetry = onRefresh,
-                        )
-                    }
+                    SessionCardContent(
+                        target = target,
+                        worldMapData = worldMapData,
+                        sharedRosePhase = sharedRosePhase,
+                        onMapBoundsInRootChanged = { bounds ->
+                            if (mapBoundsInRoot != bounds) mapBoundsInRoot = bounds
+                        },
+                        onCopy = onCopy,
+                        onOpenMap = onOpenMap,
+                        mapLauncherFocusRequester = mapLauncherFocusRequester,
+                        refreshErrorMessage = resolvedError,
+                        lastCheckedText = lastCheckedText,
+                        onRetry = onRefresh,
+                    )
                 }
 
-                val explainerRes = when {
-                    state.connectionState is ConnectionState.Connected &&
-                        state.appFilterMode != AppFilterMode.All ->
-                        R.string.session_ip_explainer_split_tunnel
+                ConnectionDetailsCard(
+                    connectionState = state.connectionState,
+                    activeProfileName = state.activeProfileName,
+                    appFilterMode = state.appFilterMode,
+                    appFilterSelectedCount = state.appFilterSelectedCount,
+                    appliedPolicy = state.appliedPolicy,
+                    lockdownEnabled = state.lockdownEnabled,
+                    lastStopActor = state.lastStopActor,
+                    lastCheckedText = lastCheckedText,
+                    onOpenAppSelection = onOpenAppSelection,
+                    onOpenLogs = onOpenLogs,
+                )
 
-                    state.connectionState !is ConnectionState.Connected ->
+                val lookupPolicy = resolveBedlamLookupPolicy(
+                    appliedPolicy = state.appliedPolicy,
+                    configuredMode = state.appFilterMode,
+                    configuredSelectedCount = state.appFilterSelectedCount,
+                )
+                val explainerRes = when (state.connectionState) {
+                    is ConnectionState.Connected -> when (lookupPolicy) {
+                        BedlamLookupPolicy.ExcludedByAllowlist ->
+                            R.string.session_ip_explainer_excluded_allowlist
+                        BedlamLookupPolicy.IncludedBedlamOnlyFallback ->
+                            R.string.session_ip_explainer_bedlam_only
+                        BedlamLookupPolicy.IncludedBlocklist ->
+                            R.string.session_ip_explainer_split_tunnel
+                        BedlamLookupPolicy.IncludedAllApps ->
+                            R.string.session_ip_explainer
+                    }
+                    ConnectionState.Connecting, is ConnectionState.Reconnecting ->
+                        R.string.session_ip_explainer_influx
+                    is ConnectionState.Error ->
+                        R.string.session_ip_explainer_error
+                    is ConnectionState.Disconnected ->
                         R.string.session_ip_explainer_direct
-
-                    else -> R.string.session_ip_explainer
                 }
                 Text(
                     text = stringResource(explainerRes),
@@ -333,8 +412,12 @@ internal fun SessionScreen(
         }
 
         if (isMapMounted) {
-            val currentInfo = state.info.takeUnless { state.privacyMasked }
-            val sourceBoundsInParent = mapBoundsInRoot?.translate(-rootPosInRoot.x, -rootPosInRoot.y)
+            val currentInfo = state.info
+            val sourceBoundsInParent = if (hasVisibleMarker) {
+                mapBoundsInRoot?.translate(-rootPosInRoot.x, -rootPosInRoot.y)
+            } else {
+                null
+            }
             SessionMapExplorer(
                 mapData = worldMapData,
                 markerLatitude = currentInfo?.latitude,
@@ -342,13 +425,55 @@ internal fun SessionScreen(
                 isOpen = isMapOpen,
                 sourceBoundsInParent = sourceBoundsInParent,
                 parentSize = rootSize,
-                onRequestClose = { isMapOpen = false },
+                onRequestClose = {
+                    restoreFocusAfterMapClose = true
+                    isMapOpen = false
+                },
                 onDismissed = { isMapMounted = false },
                 precomputedRingPaths = explorerAssets.ringPaths,
                 precomputedLabelBoundsPx = explorerAssets.labelBoundsPx,
                 sharedRosePhase = sharedRosePhase,
+                locationLabel = currentInfo?.locationLine(),
+                lastCheckedText = lastCheckedText,
+                onRetry = onRefresh,
+                retryEnabled = !state.isRouteInFlux && !state.isLoading,
                 modifier = Modifier.fillMaxSize(),
             )
         }
+    }
+}
+
+@Composable
+private fun SessionCardContent(
+    target: CardState,
+    worldMapData: WorldMapData?,
+    sharedRosePhase: androidx.compose.runtime.State<Float>?,
+    onMapBoundsInRootChanged: (Rect) -> Unit,
+    onCopy: (String, String) -> Unit,
+    onOpenMap: () -> Unit,
+    mapLauncherFocusRequester: FocusRequester,
+    refreshErrorMessage: String?,
+    lastCheckedText: String?,
+    onRetry: () -> Unit,
+) {
+    when (target) {
+        CardState.Loading -> SkeletonInfoCard()
+        is CardState.InFlux -> RouteInFluxCard(connectionState = target.connectionState)
+        is CardState.Error -> ErrorCard(
+            message = target.message,
+            onRetry = onRetry,
+        )
+        is CardState.Success -> InfoCard(
+            info = target.info,
+            mapData = worldMapData,
+            sharedRosePhase = sharedRosePhase,
+            onMapBoundsInRootChanged = onMapBoundsInRootChanged,
+            onCopy = onCopy,
+            onOpenMap = onOpenMap,
+            mapLauncherFocusRequester = mapLauncherFocusRequester,
+            refreshErrorMessage = refreshErrorMessage,
+            lastCheckedText = lastCheckedText,
+            onRetry = onRetry,
+        )
     }
 }

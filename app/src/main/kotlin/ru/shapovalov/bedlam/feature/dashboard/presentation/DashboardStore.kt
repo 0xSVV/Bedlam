@@ -15,6 +15,7 @@ interface DashboardStore :
         data class SelectProfile(val id: String) : Intent
         data object ConfirmSwitch : Intent
         data object CancelSwitch : Intent
+        data class RetrySwitch(val id: String) : Intent
         data class OpenImport(val prefill: String) : Intent
         data object CloseImport : Intent
         data class ImportProfile(
@@ -64,6 +65,11 @@ interface DashboardStore :
         data object NoActiveProfile : ErrorReason
         data class DuplicateProfile(val name: String) : ErrorReason
         data class ConnectionFailed(val message: String) : ErrorReason
+        data class SwitchFailed(
+            val targetId: String,
+            val targetName: String,
+            val currentName: String?,
+        ) : ErrorReason
         data class ImportFailed(val message: String) : ErrorReason
         data class ProfilesImported(
             val imported: Int,

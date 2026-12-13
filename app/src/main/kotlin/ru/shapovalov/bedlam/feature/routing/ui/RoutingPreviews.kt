@@ -9,12 +9,14 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.tooling.preview.Preview
+import ru.shapovalov.bedlam.core.appfilter.domain.model.AppFilter
 import ru.shapovalov.bedlam.core.routing.domain.model.Cidr
 import ru.shapovalov.bedlam.core.routing.domain.model.DirectRouteSource
 import ru.shapovalov.bedlam.core.routing.domain.model.DnsMode
 import ru.shapovalov.bedlam.core.routing.domain.model.Ipv6Mode
 import ru.shapovalov.bedlam.core.routing.domain.model.ResolvedSource
 import ru.shapovalov.bedlam.core.routing.domain.model.RoutingConfig
+import ru.shapovalov.bedlam.core.routing.engine.RoutePlanner
 import ru.shapovalov.bedlam.ui.theme.BedlamTheme
 import ru.shapovalov.bedlam.ui.theme.spacing
 import ru.shapovalov.hysteria.api.DnsTransport
@@ -111,6 +113,10 @@ private fun RoutesTabEmptyPreview() {
     RoutingPreview {
         RoutesTabContent(
             config = RoutingConfig(),
+            appFilter = AppFilter(),
+            appliedAppPolicy = null,
+            lockdownEnabled = false,
+            routePlanner = RoutePlanner.offlineDefault(),
             isRefreshing = false,
             listState = rememberLazyListState(),
             onSetBypassLan = {},

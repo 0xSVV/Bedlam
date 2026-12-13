@@ -11,13 +11,14 @@ import me.tatarka.inject.annotations.Inject
 import ru.shapovalov.bedlam.core.appfilter.domain.model.AppFilterMode
 import ru.shapovalov.bedlam.core.routing.domain.model.Cidr
 import ru.shapovalov.bedlam.core.routing.domain.model.RoutePlan
+import ru.shapovalov.bedlam.core.vpn.AppliedAppPolicy
 import java.net.InetAddress
 
 /** Applies a [RoutePlan] to a `VpnService.Builder`. */
 @Inject
 class RoutePlanApplier(private val context: Context) {
 
-    fun apply(plan: RoutePlan, builder: VpnService.Builder) {
+    fun apply(plan: RoutePlan, builder: VpnService.Builder): AppliedAppPolicy {
         plan.claimedV4.forEach { addRouteSafely(builder, it) }
         plan.claimedV6.forEach { addRouteSafely(builder, it) }
 
@@ -28,35 +29,69 @@ class RoutePlanApplier(private val context: Context) {
 
         plan.dnsServers.forEach { addDnsServerSafely(builder, it) }
 
-        when (plan.appFilter.mode) {
-            AppFilterMode.All -> Unit
+        return when (plan.appFilter.mode) {
+            AppFilterMode.All -> AppliedAppPolicy.All
             AppFilterMode.Allowlist -> {
-                val allowed = plan.appFilter.packages.ifEmpty { setOf(context.packageName) }
-                var appliedCount = 0
-                allowed.forEach { pkg ->
-                    try {
-                        builder.addAllowedApplication(pkg)
-                        appliedCount++
-                    } catch (_: PackageManager.NameNotFoundException) {
-                        Log.w(TAG, "Allowlist package not installed: $pkg")
-                    }
-                }
-                if (appliedCount == 0) {
-                    Log.w(TAG, "No allowlist packages installed; restricting tunnel to ${context.packageName}")
+                val requested = plan.appFilter.packages
+                if (requested.isEmpty()) {
                     try {
                         builder.addAllowedApplication(context.packageName)
                     } catch (e: PackageManager.NameNotFoundException) {
                         Log.w(TAG, "Self package missing from PackageManager", e)
                     }
+                    AppliedAppPolicy.Allowlist(
+                        appliedCount = 0,
+                        requestedCount = 0,
+                        bedlamOnlyFallback = true,
+                    )
+                } else {
+                    var appliedCount = 0
+                    val missing = mutableSetOf<String>()
+                    requested.forEach { pkg ->
+                        try {
+                            builder.addAllowedApplication(pkg)
+                            appliedCount++
+                        } catch (_: PackageManager.NameNotFoundException) {
+                            Log.w(TAG, "Allowlist package not installed: $pkg")
+                            missing.add(pkg)
+                        }
+                    }
+                    val bedlamOnlyFallback = appliedCount == 0
+                    if (bedlamOnlyFallback) {
+                        Log.w(TAG, "No allowlist packages installed; restricting tunnel to ${context.packageName}")
+                        try {
+                            builder.addAllowedApplication(context.packageName)
+                        } catch (e: PackageManager.NameNotFoundException) {
+                            Log.w(TAG, "Self package missing from PackageManager", e)
+                        }
+                    }
+                    AppliedAppPolicy.Allowlist(
+                        appliedCount = appliedCount,
+                        requestedCount = requested.size,
+                        missingPackages = missing,
+                        bedlamOnlyFallback = bedlamOnlyFallback,
+                    )
                 }
             }
 
-            AppFilterMode.Blocklist -> plan.appFilter.packages.forEach { pkg ->
-                try {
-                    builder.addDisallowedApplication(pkg)
-                } catch (_: PackageManager.NameNotFoundException) {
-                    Log.w(TAG, "Blocklist package not installed: $pkg")
+            AppFilterMode.Blocklist -> {
+                val requested = plan.appFilter.packages
+                var appliedCount = 0
+                val missing = mutableSetOf<String>()
+                requested.forEach { pkg ->
+                    try {
+                        builder.addDisallowedApplication(pkg)
+                        appliedCount++
+                    } catch (_: PackageManager.NameNotFoundException) {
+                        Log.w(TAG, "Blocklist package not installed: $pkg")
+                        missing.add(pkg)
+                    }
                 }
+                AppliedAppPolicy.Blocklist(
+                    appliedCount = appliedCount,
+                    requestedCount = requested.size,
+                    missingPackages = missing,
+                )
             }
         }
     }

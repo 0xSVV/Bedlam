@@ -25,33 +25,44 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.WindowInsetsSides
+import androidx.compose.foundation.layout.displayCutout
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.union
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.ButtonGroupDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialShapes
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.ToggleButton
+import androidx.compose.material3.toShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -62,6 +73,9 @@ import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -70,13 +84,18 @@ import com.arkivanov.decompose.extensions.compose.stack.Children
 import com.arkivanov.decompose.extensions.compose.stack.animation.fade
 import com.arkivanov.decompose.extensions.compose.stack.animation.predictiveback.predictiveBackAnimation
 import com.arkivanov.decompose.extensions.compose.stack.animation.stackAnimation
+import kotlinx.coroutines.launch
 import ru.shapovalov.bedlam.R
 import ru.shapovalov.bedlam.core.appfilter.domain.model.AppFilterMode
 import ru.shapovalov.bedlam.core.power.domain.PowerReliabilityRules
+import ru.shapovalov.bedlam.core.power.domain.ReliabilityIssue
 import ru.shapovalov.bedlam.core.power.domain.model.PowerReliabilitySnapshot
 import ru.shapovalov.bedlam.core.power.domain.model.PowerRiskLevel
 import ru.shapovalov.bedlam.core.routing.domain.model.DnsMode
+import ru.shapovalov.bedlam.core.theme.AppearanceSettings
+import ru.shapovalov.bedlam.core.theme.ThemeMode
 import ru.shapovalov.bedlam.core.vpn.tile.BedlamTileService
+import ru.shapovalov.bedlam.di.appComponent
 import ru.shapovalov.bedlam.feature.appselection.ui.AppSelectionContent
 import ru.shapovalov.bedlam.feature.routing.ui.RoutingContent
 import ru.shapovalov.bedlam.feature.settings.presentation.SettingsComponent
@@ -95,6 +114,17 @@ fun SettingsContent(
     modifier: Modifier = Modifier,
     rootChrome: @Composable (@Composable () -> Unit) -> Unit = { it() },
 ) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val appearancePrefs = remember(context) {
+        runCatching { context.appComponent.appearancePreferences }.getOrNull()
+    }
+    val initialAppearance = remember(appearancePrefs) {
+        appearancePrefs?.current ?: AppearanceSettings()
+    }
+    val appearance by (appearancePrefs?.settings ?: kotlinx.coroutines.flow.flowOf(initialAppearance))
+        .collectAsStateWithLifecycle(initialValue = initialAppearance)
+
     Children(
         stack = component.childStack,
         modifier = modifier.fillMaxSize(),
@@ -121,12 +151,16 @@ fun SettingsContent(
                     onCheckForUpdates = component::onCheckForUpdates,
                     appFilterSummary = state.appFilterSummary,
                     routingSummary = state.routingSummary,
+                    appearance = appearance,
+                    onSetThemeMode = { mode ->
+                        scope.launch { appearancePrefs?.setThemeMode(mode) }
+                    },
                 )
             }
 
-            is Child.AppSelection -> AppSelectionContent(child.component)
-            is Child.Routing -> RoutingContent(child.component)
-            Child.BatteryReliability -> {
+            is Child.AppSelection -> SettingsSubScreenMaxWidth { AppSelectionContent(child.component) }
+            is Child.Routing -> SettingsSubScreenMaxWidth { RoutingContent(child.component) }
+            Child.BatteryReliability -> SettingsSubScreenMaxWidth {
                 val state by component.state.collectAsStateWithLifecycle()
                 BatteryReliabilityContent(
                     snapshot = state.reliabilitySnapshot,
@@ -137,10 +171,24 @@ fun SettingsContent(
                 )
             }
 
-            Child.About -> AboutContent(onBack = component::onBack)
+            Child.About -> SettingsSubScreenMaxWidth { AboutContent(onBack = component::onBack) }
         }
     }
 }
+
+@Composable
+private fun SettingsSubScreenMaxWidth(content: @Composable () -> Unit) {
+    Box(
+        modifier = Modifier.fillMaxSize(),
+        contentAlignment = Alignment.TopCenter,
+    ) {
+        Box(modifier = Modifier.widthIn(max = SettingsSubScreenMaxWidthDp).fillMaxSize()) {
+            content()
+        }
+    }
+}
+
+private val SettingsSubScreenMaxWidthDp = 840.dp
 
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
@@ -158,6 +206,8 @@ internal fun SettingsRoot(
     onCheckForUpdates: () -> Unit,
     appFilterSummary: AppFilterSummary? = null,
     routingSummary: RoutingSummary? = null,
+    appearance: AppearanceSettings = AppearanceSettings(),
+    onSetThemeMode: (ThemeMode) -> Unit = {},
 ) {
     val spacing = MaterialTheme.spacing
     val colorScheme = MaterialTheme.colorScheme
@@ -204,6 +254,9 @@ internal fun SettingsRoot(
                 WindowInsets.safeDrawing.only(WindowInsetsSides.Top + WindowInsetsSides.Horizontal)
             )
             .verticalScroll(rememberScrollState())
+            .windowInsetsPadding(
+                WindowInsets.navigationBars.union(WindowInsets.displayCutout).only(WindowInsetsSides.Bottom)
+            )
             .padding(horizontal = spacing.large)
             .padding(top = spacing.medium, bottom = spacing.xLarge),
     ) {
@@ -236,13 +289,9 @@ internal fun SettingsRoot(
                 icon = R.drawable.ic_bolt,
                 title = stringResource(R.string.settings_reliability_title),
                 subtitle = reliabilitySnapshot?.let { snapshot ->
-                    stringResource(
-                        if (needsReliabilityAttention) {
-                            R.string.settings_reliability_subtitle_action
-                        } else {
-                            R.string.settings_reliability_subtitle_ok
-                        },
-                        snapshot.vendor.displayName,
+                    reliabilityLeadSubtitle(
+                        snapshot = snapshot,
+                        confirmedFingerprint = confirmedReliabilityFingerprint,
                     )
                 },
                 subtitlePlaceholder = { SubtitlePlaceholder() },
@@ -297,6 +346,15 @@ internal fun SettingsRoot(
 
         Spacer(Modifier.height(spacing.large))
 
+        SettingsSection(title = stringResource(R.string.settings_section_appearance)) {
+            AppearanceCard(
+                appearance = appearance,
+                onSetThemeMode = onSetThemeMode,
+            )
+        }
+
+        Spacer(Modifier.height(spacing.large))
+
         SettingsSection(title = stringResource(R.string.settings_section_app)) {
             SettingsSegmentedItem(
                 icon = R.drawable.ic_update,
@@ -347,7 +405,9 @@ private fun SettingsSection(
             text = title,
             style = MaterialTheme.typography.labelLargeEmphasized,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
-            modifier = Modifier.padding(start = spacing.xSmall, bottom = spacing.small),
+            modifier = Modifier
+                .padding(start = spacing.xSmall, bottom = spacing.small)
+                .semantics { heading() },
         )
         content()
     }
@@ -609,6 +669,130 @@ private fun UpdateTrailingAffordance(
     }
 }
 
+@OptIn(ExperimentalMaterial3ExpressiveApi::class)
+@Composable
+private fun AppearanceCard(
+    appearance: AppearanceSettings,
+    onSetThemeMode: (ThemeMode) -> Unit,
+) {
+    val spacing = MaterialTheme.spacing
+    val colorScheme = MaterialTheme.colorScheme
+    val modes = remember { ThemeMode.entries }
+
+    Surface(
+        modifier = Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(SettingsCardOuterRadius),
+        color = colorScheme.surfaceContainerLow,
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(spacing.large),
+            verticalArrangement = Arrangement.spacedBy(spacing.medium),
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(spacing.medium),
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(MiniPreviewButtonSize)
+                        .clip(MaterialShapes.Cookie9Sided.toShape())
+                        .background(colorScheme.primaryContainer),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Icon(
+                        painter = painterResource(R.drawable.ic_power_settings_new),
+                        contentDescription = null,
+                        tint = colorScheme.onPrimaryContainer,
+                        modifier = Modifier.size(LeadingIconSize),
+                    )
+                }
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = stringResource(R.string.settings_appearance_theme_title),
+                        style = MaterialTheme.typography.titleMediumEmphasized,
+                        color = colorScheme.onSurface,
+                    )
+                    Text(
+                        text = stringResource(R.string.settings_appearance_theme_subtitle),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = colorScheme.onSurfaceVariant,
+                    )
+                }
+            }
+
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .selectableGroup(),
+                horizontalArrangement = Arrangement.spacedBy(ButtonGroupDefaults.ConnectedSpaceBetween),
+            ) {
+                modes.forEachIndexed { index, mode ->
+                    ToggleButton(
+                        checked = appearance.themeMode == mode,
+                        onCheckedChange = { if (it) onSetThemeMode(mode) },
+                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 10.dp),
+                        modifier = Modifier
+                            .weight(1f)
+                            .semantics { role = Role.RadioButton },
+                        shapes = when (index) {
+                            0 -> ButtonGroupDefaults.connectedLeadingButtonShapes()
+                            modes.lastIndex -> ButtonGroupDefaults.connectedTrailingButtonShapes()
+                            else -> ButtonGroupDefaults.connectedMiddleButtonShapes()
+                        },
+                    ) {
+                        Text(
+                            text = stringResource(
+                                when (mode) {
+                                    ThemeMode.System -> R.string.settings_appearance_system
+                                    ThemeMode.Light -> R.string.settings_appearance_light
+                                    ThemeMode.Dark -> R.string.settings_appearance_dark
+                                }
+                            ),
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun reliabilityLeadSubtitle(
+    snapshot: PowerReliabilitySnapshot,
+    confirmedFingerprint: String?,
+): String {
+    val issues = PowerReliabilityRules.outstandingIssues(snapshot, confirmedFingerprint)
+    if (issues.isEmpty()) {
+        return stringResource(R.string.settings_reliability_subtitle_ok, snapshot.vendor.displayName)
+    }
+    val top = when (issues.first()) {
+        ReliabilityIssue.BackgroundRestricted ->
+            stringResource(R.string.settings_reliability_lead_background)
+        ReliabilityIssue.BatteryOptimization ->
+            stringResource(R.string.settings_reliability_lead_battery)
+        ReliabilityIssue.VendorPolicy ->
+            stringResource(R.string.settings_reliability_lead_vendor, snapshot.vendor.displayName)
+        ReliabilityIssue.NotificationsDisabled ->
+            stringResource(R.string.settings_reliability_lead_notifications)
+    }
+    val remaining = issues.size - 1
+    return if (remaining > 0) {
+        val more = pluralStringResource(
+            R.plurals.settings_reliability_lead_more,
+            remaining,
+            remaining,
+        )
+        "$top$SUMMARY_SEPARATOR$more"
+    } else {
+        top
+    }
+}
+
 @Composable
 private fun appFilterSubtitle(summary: AppFilterSummary): String = when (summary.mode) {
     AppFilterMode.All -> stringResource(R.string.app_filter_mode_all)
@@ -736,6 +920,7 @@ private val SegmentedItemGap = 2.dp
 private val SettingsCardOuterRadius = 20.dp
 private val SettingsCardInnerRadius = 4.dp
 private val LeadingIconContainerSize = 40.dp
+private val MiniPreviewButtonSize = 44.dp
 private val LeadingIconSize = 22.dp
 private val ActionTrailingIconSize = 20.dp
 private val UpdateSpinnerSize = 18.dp

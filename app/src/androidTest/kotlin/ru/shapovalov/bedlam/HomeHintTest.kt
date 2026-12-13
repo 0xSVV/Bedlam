@@ -1,7 +1,7 @@
 package ru.shapovalov.bedlam
 
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
@@ -22,22 +22,32 @@ class HomeHintTest {
     fun existingProfilesWithoutSelectionPromptForSelection() {
         showHero(hasProfiles = true)
         compose.onNodeWithText("Select a profile to connect").assertExists()
-        compose.onNodeWithText("Import to enable connection").assertDoesNotExist()
+        compose.onNodeWithText("Paste a Hysteria link or Bedlam JSON").assertDoesNotExist()
     }
 
     @Test
-    fun emptyLibraryShowsBlueprintStateAndTriggersImport() {
+    fun emptyLibraryShowsBlueprintStateEnablesSessionAndTriggersImport() {
         var imports = 0
-        showHero(hasProfiles = false, onImport = { imports++ })
-        compose.onNodeWithText("No profile").assertExists()
-        compose.onNodeWithText("Import to enable connection").assertExists()
+        var sessionOpens = 0
+        showHero(
+            hasProfiles = false,
+            onImport = { imports++ },
+            onOpenSession = { sessionOpens++ },
+        )
+        compose.onNodeWithText("Paste a Hysteria link or Bedlam JSON").assertExists()
+        compose.onNodeWithText("Where do I get one?").assertExists()
         compose.onNodeWithText("Select a profile to connect").assertDoesNotExist()
-        compose.onNodeWithText("Session").assertIsNotEnabled()
+        compose.onNodeWithText("Session · Direct").assertIsEnabled().performClick()
+        assertEquals(1, sessionOpens)
         compose.onNodeWithContentDescription("Import profile").performClick()
         assertEquals(1, imports)
     }
 
-    private fun showHero(hasProfiles: Boolean, onImport: (() -> Unit)? = null) = compose.setContent {
+    private fun showHero(
+        hasProfiles: Boolean,
+        onImport: (() -> Unit)? = null,
+        onOpenSession: () -> Unit = {},
+    ) = compose.setContent {
         MaterialTheme {
             ConnectionHero(
                 connectionState = ConnectionState.Disconnected(),
@@ -48,7 +58,7 @@ class HomeHintTest {
                 onToggle = {},
                 onConfirmSwitch = {},
                 onCancelSwitch = {},
-                onOpenSession = {},
+                onOpenSession = onOpenSession,
                 onImport = onImport,
             )
         }

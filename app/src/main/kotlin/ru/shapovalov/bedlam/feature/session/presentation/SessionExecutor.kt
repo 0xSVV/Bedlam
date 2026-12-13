@@ -15,18 +15,26 @@ internal class SessionExecutor(
 
     override fun executeAction(action: Action) {
         when (action) {
-            Action.Load -> load(force = false, invalidatePrevious = false)
+            Action.Load -> if (!state().isRouteInFlux) load(force = false, invalidatePrevious = false)
             Action.RouteChanged -> load(force = true, invalidatePrevious = true)
+            Action.RouteInFlux -> {
+                ++loadGeneration
+                loadJob?.cancel()
+                dispatch(Msg.RouteInvalidated)
+            }
             is Action.ConnectionStateChanged -> dispatch(Msg.ConnectionStateChanged(action.state))
             is Action.ActiveProfileChanged -> dispatch(Msg.ActiveProfileChanged(action.name))
             is Action.AppFilterChanged -> dispatch(Msg.AppFilterChanged(action.mode, action.selectedCount))
+            is Action.AppliedStateChanged -> dispatch(Msg.AppliedStateChanged(action.applied))
         }
     }
 
     override fun executeIntent(intent: SessionStore.Intent) {
         when (intent) {
-            SessionStore.Intent.Refresh -> load(force = false, invalidatePrevious = false)
-            SessionStore.Intent.TogglePrivacyMask -> dispatch(Msg.PrivacyMaskToggled)
+            SessionStore.Intent.Refresh -> {
+                if (state().isRouteInFlux) return
+                load(force = false, invalidatePrevious = false)
+            }
         }
     }
 

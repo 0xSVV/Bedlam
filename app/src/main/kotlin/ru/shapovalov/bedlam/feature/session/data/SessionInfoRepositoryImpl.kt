@@ -47,6 +47,7 @@ class SessionInfoRepositoryImpl(
                         region = info?.region,
                         latitude = info?.latitude,
                         longitude = info?.longitude,
+                        geoIp = primaryIp?.takeIf { it.isNotBlank() },
                     )
                 }
             }

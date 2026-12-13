@@ -1,6 +1,7 @@
 package ru.shapovalov.bedlam.core.vpn
 
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.async
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
@@ -203,8 +204,8 @@ class ReconnectProfileUseCaseTest {
     }
 
     @Test
-    fun `switching gives up waiting for a tunnel that never starts`() = runTest {
-        val switch = launch { useCase().switchTo("p2") }
+    fun `switching gives up waiting for a tunnel that never starts and returns StartTimeout`() = runTest {
+        val switch = async { useCase().switchTo("p2") }
         runCurrent()
         clientStopped()
         markStopping()
@@ -213,23 +214,105 @@ class ReconnectProfileUseCaseTest {
         advanceTimeBy(10_001)
 
         assertEquals(listOf("stop", "start other.example:443"), events)
-        assertTrue(switch.isCompleted)
+        assertEquals(
+            ProfileSwitchResult.Failed(
+                reason = ProfileSwitchResult.Failed.Reason.StartTimeout,
+                previousTunnelStillActive = false,
+            ),
+            switch.await(),
+        )
+    }
+
+    @Test
+    fun `switching returns StopTimeout with previous tunnel still active when stop never finishes`() = runTest {
+        val switch = async { useCase().switchTo("p2") }
+        runCurrent()
+        advanceTimeBy(30_001)
+
+        assertEquals(
+            ProfileSwitchResult.Failed(
+                reason = ProfileSwitchResult.Failed.Reason.StopTimeout,
+                previousTunnelStillActive = true,
+            ),
+            switch.await(),
+        )
+    }
+
+    @Test
+    fun `switching returns StartFailed with previousTunnelStillActive false when start throws after stop`() = runTest {
+        val failingUseCase = ReconnectProfileUseCase(
+            clientState = clientState,
+            runtimeState = runtimeState,
+            consentRequired = { false },
+            stopTunnel = {
+                events += "stop"
+                requestedStopId = it
+            },
+            startTunnel = { throw IllegalStateException("start failed") },
+            loadProfile = FakeProfileRepository(listOf(saved, other))::get,
+        )
+        val switch = async { failingUseCase.switchTo("p2") }
+        runCurrent()
+        clientStopped()
+        markStopping()
+        markStopped()
+        runCurrent()
+
+        assertEquals(
+            ProfileSwitchResult.Failed(
+                reason = ProfileSwitchResult.Failed.Reason.StartFailed,
+                previousTunnelStillActive = false,
+            ),
+            switch.await(),
+        )
+    }
+
+    @Test
+    fun `switching returns Superseded when a later stop request interrupts it`() = runTest {
+        val switch = async { useCase().switchTo("p2") }
+        runCurrent()
+        clientStopped()
+        markStopping(stopRequestId = "later-user-disconnect")
+        markStopped()
+        runCurrent()
+
+        assertEquals(ProfileSwitchResult.Superseded, switch.await())
+        assertEquals(listOf("stop"), events)
+    }
+
+    @Test
+    fun `switching returns Failed on unmet VPN consent and missing target`() = runTest {
+        consentRequired = true
+        assertEquals(
+            ProfileSwitchResult.Failed(
+                reason = ProfileSwitchResult.Failed.Reason.ConsentRequired,
+                previousTunnelStillActive = true,
+            ),
+            useCase().switchTo("p2"),
+        )
+        assertEquals(emptyList<String>(), events)
+
+        consentRequired = false
+        val missing = async { useCase().switchTo("missing") }
+        runCurrent()
+        clientStopped()
+        markStopping()
+        markStopped()
+        runCurrent()
+        assertEquals(
+            ProfileSwitchResult.Failed(
+                reason = ProfileSwitchResult.Failed.Reason.MissingTarget,
+                previousTunnelStillActive = false,
+            ),
+            missing.await(),
+        )
     }
 
     @Test
     fun `switching does nothing without a running tunnel`() = runTest {
         clientStopped()
 
-        useCase().switchTo("p2")
-
-        assertEquals(emptyList<String>(), events)
-    }
-
-    @Test
-    fun `switching leaves the tunnel running without VPN consent`() = runTest {
-        consentRequired = true
-
-        useCase().switchTo("p2")
+        assertEquals(ProfileSwitchResult.Switched, useCase().switchTo("p2"))
 
         assertEquals(emptyList<String>(), events)
     }

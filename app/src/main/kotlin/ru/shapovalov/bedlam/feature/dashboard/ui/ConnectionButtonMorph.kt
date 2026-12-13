@@ -44,12 +44,23 @@ internal class ConnectionButtonMorph(
     val split: Float get() = splitAnimatable.value
 
     suspend fun animateLoading(): Nothing {
-        showIcon = false
         merge()
         while (true) {
+            if (isMotionDisabled()) {
+                if (button.fromShape !in loadingShapes) {
+                    button.morphTo(loadingShapes.first())
+                }
+                showIcon = true
+                awaitMotionEnabled()
+            }
+            showIcon = false
             for (shape in loadingShapes) {
                 button.morphTo(shape)
-                awaitMotionEnabled()
+                if (isMotionDisabled()) {
+                    showIcon = true
+                    awaitMotionEnabled()
+                    showIcon = false
+                }
             }
         }
     }
@@ -84,6 +95,9 @@ internal class ConnectionButtonMorph(
         }
         isSplit = false
     }
+
+    private suspend fun isMotionDisabled(): Boolean =
+        currentCoroutineContext()[MotionDurationScale]?.scaleFactor == 0f
 
     private suspend fun awaitMotionEnabled() {
         val motionDurationScale = currentCoroutineContext()[MotionDurationScale] ?: return

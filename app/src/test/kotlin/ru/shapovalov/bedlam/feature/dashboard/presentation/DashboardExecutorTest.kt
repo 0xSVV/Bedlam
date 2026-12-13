@@ -15,6 +15,7 @@ import ru.shapovalov.bedlam.core.profile.domain.model.ProfileImportFailure
 import ru.shapovalov.bedlam.core.profile.domain.model.ProfileImportFormat
 import ru.shapovalov.bedlam.core.profile.domain.usecase.ImportProfileUseCase
 import ru.shapovalov.bedlam.core.profile.domain.usecase.SetActiveProfileUseCase
+import ru.shapovalov.bedlam.core.vpn.ProfileSwitchResult
 import ru.shapovalov.bedlam.testing.FakeHysteriaClient
 import ru.shapovalov.bedlam.testing.FakeProfilePinger
 import ru.shapovalov.bedlam.testing.FakeProfileRepository
@@ -43,7 +44,7 @@ class DashboardExecutorTest {
         client: FakeHysteriaClient = FakeHysteriaClient(),
         pinger: FakeProfilePinger = FakeProfilePinger(),
         bootstrapper: TestBootstrapper<Action>? = null,
-        switchProfile: suspend (String) -> Unit = {},
+        switchProfile: suspend (String) -> ProfileSwitchResult = { ProfileSwitchResult.Switched },
     ): Store<DashboardStore.Intent, DashboardStore.State, DashboardStore.Label> =
         DefaultStoreFactory().create(
             initialState = state,
@@ -155,8 +156,9 @@ class DashboardExecutorTest {
     fun `confirming the switch activates the profile and restarts the tunnel with it`() = runTest {
         val repository = FakeProfileRepository(listOf(home, work, cafe), activeId = "a")
         val switches = mutableListOf<String>()
-        val switchProfile: suspend (String) -> Unit = { id ->
+        val switchProfile: suspend (String) -> ProfileSwitchResult = { id ->
             switches += "$id while ${repository.active.value} is active"
+            ProfileSwitchResult.Switched
         }
         store(pendingSwitchState(), repository, switchProfile = switchProfile).disposeAfter { store ->
             store.accept(DashboardStore.Intent.ConfirmSwitch)
@@ -168,15 +170,75 @@ class DashboardExecutorTest {
     }
 
     @Test
-    fun `a confirmed switch shows connecting while the old tunnel is down`() = runTest {
+    fun `stop timeout rolls back active profile and names the still-running profile`() = runTest {
+        val repository = FakeProfileRepository(listOf(home, work, cafe), activeId = "a")
+        store(
+            pendingSwitchState(),
+            repository,
+            switchProfile = {
+                ProfileSwitchResult.Failed(
+                    reason = ProfileSwitchResult.Failed.Reason.StopTimeout,
+                    previousTunnelStillActive = true,
+                )
+            },
+        ).disposeAfter { store ->
+            store.accept(DashboardStore.Intent.ConfirmSwitch)
+
+            assertEquals("a", repository.active.value)
+            assertFalse(store.state.isSwitching)
+            assertEquals(
+                DashboardStore.ErrorReason.SwitchFailed(
+                    targetId = "b",
+                    targetName = "Work",
+                    currentName = "Home",
+                ),
+                store.state.error,
+            )
+        }
+    }
+
+    @Test
+    fun `thrown start after previous tunnel stopped does not claim old profile is still in use and retry starts target`() = runTest {
         val repository = FakeProfileRepository(listOf(home, work, cafe), activeId = "a")
         val bootstrapper = TestBootstrapper<Action>()
-        val restarted = CompletableDeferred<Unit>()
         store(
             pendingSwitchState(),
             repository,
             bootstrapper = bootstrapper,
-            switchProfile = { restarted.await() },
+            switchProfile = {
+                bootstrapper.send(Action.ConnectionStateChanged(ConnectionState.Disconnected(), null))
+                throw IOException("start failed after stop")
+            },
+        ).disposeAfter { store ->
+            val labels = store.recordLabels()
+            store.accept(DashboardStore.Intent.ConfirmSwitch)
+
+            assertFalse(store.state.isSwitching)
+            assertEquals("b", repository.active.value)
+            assertEquals(
+                DashboardStore.ErrorReason.SwitchFailed(
+                    targetId = "b",
+                    targetName = "Work",
+                    currentName = null,
+                ),
+                store.state.error,
+            )
+
+            store.accept(DashboardStore.Intent.RetrySwitch("b"))
+            assertEquals(listOf(DashboardStore.Label.RequestStartVpn(work)), labels)
+        }
+    }
+
+    @Test
+    fun `intentional disconnect during an in-flight switch wins without raising a switch error`() = runTest {
+        val repository = FakeProfileRepository(listOf(home, work, cafe), activeId = "a")
+        val bootstrapper = TestBootstrapper<Action>()
+        val switchGate = CompletableDeferred<ProfileSwitchResult>()
+        store(
+            pendingSwitchState(),
+            repository,
+            bootstrapper = bootstrapper,
+            switchProfile = { switchGate.await() },
         ).disposeAfter { store ->
             val labels = store.recordLabels()
             store.accept(DashboardStore.Intent.ConfirmSwitch)
@@ -186,9 +248,16 @@ class DashboardExecutorTest {
             store.accept(DashboardStore.Intent.ToggleConnection)
             assertEquals(listOf(DashboardStore.Label.RequestStopVpn), labels)
 
-            restarted.complete(Unit)
+            // Even if the in-flight switch later resolves as failed or superseded, disconnect wins.
+            switchGate.complete(
+                ProfileSwitchResult.Failed(
+                    reason = ProfileSwitchResult.Failed.Reason.StartFailed,
+                    previousTunnelStillActive = false,
+                )
+            )
 
             assertFalse(store.state.isSwitching)
+            assertNull(store.state.error)
             assertEquals(ConnectionState.Disconnected(), store.state.displayedConnectionState)
         }
     }
@@ -197,7 +266,14 @@ class DashboardExecutorTest {
     fun `cancelling the switch keeps the current profile`() = runTest {
         val repository = FakeProfileRepository(listOf(home, work, cafe), activeId = "a")
         val switches = mutableListOf<String>()
-        store(pendingSwitchState(), repository, switchProfile = { switches += it }).disposeAfter { store ->
+        store(
+            pendingSwitchState(),
+            repository,
+            switchProfile = {
+                switches += it
+                ProfileSwitchResult.Switched
+            },
+        ).disposeAfter { store ->
             store.accept(DashboardStore.Intent.CancelSwitch)
 
             assertNull(store.state.pendingSwitchProfileId)
@@ -238,7 +314,10 @@ class DashboardExecutorTest {
                 pendingSwitchState(),
                 repository,
                 bootstrapper = bootstrapper,
-                switchProfile = { switches += it },
+                switchProfile = {
+                    switches += it
+                    ProfileSwitchResult.Switched
+                },
             )
             store.disposeAfter {
                 bootstrapper.send(Action.ConnectionStateChanged(stopped, null))
@@ -272,11 +351,59 @@ class DashboardExecutorTest {
             activeProfileId = "a",
             connectionState = testConnected(),
         )
-        store(state, repository, switchProfile = { switches += it }).disposeAfter { store ->
+        store(
+            state,
+            repository,
+            switchProfile = {
+                switches += it
+                ProfileSwitchResult.Switched
+            },
+        ).disposeAfter { store ->
             store.accept(DashboardStore.Intent.ConfirmSwitch)
 
             assertEquals("a", repository.active.value)
             assertEquals(emptyList<String>(), switches)
+        }
+    }
+
+    @Test
+    fun `failing to persist the selected profile surfaces switch failure without restarting tunnel`() = runTest {
+        val delegate = FakeProfileRepository(listOf(home, work), activeId = "a")
+        val failingRepository = object : ru.shapovalov.bedlam.core.profile.domain.repository.ProfileRepository by delegate {
+            override suspend fun setActiveId(id: String?) {
+                throw IOException("disk full")
+            }
+        }
+        var switchCalled = false
+        val store = DefaultStoreFactory().create(
+            initialState = pendingSwitchState(),
+            bootstrapper = null,
+            executorFactory = {
+                DashboardExecutor(
+                    SetActiveProfileUseCase(failingRepository),
+                    ImportProfileUseCase(delegate, FakeHysteriaClient()),
+                    FakeProfilePinger()::ping,
+                    {
+                        switchCalled = true
+                        ProfileSwitchResult.Switched
+                    },
+                )
+            },
+            reducer = DashboardReducer,
+        )
+        store.disposeAfter { s ->
+            s.accept(DashboardStore.Intent.ConfirmSwitch)
+
+            assertFalse(switchCalled)
+            assertFalse(s.state.isSwitching)
+            assertEquals(
+                DashboardStore.ErrorReason.SwitchFailed(
+                    targetId = "b",
+                    targetName = "Work",
+                    currentName = "Home",
+                ),
+                s.state.error,
+            )
         }
     }
 

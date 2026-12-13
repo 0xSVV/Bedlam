@@ -18,7 +18,9 @@ import kotlinx.coroutines.launch
 import ru.shapovalov.bedlam.MainActivity
 import ru.shapovalov.bedlam.R
 import ru.shapovalov.bedlam.core.profile.domain.repository.ProfileRepository
+import ru.shapovalov.bedlam.core.vpn.VpnPhaseDescriptions
 import ru.shapovalov.bedlam.core.vpn.VpnRuntimeStateRepository
+import ru.shapovalov.bedlam.core.vpn.VpnRuntimeStatus
 import ru.shapovalov.bedlam.core.vpn.VpnServiceLauncher
 import ru.shapovalov.bedlam.core.vpn.effectiveWith
 import ru.shapovalov.bedlam.core.vpn.tile.domain.repository.QuickSettingsTileRepository
@@ -68,9 +70,13 @@ class BedlamTileService : TileService() {
                 runtimeStateRepository.state,
                 profileRepository.observeActiveId(),
             ) { state, runtimeState, activeId ->
-                state.effectiveWith(runtimeState) to activeId
-            }.collect { (state, activeId) ->
-                updateTile(state, activeId)
+                Triple(
+                    state.effectiveWith(runtimeState),
+                    activeId,
+                    runtimeState.status == VpnRuntimeStatus.Stopping,
+                )
+            }.collect { (state, activeId, isStopping) ->
+                updateTile(state, activeId, isStopping)
             }
         }
     }
@@ -107,7 +113,7 @@ class BedlamTileService : TileService() {
             val state = client.state.value.effectiveWith(runtimeStateRepository.snapshot())
             if (state.isTunnelActive()) {
                 vpnServiceLauncher.stop()
-                updateTile(ConnectionState.Disconnected(), profileRepository.getActiveId())
+                updateTile(ConnectionState.Disconnected(), profileRepository.getActiveId(), isStopping = true)
                 return@launch
             }
 
@@ -126,27 +132,32 @@ class BedlamTileService : TileService() {
         }
     }
 
-    private fun updateTile(state: ConnectionState, activeProfileId: String?) {
+    private fun updateTile(
+        state: ConnectionState,
+        activeProfileId: String?,
+        isStopping: Boolean = false,
+    ) {
         val tile = qsTile ?: return
         tile.label = getString(R.string.qs_tile_label)
         tile.icon = Icon.createWithResource(this, R.drawable.ic_power_settings_new)
         tile.state = when {
             activeProfileId == null -> Tile.STATE_UNAVAILABLE
+            isStopping -> Tile.STATE_INACTIVE
             state.isTunnelActive() -> Tile.STATE_ACTIVE
             else -> Tile.STATE_INACTIVE
         }
-        tile.subtitle = subtitle(state, activeProfileId)
+        tile.subtitle = subtitle(state, activeProfileId, isStopping)
         tile.updateTile()
     }
 
-    private fun subtitle(state: ConnectionState, activeProfileId: String?): String =
+    private fun subtitle(
+        state: ConnectionState,
+        activeProfileId: String?,
+        isStopping: Boolean = false,
+    ): String =
         when {
             activeProfileId == null -> getString(R.string.qs_tile_no_profile)
-            state is ConnectionState.Connected -> getString(R.string.qs_tile_connected)
-            state is ConnectionState.Connecting -> getString(R.string.qs_tile_connecting)
-            state is ConnectionState.Reconnecting -> getString(R.string.qs_tile_reconnecting)
-            state is ConnectionState.Error -> getString(R.string.qs_tile_error)
-            else -> getString(R.string.qs_tile_disconnected)
+            else -> VpnPhaseDescriptions.phaseLabel(this, state, isStopping = isStopping)
         }
 
     private fun openMainActivity() {

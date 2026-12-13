@@ -11,14 +11,20 @@ import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.isSystemInDarkTheme
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
 import androidx.core.splashscreen.SplashScreen.Companion.installSplashScreen
 import androidx.core.view.WindowCompat
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.lifecycleScope
 import com.arkivanov.decompose.defaultComponentContext
 import kotlinx.coroutines.launch
 import ru.shapovalov.bedlam.core.power.domain.repository.PowerReliabilityRepository
 import ru.shapovalov.bedlam.core.profile.domain.model.Profile
 import ru.shapovalov.bedlam.core.profile.domain.repository.ProfileRepository
+import ru.shapovalov.bedlam.core.theme.AppearanceSettings
+import ru.shapovalov.bedlam.core.theme.ThemeMode
 import ru.shapovalov.bedlam.core.util.openUrl
 import ru.shapovalov.bedlam.core.vpn.VpnServiceLauncher
 import ru.shapovalov.bedlam.di.appComponent
@@ -105,7 +111,26 @@ class MainActivity : ComponentActivity() {
         ) { stopVpnService() }
         if (savedInstanceState == null) handleImportIntent(intent)
 
-        setContent { BedlamTheme { RootContent(root) } }
+        setContent {
+            val appearance by appComponent.appearancePreferences.settings.collectAsStateWithLifecycle(
+                initialValue = AppearanceSettings(),
+            )
+            val systemDark = isSystemInDarkTheme()
+            val darkTheme = when (appearance.themeMode) {
+                ThemeMode.System -> systemDark
+                ThemeMode.Light -> false
+                ThemeMode.Dark -> true
+            }
+            LaunchedEffect(darkTheme) {
+                WindowCompat.getInsetsController(window, window.decorView).apply {
+                    isAppearanceLightStatusBars = !darkTheme
+                    isAppearanceLightNavigationBars = !darkTheme
+                }
+            }
+            BedlamTheme(darkTheme = darkTheme) {
+                RootContent(root)
+            }
+        }
     }
 
     override fun onNewIntent(intent: Intent) {

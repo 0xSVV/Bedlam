@@ -18,6 +18,8 @@ import ru.shapovalov.bedlam.core.profile.domain.model.detectProfileImportFormat
 import ru.shapovalov.bedlam.core.profile.domain.model.filterImportPrefill
 import ru.shapovalov.bedlam.core.profile.domain.usecase.ImportProfileUseCase
 import ru.shapovalov.bedlam.core.profile.domain.usecase.SetActiveProfileUseCase
+import ru.shapovalov.bedlam.core.util.suspendRunCatching
+import ru.shapovalov.bedlam.core.vpn.ProfileSwitchResult
 import ru.shapovalov.hysteria.ConnectionState
 import ru.shapovalov.hysteria.isActiveTunnel
 
@@ -25,13 +27,15 @@ internal class DashboardExecutor(
     private val setActiveProfile: SetActiveProfileUseCase,
     private val importProfile: ImportProfileUseCase,
     private val pingProfile: suspend (Profile) -> LatencyResult,
-    private val switchProfile: suspend (String) -> Unit,
+    private val switchProfile: suspend (String) -> ProfileSwitchResult,
     private val clock: () -> Long = System::currentTimeMillis,
 ) : CoroutineExecutor<DashboardStore.Intent, Action, DashboardStore.State, Msg, DashboardStore.Label>() {
 
     private val pingJobs = HashMap<String, Job>()
     private val pingSlots = Semaphore(3)
     private var pendingConnectedPing = false
+    private var switchGeneration = 0L
+    private var intentionalDisconnectRequested = false
 
     override fun executeAction(action: Action) {
         when (action) {
@@ -72,6 +76,14 @@ internal class DashboardExecutor(
             is DashboardStore.Intent.SelectProfile -> selectProfile(intent.id)
             DashboardStore.Intent.ConfirmSwitch -> confirmSwitch()
             DashboardStore.Intent.CancelSwitch -> dispatch(Msg.SwitchCleared)
+            is DashboardStore.Intent.RetrySwitch -> {
+                val target = state().profiles.firstOrNull { it.id == intent.id } ?: return
+                if (state().connectionState.isActiveTunnel) {
+                    performSwitch(target)
+                } else {
+                    retryStartDisconnected(target)
+                }
+            }
             is DashboardStore.Intent.OpenImport -> openImport(intent.prefill)
             DashboardStore.Intent.CloseImport -> dispatch(Msg.ImportSheetClosed)
             is DashboardStore.Intent.ImportProfile ->
@@ -88,13 +100,19 @@ internal class DashboardExecutor(
         when (s.displayedConnectionState) {
             is ConnectionState.Connected,
             is ConnectionState.Connecting,
-            is ConnectionState.Reconnecting -> publish(DashboardStore.Label.RequestStopVpn)
+            is ConnectionState.Reconnecting -> {
+                switchGeneration++
+                intentionalDisconnectRequested = true
+                dispatch(Msg.SwitchCleared)
+                publish(DashboardStore.Label.RequestStopVpn)
+            }
 
             else -> {
                 val active = s.activeProfile
                 if (active == null) {
                     dispatch(Msg.ErrorRaised(DashboardStore.ErrorReason.NoActiveProfile))
                 } else {
+                    intentionalDisconnectRequested = false
                     publish(DashboardStore.Label.RequestStartVpn(active))
                 }
             }
@@ -112,14 +130,87 @@ internal class DashboardExecutor(
 
     private fun confirmSwitch() {
         val target = state().pendingSwitchProfile ?: return
+        performSwitch(target)
+    }
+
+    private fun performSwitch(target: Profile) {
+        val generation = ++switchGeneration
+        intentionalDisconnectRequested = false
+        val previousActive = state().activeProfile
         dispatch(Msg.SwitchConfirmed)
         scope.launch {
-            setActiveProfile(target.id)
-            runCatching { switchProfile(target.id) }.onFailure {
-                if (it is CancellationException) throw it
-                android.util.Log.w("DashboardExecutor", "Profile switch failed", it)
+            val persistResult = suspendRunCatching { setActiveProfile(target.id) }
+            if (persistResult.isFailure) {
+                val error = persistResult.exceptionOrNull()
+                android.util.Log.w("DashboardExecutor", "Failed to persist selected profile", error)
+                if (generation == switchGeneration && !intentionalDisconnectRequested) {
+                    val stillUsingName = previousActive?.name?.takeIf { state().connectionState.isActiveTunnel }
+                    dispatch(
+                        Msg.ErrorRaised(
+                            DashboardStore.ErrorReason.SwitchFailed(
+                                targetId = target.id,
+                                targetName = target.name,
+                                currentName = stillUsingName,
+                            )
+                        )
+                    )
+                }
+                if (generation == switchGeneration) dispatch(Msg.SwitchFinished)
+                return@launch
+            }
+
+            val switchResult = suspendRunCatching { switchProfile(target.id) }.getOrElse { error ->
+                android.util.Log.w("DashboardExecutor", "Profile switch threw", error)
+                ProfileSwitchResult.Failed(
+                    reason = ProfileSwitchResult.Failed.Reason.StartFailed,
+                    previousTunnelStillActive = state().connectionState.isActiveTunnel,
+                )
+            }
+
+            if (generation != switchGeneration || intentionalDisconnectRequested || switchResult is ProfileSwitchResult.Superseded) {
+                if (generation == switchGeneration || !state().connectionState.isActiveTunnel) {
+                    dispatch(Msg.SwitchFinished)
+                }
+                return@launch
+            }
+
+            if (switchResult is ProfileSwitchResult.Failed) {
+                val livePreviousActive = switchResult.previousTunnelStillActive &&
+                    state().connectionState.isActiveTunnel
+                if (livePreviousActive && previousActive != null) {
+                    suspendRunCatching { setActiveProfile(previousActive.id) }
+                }
+                dispatch(
+                    Msg.ErrorRaised(
+                        DashboardStore.ErrorReason.SwitchFailed(
+                            targetId = target.id,
+                            targetName = target.name,
+                            currentName = if (livePreviousActive) previousActive?.name else null,
+                        )
+                    )
+                )
             }
             dispatch(Msg.SwitchFinished)
+        }
+    }
+
+    private fun retryStartDisconnected(target: Profile) {
+        intentionalDisconnectRequested = false
+        scope.launch {
+            val saved = suspendRunCatching { setActiveProfile(target.id) }
+            if (saved.isFailure) {
+                dispatch(
+                    Msg.ErrorRaised(
+                        DashboardStore.ErrorReason.SwitchFailed(
+                            targetId = target.id,
+                            targetName = target.name,
+                            currentName = null,
+                        )
+                    )
+                )
+                return@launch
+            }
+            publish(DashboardStore.Label.RequestStartVpn(target))
         }
     }
 

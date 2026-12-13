@@ -11,6 +11,7 @@ import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
@@ -29,6 +30,7 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.SheetValue
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.ToggleButton
 import androidx.compose.material3.rememberBottomSheetState
 import androidx.compose.runtime.Composable
@@ -51,6 +53,7 @@ import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontFamily
@@ -147,7 +150,10 @@ internal fun ImportProfileSheet(
         attemptedFormat = format
         onImport(format, text, if (isBatch) "" else name)
     }
-    val retainedPartialImport = importedCount > 0 && failures.isNotEmpty()
+    val retainedPartialImport = importedCount > 0 &&
+        failures.isNotEmpty() &&
+        format == seed.format &&
+        text == seed.text
     val failuresText = when {
         failures.isEmpty() -> null
         retainedPartialImport ->
@@ -200,6 +206,7 @@ internal fun ImportProfileSheet(
                 style = MaterialTheme.typography.titleLargeEmphasized,
             )
             Row(
+                modifier = Modifier.selectableGroup(),
                 horizontalArrangement = Arrangement.spacedBy(ButtonGroupDefaults.ConnectedSpaceBetween),
             ) {
                 formats.forEachIndexed { index, entry ->
@@ -229,83 +236,140 @@ internal fun ImportProfileSheet(
                     }
                 }
             }
-            OutlinedTextField(
-                value = text,
-                onValueChange = ::updateText,
-                label = { Text(format.fieldLabel()) },
-                placeholder = { Text(format.placeholder()) },
-                textStyle = LocalTextStyle.current.copy(fontFamily = FontFamily.Monospace),
-                minLines = if (format == ProfileImportFormat.Json) 4 else 1,
-                maxLines = if (format == ProfileImportFormat.Json) 8 else 4,
-                isError = shownError != null && !retainedPartialImport,
-                supportingText = when {
-                    shownError != null -> { { Text(shownError) } }
-                    previewSupportingText != null -> {
-                        {
+            var sourceExpandedForSingle by rememberSaveable(seed) { mutableStateOf(true) }
+            val singleValidPreview = preview as? ProfileImportPreview.Single
+            val collapseSingleLink = format == ProfileImportFormat.Link &&
+                singleValidPreview != null &&
+                !sourceExpandedForSingle &&
+                shownError == null
+
+            if (collapseSingleLink) {
+                Surface(
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = MaterialTheme.shapes.medium,
+                    color = MaterialTheme.colorScheme.surfaceContainerLow,
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = MaterialTheme.spacing.medium, vertical = MaterialTheme.spacing.small),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
                             Text(
-                                text = previewSupportingText,
-                                style = if (preview is ProfileImportPreview.Single) {
-                                    MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace)
-                                } else {
-                                    MaterialTheme.typography.bodySmall
-                                },
+                                text = name.ifBlank { singleValidPreview.name ?: singleValidPreview.serverAddress },
+                                style = MaterialTheme.typography.titleSmallEmphasized,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                            Text(
+                                text = singleValidPreview.serverAddress,
+                                style = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace),
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis,
                             )
                         }
+                        TextButton(onClick = { sourceExpandedForSingle = true }) {
+                            Text(stringResource(R.string.import_action_edit_source))
+                        }
                     }
-
-                    else -> null
-                },
-                keyboardOptions = KeyboardOptions(
-                    keyboardType = if (format == ProfileImportFormat.Link) {
-                        KeyboardType.Uri
-                    } else {
-                        KeyboardType.Text
+                }
+            } else {
+                @Suppress("DEPRECATION")
+                OutlinedTextField(
+                    value = text,
+                    onValueChange = { updated ->
+                        sourceExpandedForSingle = true
+                        updateText(updated)
                     },
-                    autoCorrectEnabled = false,
-                ),
-                trailingIcon = {
-                    if (text.isNotEmpty()) {
-                        IconButton(onClick = ::clearText) {
-                            Icon(
-                                painter = painterResource(R.drawable.ic_close),
-                                contentDescription = stringResource(R.string.import_action_clear),
-                            )
+                    label = { Text(format.fieldLabel()) },
+                    placeholder = { Text(format.placeholder()) },
+                    textStyle = LocalTextStyle.current.copy(fontFamily = FontFamily.Monospace),
+                    minLines = if (format == ProfileImportFormat.Json) 4 else 1,
+                    maxLines = if (format == ProfileImportFormat.Json) 8 else 4,
+                    isError = shownError != null && !retainedPartialImport,
+                    supportingText = when {
+                        shownError != null -> { { Text(shownError) } }
+                        previewSupportingText != null -> {
+                            {
+                                Text(
+                                    text = previewSupportingText,
+                                    style = if (preview is ProfileImportPreview.Single) {
+                                        MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace)
+                                    } else {
+                                        MaterialTheme.typography.bodySmall
+                                    },
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            }
                         }
-                    } else {
-                        IconButton(
-                            onClick = {
-                                scope.launch {
-                                    val pasted = clipboard.getClipEntry()
-                                        ?.clipData
-                                        ?.takeIf { it.itemCount > 0 }
-                                        ?.getItemAt(0)
-                                        ?.coerceToText(context)
-                                        ?.toString()
-                                        ?.trim()
-                                        .orEmpty()
-                                    if (pasted.isNotEmpty()) {
-                                        updateText(pasted)
+
+                        else -> null
+                    },
+                    keyboardOptions = KeyboardOptions(
+                        keyboardType = if (format == ProfileImportFormat.Link) {
+                            KeyboardType.Uri
+                        } else {
+                            KeyboardType.Text
+                        },
+                        autoCorrectEnabled = false,
+                    ),
+                    trailingIcon = {
+                        if (text.isNotEmpty()) {
+                            IconButton(onClick = ::clearText) {
+                                Icon(
+                                    painter = painterResource(R.drawable.ic_close),
+                                    contentDescription = stringResource(R.string.import_action_clear),
+                                )
+                            }
+                        } else {
+                            IconButton(
+                                onClick = {
+                                    scope.launch {
+                                        val pasted = clipboard.getClipEntry()
+                                            ?.clipData
+                                            ?.takeIf { it.itemCount > 0 }
+                                            ?.getItemAt(0)
+                                            ?.coerceToText(context)
+                                            ?.toString()
+                                            ?.trim()
+                                            .orEmpty()
+                                        if (pasted.isNotEmpty()) {
+                                            val target = if (formatPinned) format else detectProfileImportFormat(pasted)
+                                            updateText(pasted)
+                                            val pastedPreview = previewProfileImport(pasted, target, existingProfiles)
+                                            sourceExpandedForSingle = !(target == ProfileImportFormat.Link &&
+                                                pastedPreview is ProfileImportPreview.Single)
+                                        }
                                     }
-                                }
-                            },
-                        ) {
-                            Icon(
-                                painter = painterResource(R.drawable.ic_content_paste),
-                                contentDescription = stringResource(R.string.import_action_paste),
-                            )
+                                },
+                            ) {
+                                Icon(
+                                    painter = painterResource(R.drawable.ic_content_paste),
+                                    contentDescription = stringResource(R.string.import_action_paste),
+                                )
+                            }
                         }
-                    }
-                },
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .nestedScroll(blockSheetDismissScroll),
-            )
+                    },
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .nestedScroll(blockSheetDismissScroll),
+                )
+            }
             if (batchPreview != null && batchPreview.entries.isNotEmpty()) {
-                BatchReviewCard(batch = batchPreview)
+                BatchReviewCard(
+                    batch = batchPreview,
+                    onExcludeEntry = { position ->
+                        val updated = excludeBatchImportEntry(batchPreview.entries, position)
+                        updateText(updated)
+                    },
+                )
             }
             AnimatedVisibility(visible = !isBatch) {
+                @Suppress("DEPRECATION")
                 OutlinedTextField(
                     value = name,
                     onValueChange = {
@@ -348,8 +412,11 @@ internal fun ImportProfileSheet(
                     .heightIn(min = ImportButtonMinHeight),
             ) {
                 if (isImporting) {
+                    val importingCd = stringResource(R.string.import_action_importing_cd)
                     CircularProgressIndicator(
-                        modifier = Modifier.size(ImportProgressSize),
+                        modifier = Modifier
+                            .size(ImportProgressSize)
+                            .semantics { contentDescription = importingCd },
                         strokeWidth = 2.dp,
                         color = LocalContentColor.current,
                     )
@@ -390,19 +457,39 @@ internal fun ImportProfileSheet(
 }
 
 @Composable
-private fun BatchReviewCard(batch: ProfileImportPreview.Batch) {
+private fun BatchReviewCard(
+    batch: ProfileImportPreview.Batch,
+    onExcludeEntry: ((position: Int) -> Unit)? = null,
+) {
     val spacing = MaterialTheme.spacing
     val colorScheme = MaterialTheme.colorScheme
     val extendedColors = MaterialTheme.extendedColors
     val validCount = batch.validEntries.size
     val duplicateCount = batch.duplicateEntries.size
     val malformedCount = batch.malformedEntries.size
-    val summaryParts = buildList {
-        if (validCount > 0) add(stringResource(R.string.import_batch_summary_valid, validCount))
-        if (duplicateCount > 0) {
-            add(pluralStringResource(R.plurals.import_batch_summary_duplicate, duplicateCount, duplicateCount))
+    val issueCount = duplicateCount + malformedCount
+    var showAllEntries by rememberSaveable { mutableStateOf(false) }
+
+    val summaryText = if (issueCount > 0) {
+        stringResource(R.string.import_batch_ready_attention, validCount, issueCount)
+    } else {
+        stringResource(R.string.import_batch_summary_valid, validCount)
+    }
+
+    // Surface malformed and duplicate rows first so issues past row 8 are immediately visible.
+    val prioritizedEntries = remember(batch.entries) {
+        batch.entries.sortedBy { entry ->
+            when (entry) {
+                is BatchImportEntry.Malformed -> 0
+                is BatchImportEntry.Duplicate -> 1
+                is BatchImportEntry.Valid -> 2
+            }
         }
-        if (malformedCount > 0) add(stringResource(R.string.import_batch_summary_malformed, malformedCount))
+    }
+    val visibleEntries = if (showAllEntries) {
+        prioritizedEntries
+    } else {
+        prioritizedEntries.take(maxOf(MaxPreviewEntries, issueCount))
     }
 
     Surface(
@@ -417,11 +504,10 @@ private fun BatchReviewCard(batch: ProfileImportPreview.Batch) {
             verticalArrangement = Arrangement.spacedBy(spacing.small),
         ) {
             Text(
-                text = summaryParts.joinToString(" · "),
+                text = summaryText,
                 style = MaterialTheme.typography.labelLarge,
-                color = colorScheme.onSurfaceVariant,
+                color = if (issueCount > 0) extendedColors.statusWarning else colorScheme.onSurfaceVariant,
             )
-            val visibleEntries = batch.entries.take(MaxPreviewEntries)
             visibleEntries.forEachIndexed { index, entry ->
                 if (index > 0) {
                     HorizontalDivider(color = colorScheme.outlineVariant.copy(alpha = 0.4f))
@@ -433,6 +519,7 @@ private fun BatchReviewCard(batch: ProfileImportPreview.Batch) {
                         status = stringResource(R.string.import_batch_status_ready),
                         statusColor = extendedColors.statusGood,
                         monoSubtitle = true,
+                        onExclude = onExcludeEntry?.let { cb -> { cb(entry.position) } },
                     )
 
                     is BatchImportEntry.Duplicate -> BatchReviewRow(
@@ -441,6 +528,7 @@ private fun BatchReviewCard(batch: ProfileImportPreview.Batch) {
                         status = stringResource(R.string.import_batch_status_duplicate, entry.existingName),
                         statusColor = extendedColors.statusWarning,
                         monoSubtitle = true,
+                        onExclude = onExcludeEntry?.let { cb -> { cb(entry.position) } },
                     )
 
                     is BatchImportEntry.Malformed -> BatchReviewRow(
@@ -451,16 +539,18 @@ private fun BatchReviewCard(batch: ProfileImportPreview.Batch) {
                         status = stringResource(R.string.import_batch_status_invalid),
                         statusColor = colorScheme.error,
                         monoSubtitle = false,
+                        onExclude = onExcludeEntry?.let { cb -> { cb(entry.position) } },
                     )
                 }
             }
-            val hiddenCount = batch.entries.size - visibleEntries.size
+            val hiddenCount = prioritizedEntries.size - visibleEntries.size
             if (hiddenCount > 0) {
-                Text(
-                    text = pluralStringResource(R.plurals.import_batch_more_entries, hiddenCount, hiddenCount),
-                    style = MaterialTheme.typography.bodySmall,
-                    color = colorScheme.onSurfaceVariant,
-                )
+                TextButton(
+                    onClick = { showAllEntries = true },
+                    modifier = Modifier.align(Alignment.End),
+                ) {
+                    Text(pluralStringResource(R.plurals.import_batch_more_entries, hiddenCount, hiddenCount))
+                }
             }
         }
     }
@@ -473,17 +563,18 @@ private fun BatchReviewRow(
     status: String,
     statusColor: androidx.compose.ui.graphics.Color,
     monoSubtitle: Boolean,
+    onExclude: (() -> Unit)? = null,
 ) {
     val spacing = MaterialTheme.spacing
     val colorScheme = MaterialTheme.colorScheme
-    Column(
+    Row(
         modifier = Modifier.fillMaxWidth(),
-        verticalArrangement = Arrangement.spacedBy(2.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(spacing.xSmall),
     ) {
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(spacing.small),
+        Column(
+            modifier = Modifier.weight(1f),
+            verticalArrangement = Arrangement.spacedBy(2.dp),
         ) {
             Text(
                 text = title,
@@ -491,7 +582,6 @@ private fun BatchReviewRow(
                 color = colorScheme.onSurface,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.weight(1f),
             )
             Text(
                 text = status,
@@ -500,20 +590,32 @@ private fun BatchReviewRow(
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )
+            Text(
+                text = subtitle,
+                style = if (monoSubtitle) {
+                    MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace)
+                } else {
+                    MaterialTheme.typography.bodySmall
+                },
+                color = colorScheme.onSurfaceVariant,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
+            )
         }
-        Text(
-            text = subtitle,
-            style = if (monoSubtitle) {
-                MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace)
-            } else {
-                MaterialTheme.typography.bodySmall
-            },
-            color = colorScheme.onSurfaceVariant,
-            maxLines = 2,
-            overflow = TextOverflow.Ellipsis,
-        )
+        if (onExclude != null) {
+            IconButton(onClick = onExclude) {
+                Icon(
+                    painter = painterResource(R.drawable.ic_close),
+                    contentDescription = stringResource(R.string.import_batch_exclude_cd, title),
+                    tint = colorScheme.onSurfaceVariant,
+                )
+            }
+        }
     }
 }
+
+internal fun excludeBatchImportEntry(entries: List<BatchImportEntry>, position: Int): String =
+    entries.filter { it.position != position }.joinToString("\n") { it.raw }
 
 @Composable
 internal fun importFailuresText(failures: List<ProfileImportFailure>): String =

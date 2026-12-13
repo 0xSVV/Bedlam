@@ -49,6 +49,13 @@ internal class AppSelectionExecutor(
             AppSelectionStore.Intent.DismissClearedSelection -> dispatch(Msg.ClearDismissed)
             is AppSelectionStore.Intent.UpdateQuery -> dispatch(Msg.QueryChanged(intent.query))
             AppSelectionStore.Intent.ToggleSelectedOnly -> dispatch(Msg.SelectedOnlyToggled)
+            AppSelectionStore.Intent.RemoveUnavailablePackages -> {
+                val current = state()
+                val unavailable = current.unavailableSelectedPackages
+                if (unavailable.isEmpty()) return
+                val remaining = current.selectedPackages - unavailable
+                scope.launch { setPackages(remaining) }
+            }
         }
     }
 }

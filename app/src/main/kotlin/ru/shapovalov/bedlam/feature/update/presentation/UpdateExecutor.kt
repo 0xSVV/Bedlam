@@ -17,7 +17,7 @@ internal class UpdateExecutor(
     private val downloadUpdate: DownloadUpdateUseCase,
     private val skipUpdate: SkipUpdateUseCase,
     private val installer: UpdateInstaller,
-) :CoroutineExecutor<UpdateStore.Intent, Action, UpdateStore.State, Msg, UpdateStore.Label>() {
+) : CoroutineExecutor<UpdateStore.Intent, Action, UpdateStore.State, Msg, UpdateStore.Label>() {
 
     private var downloadJob: Job? = null
     private var skipJob: Job? = null
@@ -25,7 +25,9 @@ internal class UpdateExecutor(
     override fun executeAction(action: Action) {
         when (action) {
             is Action.InstallStatusChanged -> when (val status = action.status) {
-                InstallStatus.Idle -> Unit
+                InstallStatus.Idle -> if (state().phase == UpdateStore.State.Phase.Installing) {
+                    dispatch(Msg.Idle)
+                }
                 InstallStatus.InProgress -> dispatch(Msg.Installing)
                 InstallStatus.NeedsInstallPermission -> dispatch(Msg.NeedsInstallPermission)
                 InstallStatus.SignatureMismatch -> dispatch(Msg.SignatureMismatch)
@@ -40,16 +42,13 @@ internal class UpdateExecutor(
         when (intent) {
             UpdateStore.Intent.Install -> startDownload()
             UpdateStore.Intent.Skip -> skip()
-            UpdateStore.Intent.Back -> if (state().phase.isBusy()) {
-                publish(UpdateStore.Label.Dismiss)
-            } else {
-                skip()
+            UpdateStore.Intent.Back -> {
+                if (skipJob == null) {
+                    publish(UpdateStore.Label.Dismiss)
+                }
             }
         }
     }
-
-    private fun UpdateStore.State.Phase.isBusy(): Boolean =
-        this is UpdateStore.State.Phase.Downloading || this == UpdateStore.State.Phase.Installing
 
     private fun startDownload() {
         if (downloadJob?.isActive == true) return

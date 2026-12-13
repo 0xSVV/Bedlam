@@ -1,19 +1,19 @@
 package ru.shapovalov.bedlam.ui.markdown
 
 import androidx.compose.foundation.BorderStroke
-import androidx.compose.foundation.background
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material3.ColorScheme
+import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
@@ -27,6 +27,7 @@ import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.AnnotatedString
@@ -39,8 +40,10 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextDecoration
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.withLink
 import androidx.compose.ui.text.withStyle
+import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
@@ -103,13 +106,14 @@ private fun BlockContent(
     }
 }
 
+@OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 private fun headingStyle(level: Int): TextStyle = when (level) {
-    1 -> MaterialTheme.typography.headlineMedium
-    2 -> MaterialTheme.typography.titleLarge
-    3 -> MaterialTheme.typography.titleMedium
-    else -> MaterialTheme.typography.titleSmall
-}.copy(fontWeight = FontWeight.SemiBold)
+    1 -> MaterialTheme.typography.headlineMediumEmphasized
+    2 -> MaterialTheme.typography.titleLargeEmphasized
+    3 -> MaterialTheme.typography.titleMediumEmphasized
+    else -> MaterialTheme.typography.titleSmallEmphasized
+}
 
 @Composable
 private fun InlineText(
@@ -128,6 +132,7 @@ private fun InlineText(
         color = color,
         softWrap = softWrap,
         maxLines = if (softWrap) Int.MAX_VALUE else 1,
+        overflow = if (softWrap) TextOverflow.Clip else TextOverflow.Ellipsis,
         style = style,
     )
 }
@@ -150,10 +155,13 @@ private fun AnnotatedString.Builder.appendInlines(
                 SpanStyle(
                     fontFamily = FontFamily.Monospace,
                     fontSize = CODE_FONT_SCALE.em,
+                    color = colors.onSurface,
                     background = colors.surfaceContainerHighest,
                 ),
             ) {
+                append('\u2009')
                 append(inline.code)
+                append('\u2009')
             }
 
             is MarkdownInline.Emphasis -> withStyle(SpanStyle(fontStyle = FontStyle.Italic)) {
@@ -193,15 +201,18 @@ private fun CodeBlockContent(code: String, modifier: Modifier = Modifier) {
         shape = MaterialTheme.shapes.large,
         color = MaterialTheme.colorScheme.surfaceContainerHigh,
     ) {
-        Text(
-            text = code,
-            modifier = Modifier
-                .horizontalScroll(rememberScrollState())
-                .padding(MaterialTheme.spacing.large),
-            color = MaterialTheme.colorScheme.onSurface,
-            softWrap = false,
-            style = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace),
-        )
+        SelectionContainer {
+            Text(
+                text = code,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState())
+                    .padding(MaterialTheme.spacing.large),
+                color = MaterialTheme.colorScheme.onSurface,
+                softWrap = false,
+                style = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace),
+            )
+        }
     }
 }
 
@@ -270,34 +281,129 @@ private fun TableContent(
     modifier: Modifier = Modifier,
 ) {
     val colors = MaterialTheme.colorScheme
+    val colCount = table.alignments.size
+    if (colCount == 0) return
+    val rowCount = 1 + table.rows.size
+    val headerBg = colors.surfaceContainerHigh
+    val lineColor = colors.outlineVariant
+
     Surface(
         modifier = modifier.fillMaxWidth(),
         shape = MaterialTheme.shapes.medium,
         color = Color.Transparent,
-        border = BorderStroke(TableLineWidth, colors.outlineVariant),
+        border = BorderStroke(TableLineWidth, lineColor),
     ) {
-        Row(modifier = Modifier.horizontalScroll(rememberScrollState())) {
-            table.alignments.forEachIndexed { column, alignment ->
-                Column(modifier = Modifier.width(IntrinsicSize.Max)) {
-                    TableCell(
-                        content = table.header[column],
-                        alignment = alignment,
-                        style = MaterialTheme.typography.labelLarge,
-                        color = colors.onSurface,
-                        background = colors.surfaceContainerHigh,
-                        topLine = null,
-                        onOpenUrl = onOpenUrl,
-                    )
-                    table.rows.forEach { row ->
+        BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
+            val minTableWidthPx = constraints.maxWidth
+            val rowOffsets = remember(rowCount) { IntArray(rowCount + 1) }
+            Layout(
+                modifier = Modifier
+                    .horizontalScroll(rememberScrollState())
+                    .drawBehind {
+                        if (rowOffsets.size > 1) {
+                            val headerH = rowOffsets[1].toFloat()
+                            if (headerH > 0f) {
+                                drawRect(
+                                    color = headerBg,
+                                    topLeft = Offset.Zero,
+                                    size = Size(size.width, headerH),
+                                )
+                            }
+                            val strokePx = TableLineWidth.toPx()
+                            for (r in 1 until rowCount) {
+                                val y = rowOffsets[r].toFloat()
+                                drawLine(
+                                    color = lineColor,
+                                    start = Offset(0f, y),
+                                    end = Offset(size.width, y),
+                                    strokeWidth = strokePx,
+                                )
+                            }
+                        }
+                    },
+                content = {
+                    // Emit cells row-by-row so TalkBack traverses across columns within each row.
+                    for (c in 0 until colCount) {
                         TableCell(
-                            content = row[column],
-                            alignment = alignment,
-                            style = MaterialTheme.typography.bodySmall,
-                            color = colors.onSurfaceVariant,
-                            background = Color.Transparent,
-                            topLine = colors.outlineVariant,
+                            content = table.header[c],
+                            alignment = table.alignments[c],
+                            style = MaterialTheme.typography.labelLarge,
+                            color = colors.onSurface,
                             onOpenUrl = onOpenUrl,
                         )
+                    }
+                    table.rows.forEach { row ->
+                        for (c in 0 until colCount) {
+                            TableCell(
+                                content = row[c],
+                                alignment = table.alignments[c],
+                                style = MaterialTheme.typography.bodySmall,
+                                color = colors.onSurfaceVariant,
+                                onOpenUrl = onOpenUrl,
+                            )
+                        }
+                    }
+                },
+            ) { measurables, _ ->
+                val colWidths = IntArray(colCount)
+                for (r in 0 until rowCount) {
+                    for (c in 0 until colCount) {
+                        val idx = r * colCount + c
+                        val intrinsic = measurables[idx].maxIntrinsicWidth(Constraints.Infinity)
+                        if (intrinsic > colWidths[c]) colWidths[c] = intrinsic
+                    }
+                }
+                val naturalWidth = colWidths.sum()
+                if (naturalWidth < minTableWidthPx && colCount > 0) {
+                    val extra = minTableWidthPx - naturalWidth
+                    val perCol = extra / colCount
+                    var remainder = extra % colCount
+                    for (c in 0 until colCount) {
+                        colWidths[c] += perCol + if (remainder > 0) {
+                            remainder--
+                            1
+                        } else {
+                            0
+                        }
+                    }
+                }
+                val placeables = Array(measurables.size) { idx ->
+                    val col = idx % colCount
+                    measurables[idx].measure(
+                        Constraints(
+                            minWidth = colWidths[col],
+                            maxWidth = colWidths[col],
+                            minHeight = 0,
+                            maxHeight = Constraints.Infinity,
+                        )
+                    )
+                }
+                val heights = IntArray(rowCount)
+                for (r in 0 until rowCount) {
+                    var maxH = 0
+                    for (c in 0 until colCount) {
+                        val h = placeables[r * colCount + c].height
+                        if (h > maxH) maxH = h
+                    }
+                    heights[r] = maxH
+                }
+                rowOffsets[0] = 0
+                for (r in 0 until rowCount) {
+                    rowOffsets[r + 1] = rowOffsets[r] + heights[r]
+                }
+                val totalWidth = colWidths.sum()
+                val totalHeight = rowOffsets[rowCount]
+                layout(totalWidth, totalHeight) {
+                    for (r in 0 until rowCount) {
+                        val rowTop = rowOffsets[r]
+                        val rowH = heights[r]
+                        var x = 0
+                        for (c in 0 until colCount) {
+                            val p = placeables[r * colCount + c]
+                            val y = rowTop + (rowH - p.height) / 2
+                            p.placeRelative(x, y)
+                            x += colWidths[c]
+                        }
                     }
                 }
             }
@@ -311,21 +417,11 @@ private fun TableCell(
     alignment: TableAlignment,
     style: TextStyle,
     color: Color,
-    background: Color,
-    topLine: Color?,
     onOpenUrl: (String) -> Unit,
 ) {
     val spacing = MaterialTheme.spacing
     Box(
-        modifier = Modifier
-            .fillMaxWidth()
-            .background(background)
-            .drawBehind {
-                if (topLine != null) {
-                    drawLine(topLine, Offset.Zero, Offset(size.width, 0f), TableLineWidth.toPx())
-                }
-            }
-            .padding(horizontal = spacing.medium, vertical = spacing.small),
+        modifier = Modifier.padding(horizontal = spacing.medium, vertical = spacing.small),
         contentAlignment = when (alignment) {
             TableAlignment.Start -> Alignment.CenterStart
             TableAlignment.Center -> Alignment.Center

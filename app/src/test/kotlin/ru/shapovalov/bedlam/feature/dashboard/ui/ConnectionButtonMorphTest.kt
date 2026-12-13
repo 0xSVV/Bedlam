@@ -110,7 +110,7 @@ class ConnectionButtonMorphTest {
         assertEquals(0, clock.frameCount, "frames: ${clock.frameCount}")
         assertEquals(loading.first(), morph.button.fromShape)
         assertEquals(loading.first(), morph.button.toShape)
-        assertFalse(morph.showIcon)
+        assertTrue(morph.showIcon)
     }
 
     @Test
@@ -316,7 +316,7 @@ class ConnectionButtonMorphTest {
         assertEquals(loading.first(), morph.button.fromShape)
         assertEquals(loading.first(), morph.button.toShape)
         assertEquals(0f, morph.button.progress)
-        assertFalse(morph.showIcon)
+        assertTrue(morph.showIcon)
     }
 
     @Test
@@ -338,7 +338,7 @@ class ConnectionButtonMorphTest {
         assertEquals(targetShape, morph.button.fromShape)
         assertEquals(targetShape, morph.button.toShape)
         assertEquals(0f, morph.button.progress)
-        assertFalse(morph.showIcon)
+        assertTrue(morph.showIcon)
     }
 
     @Test
@@ -369,7 +369,7 @@ class ConnectionButtonMorphTest {
         advanceTimeBy(1_000)
         assertTrue(loop.isActive)
         assertEquals(loading.first(), morph.button.fromShape)
-        assertFalse(morph.showIcon)
+        assertTrue(morph.showIcon)
         loop.cancelAndJoin()
         val framesBeforeSettle = clock.frameCount
         launch(clock + motion) { morph.settle() }.join()

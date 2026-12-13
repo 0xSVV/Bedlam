@@ -30,6 +30,7 @@ internal class ProfileConfigExecutor(
             ProfileConfigStore.Intent.LeaveEditMode -> leaveEditMode()
             ProfileConfigStore.Intent.CancelDiscard -> dispatch(Msg.DiscardCancelled)
             ProfileConfigStore.Intent.DiscardChanges -> dispatch(Msg.ChangesDiscarded)
+            ProfileConfigStore.Intent.ResetChanges -> dispatch(Msg.ChangesReset)
             is ProfileConfigStore.Intent.UpdateDraft -> dispatch(Msg.DraftUpdated(intent.config))
             is ProfileConfigStore.Intent.UpdateDraftName -> dispatch(Msg.DraftNameUpdated(intent.name))
             is ProfileConfigStore.Intent.SetNumericFieldValidity ->
