@@ -113,6 +113,7 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.traversalIndex
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
@@ -280,6 +281,7 @@ fun LogsContent(component: LogsComponent, modifier: Modifier = Modifier) {
                         bottom = spacing.xSmall,
                     ),
                 verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(spacing.xSmall),
             ) {
                 LevelFilterRow(
                     selected = state.minLevel,
@@ -642,19 +644,20 @@ private fun LogEntryDetailSheet(
                 .navigationBarsPadding(),
             verticalArrangement = Arrangement.spacedBy(spacing.medium),
         ) {
+            val detailMetaStyle = MaterialTheme.typography.labelMedium.copy(
+                fontFamily = FontFamily.Monospace,
+            )
             FlowRow(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(spacing.small),
                 verticalArrangement = Arrangement.spacedBy(spacing.xSmall),
+                itemVerticalAlignment = Alignment.CenterVertically,
             ) {
-                LevelChip(level = entry.level)
+                LevelChip(level = entry.level, style = detailMetaStyle)
                 if (entry.source.isNotBlank()) {
                     Text(
                         text = entry.source,
-                        style = MaterialTheme.typography.titleSmall.copy(
-                            fontFamily = FontFamily.Monospace,
-                            fontWeight = FontWeight.SemiBold,
-                        ),
+                        style = detailMetaStyle.copy(fontWeight = FontWeight.SemiBold),
                         color = MaterialTheme.colorScheme.primary,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
@@ -662,10 +665,7 @@ private fun LogEntryDetailSheet(
                 }
                 Text(
                     text = fullTimestamp,
-                    style = MaterialTheme.typography.labelMedium.copy(
-                        fontFamily = FontFamily.Monospace,
-                        fontFeatureSettings = "tnum",
-                    ),
+                    style = detailMetaStyle.copy(fontFeatureSettings = "tnum"),
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             }
@@ -1111,7 +1111,6 @@ private fun LogsActionsMenu(
     }
 }
 
-@OptIn(ExperimentalLayoutApi::class)
 @Composable
 internal fun LevelFilterRow(
     selected: LogLevel,
@@ -1120,8 +1119,10 @@ internal fun LevelFilterRow(
     counts: Map<LogLevel, Int> = emptyMap(),
 ) {
     val colorScheme = MaterialTheme.colorScheme
-    FlowRow(
-        modifier = modifier.selectableGroup(),
+    Row(
+        modifier = modifier
+            .horizontalScroll(rememberScrollState())
+            .selectableGroup(),
         horizontalArrangement = Arrangement.spacedBy(MaterialTheme.spacing.xSmall),
     ) {
         LogLevel.entries.forEach { level ->
@@ -1473,13 +1474,14 @@ private fun LogRow(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.spacedBy(spacing.small),
             verticalArrangement = Arrangement.spacedBy(2.dp),
+            itemVerticalAlignment = Alignment.CenterVertically,
         ) {
             Text(
                 text = timestamp,
                 style = monoSmall.copy(fontFeatureSettings = "tnum"),
                 color = colorScheme.onSurfaceVariant,
             )
-            LevelChip(level = entry.level)
+            LevelChip(level = entry.level, style = monoSmall)
             if (entry.source.isNotBlank()) {
                 Text(
                     text = entry.source,
@@ -1500,11 +1502,14 @@ private fun LogRow(
 }
 
 @Composable
-private fun LevelChip(level: LogLevel) {
+private fun LevelChip(
+    level: LogLevel,
+    style: TextStyle = MaterialTheme.typography.labelSmall,
+) {
     val color = level.accentColor()
     Text(
         text = level.label(),
-        style = MaterialTheme.typography.labelSmall.copy(
+        style = style.copy(
             fontFamily = FontFamily.Monospace,
             fontWeight = FontWeight.Bold,
         ),

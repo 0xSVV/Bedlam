@@ -399,27 +399,36 @@ private fun RoutingTabBar(
                 .fillMaxWidth()
                 .padding(TabBarInnerPadding),
         ) {
-            val totalGapsPx = with(density) { (TabBarInnerPadding * (tabs.size - 1)).roundToPx() }
-            val horizontalPadPx = with(density) { (TabPillHorizontalPadding * 2).roundToPx() }
+            val gapPx = with(density) { TabBarInnerPadding.roundToPx() }
+            val equalHorizontalPadPx = with(density) { (TabPillEqualHorizontalPadding * 2).roundToPx() }
             val dotExtraPx = with(density) { (TabUnsavedDotSize + TabUnsavedDotGap).roundToPx() }
-            val slotWidthPx = ((constraints.maxWidth - totalGapsPx) / tabs.size.coerceAtLeast(1))
-                .coerceAtLeast(0)
-            val fitsEqually = tabs.indices.all { index ->
+            val neededWidthsPx = tabs.indices.map { index ->
                 val tab = tabs[index]
                 val hasDot = (tab == RoutingTab.Dns && hasUnsavedDns) ||
                     (tab == RoutingTab.Advanced && hasUnsavedAdvanced)
                 val measured = textMeasurer.measure(text = labels[index], style = selectedStyle, maxLines = 1)
                 val extra = if (hasDot) dotExtraPx else 0
-                measured.size.width + horizontalPadPx + extra <= slotWidthPx && !measured.didOverflowWidth
+                measured.size.width + equalHorizontalPadPx + extra
             }
-            val rowModifier = if (fitsEqually) {
+            val tabLayout = resolveRoutingTabBarLayout(
+                availableWidthPx = constraints.maxWidth,
+                gapPx = gapPx,
+                neededWidthsPx = neededWidthsPx,
+            )
+            val isScrollable = tabLayout is RoutingTabBarLayout.Scrollable
+            val pillHorizontalPadding = if (isScrollable) {
+                TabPillHorizontalPadding
+            } else {
+                TabPillEqualHorizontalPadding
+            }
+            val rowModifier = if (isScrollable) {
                 Modifier
                     .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState())
                     .selectableGroup()
             } else {
                 Modifier
                     .fillMaxWidth()
-                    .horizontalScroll(rememberScrollState())
                     .selectableGroup()
             }
             Row(
@@ -442,10 +451,10 @@ private fun RoutingTabBar(
                         },
                         label = "routing-tab-content-color",
                     )
-                    val itemModifier = if (fitsEqually) {
-                        Modifier.weight(1f)
-                    } else {
-                        Modifier
+                    val itemModifier = when (tabLayout) {
+                        RoutingTabBarLayout.Equal -> Modifier.weight(1f)
+                        is RoutingTabBarLayout.Weighted -> Modifier.weight(tabLayout.weights[index])
+                        RoutingTabBarLayout.Scrollable -> Modifier
                     }
                     Surface(
                         modifier = itemModifier
@@ -469,7 +478,7 @@ private fun RoutingTabBar(
                     ) {
                         Box(
                             modifier = Modifier.padding(
-                                horizontal = TabPillHorizontalPadding,
+                                horizontal = pillHorizontalPadding,
                                 vertical = TabPillVerticalPadding,
                             ),
                             contentAlignment = Alignment.Center,
@@ -876,8 +885,38 @@ private fun RoutingTab.label(): String = stringResource(
     }
 )
 
+internal sealed interface RoutingTabBarLayout {
+    data object Equal : RoutingTabBarLayout
+    data class Weighted(val weights: List<Float>) : RoutingTabBarLayout
+    data object Scrollable : RoutingTabBarLayout
+}
+
+internal fun resolveRoutingTabBarLayout(
+    availableWidthPx: Int,
+    gapPx: Int,
+    neededWidthsPx: List<Int>,
+): RoutingTabBarLayout {
+    val count = neededWidthsPx.size
+    if (count == 0 || availableWidthPx <= 0) return RoutingTabBarLayout.Equal
+    val totalGaps = gapPx * (count - 1).coerceAtLeast(0)
+    val contentBudget = (availableWidthPx - totalGaps).coerceAtLeast(0)
+    val equalSlotWidth = contentBudget / count
+    if (neededWidthsPx.all { it <= equalSlotWidth }) {
+        return RoutingTabBarLayout.Equal
+    }
+    val totalNeeded = neededWidthsPx.sum()
+    if (totalNeeded <= contentBudget) {
+        val extraPerTab = (contentBudget - totalNeeded).toFloat() / count
+        return RoutingTabBarLayout.Weighted(
+            neededWidthsPx.map { (it + extraPerTab).coerceAtLeast(1f) },
+        )
+    }
+    return RoutingTabBarLayout.Scrollable
+}
+
 private const val RefreshSpinDurationMs = 1000
 private val TabBarInnerPadding = 4.dp
+private val TabPillEqualHorizontalPadding = 8.dp
 private val TabPillHorizontalPadding = 14.dp
 private val TabPillVerticalPadding = 10.dp
 private val TabUnsavedDotSize = 6.dp

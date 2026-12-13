@@ -37,6 +37,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.focus.FocusRequester
@@ -86,6 +87,7 @@ internal sealed interface CardState {
 }
 
 private val SessionCardShape = RoundedCornerShape(20.dp)
+private val SessionCardTopShape = RoundedCornerShape(topStart = 20.dp, topEnd = 20.dp)
 
 @Composable
 private fun SessionSurface(
@@ -128,7 +130,7 @@ internal fun ConnectionDetailsCard(
         lookupPolicy == BedlamLookupPolicy.IncludedBedlamOnlyFallback
     val isTunnelError = connectionState is ConnectionState.Error
     val autoExpand = isBedlamOnlyFallback || isTunnelError
-    var expanded by rememberSaveable { mutableStateOf(autoExpand) }
+    var expanded by rememberSaveable { mutableStateOf(true) }
     LaunchedEffect(autoExpand) {
         if (autoExpand) expanded = true
     }
@@ -216,12 +218,13 @@ internal fun ConnectionDetailsCard(
     val displayedProfile = activeProfileName?.takeIf { it.isNotBlank() }
 
     SessionSurface(modifier = modifier) {
-        Column(modifier = Modifier.padding(vertical = spacing.small)) {
+        Column {
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
+                    .clip(if (expanded) SessionCardTopShape else SessionCardShape)
                     .clickable(role = Role.Button) { expanded = !expanded }
-                    .padding(horizontal = spacing.large, vertical = spacing.small),
+                    .padding(horizontal = spacing.large, vertical = spacing.medium),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.SpaceBetween,
             ) {
@@ -254,7 +257,7 @@ internal fun ConnectionDetailsCard(
             }
 
             AnimatedVisibility(visible = expanded) {
-                Column {
+                Column(modifier = Modifier.padding(bottom = spacing.small)) {
                     DividerRow()
                     val vpnRowValue = if (displayedProfile != null) {
                         stringResource(R.string.session_compact_pair, vpnPhaseText, displayedProfile)

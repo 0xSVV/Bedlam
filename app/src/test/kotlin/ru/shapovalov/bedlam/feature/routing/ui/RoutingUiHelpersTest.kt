@@ -62,4 +62,40 @@ class RoutingUiHelpersTest {
         assertFalse(draft.customSelected)
         assertEquals("1280", draft.text)
     }
+
+    @Test
+    fun `resolveRoutingTabBarLayout fills width with equal or weighted slots before scrolling`() {
+        // Fits in equal 1/3 slots: budget = 320 - 8 = 312 -> slot = 104
+        assertEquals(
+            RoutingTabBarLayout.Equal,
+            resolveRoutingTabBarLayout(
+                availableWidthPx = 320,
+                gapPx = 4,
+                neededWidthsPx = listOf(70, 50, 96),
+            ),
+        )
+
+        // One tab exceeds 1/3 slot (112 > 104), but all tabs still fit total budget (232 <= 312):
+        // fill the bar with weighted slots instead of leaving right-side gap in a scroll row.
+        val weighted = resolveRoutingTabBarLayout(
+            availableWidthPx = 320,
+            gapPx = 4,
+            neededWidthsPx = listOf(70, 50, 112),
+        ) as RoutingTabBarLayout.Weighted
+        assertEquals(3, weighted.weights.size)
+        assertEquals(312f, weighted.weights.sum(), 0.01f)
+        assertTrue(weighted.weights[2] >= 112f)
+        assertTrue(weighted.weights[0] >= 70f)
+        assertTrue(weighted.weights[1] >= 50f)
+
+        // Total exceeds budget (350 > 312): fall back to horizontal scrolling.
+        assertEquals(
+            RoutingTabBarLayout.Scrollable,
+            resolveRoutingTabBarLayout(
+                availableWidthPx = 320,
+                gapPx = 4,
+                neededWidthsPx = listOf(110, 90, 150),
+            ),
+        )
+    }
 }
