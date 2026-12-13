@@ -7,6 +7,7 @@ import me.tatarka.inject.annotations.Inject
 import ru.shapovalov.bedlam.di.AppScope
 import ru.shapovalov.hysteria.api.HysteriaClient.LogEntry
 import ru.shapovalov.hysteria.api.HysteriaClient.LogLevel
+import ru.shapovalov.hysteria.api.sanitizeEndpointLabels
 import java.util.concurrent.atomic.AtomicLong
 
 @AppScope
@@ -34,7 +35,7 @@ class AppLog @Inject constructor() {
             LogEntry(
                 level = level,
                 source = source,
-                message = message,
+                message = sanitizeEndpointLabels(message),
                 timestampMillis = System.currentTimeMillis(),
                 seq = -nextSeq.incrementAndGet(),
             )

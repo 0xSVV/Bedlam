@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"net"
+	"net/netip"
 	"strings"
 	"syscall"
 	"time"
@@ -16,9 +17,12 @@ import (
 	"github.com/apernet/hysteria/core/v2/client"
 	"github.com/apernet/hysteria/extras/v2/obfs"
 	"github.com/apernet/hysteria/extras/v2/transport/udphop"
+	"github.com/apernet/hysteria/extras/v2/utils"
 )
 
 const serverResolveTimeout = 3 * time.Second
+
+var errCertificatePinMismatch = errors.New("certificate does not match pinned hash")
 
 // Match upstream's defaults. Explicit profile values still take precedence;
 // QUIC negotiates the smaller idle timeout advertised by the two peers.
@@ -119,7 +123,14 @@ func buildCoreConfig(cfg *clientConfig, serverAddr net.Addr, session *Session) (
 		Auth:       cfg.Auth,
 		FastOpen:   cfg.FastOpen,
 	}
-	if err := applyClientOptions(coreConfig, cfg, ""); err != nil {
+	host, _, err := net.SplitHostPort(cfg.Server)
+	if err != nil {
+		return nil, errors.New("server address must include a host and port")
+	}
+	if ip, err := netip.ParseAddr(host); err == nil && ip.Zone() != "" {
+		host = ip.WithZone("").String()
+	}
+	if err := applyClientOptions(coreConfig, cfg, host); err != nil {
 		return nil, err
 	}
 	if err := setupConnFactory(coreConfig, cfg, serverAddr, session); err != nil {
@@ -151,7 +162,7 @@ func applyClientOptions(coreConfig *client.Config, cfg *clientConfig, defaultSNI
 			if hashHex == pinHash {
 				return nil
 			}
-			return errors.New("certificate does not match pinned hash")
+			return errCertificatePinMismatch
 		}
 	}
 
@@ -285,11 +296,6 @@ func setupConnFactory(coreConfig *client.Config, cfg *clientConfig, serverAddr n
 
 	var newFunc func(addr net.Addr) (net.PacketConn, error)
 	if isHop {
-		if cfg.MinHopIntervalSec > 0 && cfg.MaxHopIntervalSec > 0 &&
-			cfg.MinHopIntervalSec > cfg.MaxHopIntervalSec {
-			return fmt.Errorf("min_hop_interval (%ds) exceeds max_hop_interval (%ds)",
-				cfg.MinHopIntervalSec, cfg.MaxHopIntervalSec)
-		}
 		hopAddr := serverAddr.(*udphop.UDPHopAddr)
 		hopInterval := buildHopInterval(cfg)
 		newFunc = func(addr net.Addr) (net.PacketConn, error) {
@@ -384,9 +390,48 @@ func isPortHopping(port string) bool {
 	return strings.Contains(port, "-") || strings.Contains(port, ",")
 }
 
+func validateServerAddress(cfg *clientConfig) error {
+	host, port, err := net.SplitHostPort(cfg.Server)
+	if err != nil || host == "" || strings.ContainsAny(host, "@/\\?#") ||
+		strings.IndexFunc(host, func(r rune) bool { return unicode.IsSpace(r) || unicode.IsControl(r) }) >= 0 {
+		return errors.New("server address must include a valid host and port")
+	}
+	if isPortHopping(port) {
+		ports := utils.ParsePortUnion(port)
+		if len(ports) == 0 || ports[0].Start == 0 {
+			return errors.New("server port list must contain ports from 1 to 65535")
+		}
+	} else if n, err := net.LookupPort("udp", port); err != nil || n == 0 {
+		return errors.New("server port must be from 1 to 65535")
+	}
+	return nil
+}
+
+func validateHopInterval(cfg *clientConfig) error {
+	if cfg.HopIntervalSec < 0 || cfg.MinHopIntervalSec < 0 || cfg.MaxHopIntervalSec < 0 {
+		return errors.New("hop interval cannot be negative")
+	}
+	if (cfg.MinHopIntervalSec == 0) != (cfg.MaxHopIntervalSec == 0) {
+		return errors.New("minimum and maximum hop intervals must be set together")
+	}
+	if cfg.MinHopIntervalSec > cfg.MaxHopIntervalSec {
+		return fmt.Errorf("min_hop_interval (%ds) exceeds max_hop_interval (%ds)",
+			cfg.MinHopIntervalSec, cfg.MaxHopIntervalSec)
+	}
+	if buildHopInterval(cfg).Min < 5*time.Second {
+		return errors.New("hop interval must be at least 5 seconds")
+	}
+	return nil
+}
+
+func validCertificatePin(pin string) bool {
+	digest, err := hex.DecodeString(normalizeCertHash(pin))
+	return err == nil && len(digest) == sha256.Size
+}
+
 func normalizeCertHash(hash string) string {
 	return strings.ToLower(strings.Map(func(r rune) rune {
-		if r == ':' || unicode.IsSpace(r) {
+		if r == ':' || r == '-' || unicode.IsSpace(r) {
 			return -1
 		}
 		return r

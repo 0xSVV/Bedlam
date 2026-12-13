@@ -4,7 +4,6 @@ import (
 	"context"
 	"crypto/tls"
 	"errors"
-	"fmt"
 	"net/http"
 	"sync"
 	"time"
@@ -47,7 +46,7 @@ const maxH3Conns = 4
 func newH3Resolver(c client.Client, rawURL string, base *tls.Config) (*h3Resolver, error) {
 	host, dial, err := dohDialAddr(rawURL)
 	if err != nil {
-		return nil, fmt.Errorf("DoH3 server %q: %w", rawURL, err)
+		return nil, err
 	}
 	fallback, err := newHTTPSResolver(c, rawURL, base)
 	if err != nil {
@@ -155,7 +154,7 @@ func (r *h3Resolver) exchange(ctx context.Context, query []byte) ([]byte, error)
 		if err == nil {
 			r.markUDPDownGate()
 			if udpDisabledLimiter.allow(r.url) {
-				log(LogLevelWarn, srcDNS, "DoH3 to %s times out but DoH over TCP answers; staying on it", r.url)
+				log(LogLevelWarn, srcDNS, "DoH3 to %s times out but DoH over TCP answers; staying on it", endpointLabel(r.url))
 			}
 			return resp, nil
 		}
@@ -172,7 +171,7 @@ func (r *h3Resolver) exchange(ctx context.Context, query []byte) ([]byte, error)
 	if errors.As(err, &dialErr) {
 		r.markUDPDown()
 		if udpDisabledLimiter.allow(r.url) {
-			log(LogLevelWarn, srcDNS, "UDP relay unavailable (%s); using DoH over TCP for %s", dialErr, r.url)
+			log(LogLevelWarn, srcDNS, "UDP relay unavailable (%s); using DoH over TCP for %s", dialErr, endpointLabel(r.url))
 		}
 		return r.fallback.exchange(ctx, query)
 	}

@@ -98,7 +98,7 @@ func newDoH3Server(t *testing.T, ip [4]byte) *doh3Server {
 			if rejectUnparsableDoH(w, q) {
 				return
 			}
-			resp := dnsResponse("example.com", 60, ip)
+			resp := dnsResponseFor(q, 60, ip)
 			resp[0], resp[1] = 0, 0
 			w.Header().Set("Content-Type", dohContentType)
 			_, _ = w.Write(resp)

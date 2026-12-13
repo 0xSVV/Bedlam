@@ -58,7 +58,9 @@ jobs:
 
       - name: Go tests
         working-directory: hysteria/golib
-        run: go test -tags with_gvisor ./...
+        run: |
+          go vet -tags with_gvisor ./...
+          go test -race -tags with_gvisor ./...
 
       - name: Build the Go library from source
         id: golib
@@ -73,6 +75,12 @@ jobs:
 
       - name: Unit tests
         run: ./gradlew testDebugUnitTest -x :hysteria:buildGolib --stacktrace
+
+      - name: Run Android VPN tests
+        run: |
+          sudo chmod a+rw /dev/kvm
+          ./gradlew :app:assembleDebug :app:assembleDebugAndroidTest -x :hysteria:buildGolib --stacktrace
+          bash .github/scripts/test-vpn-on-emulator.sh
 
       - name: Lint
         run: ./gradlew :app:lintRelease :hysteria:lintRelease -x :hysteria:buildGolib --stacktrace

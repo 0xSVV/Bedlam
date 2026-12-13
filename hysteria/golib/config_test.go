@@ -33,7 +33,7 @@ func TestNormalizeCertHash(t *testing.T) {
 	}{
 		{"AB:CD:EF", "abcdef"},
 		{"abcdef", "abcdef"},
-		{"AB-CD", "ab-cd"},
+		{"AB-CD", "abcd"},
 		{" AB:CD \n", "abcd"},
 		{"ab cd\tef", "abcdef"},
 		{"", ""},
@@ -124,7 +124,7 @@ func TestValidateConfig_partialMTLSPair(t *testing.T) {
 }
 
 func TestValidateConfig_obfsCaseInsensitive(t *testing.T) {
-	js := `{"server":"host.example:443","obfs_type":"Salamander","obfs_password":"x"}`
+	js := `{"server":"host.example:443","obfs_type":"Salamander","obfs_password":"four"}`
 	if err := ValidateConfig(js); err != nil {
 		t.Errorf("expected case-insensitive accept, got %v", err)
 	}
@@ -205,7 +205,7 @@ func TestValidateConfig_geckoRequiresPassword(t *testing.T) {
 }
 
 func TestValidateConfig_geckoDefaultsPass(t *testing.T) {
-	js := `{"server":"host.example:443","obfs_type":"Gecko","obfs_password":"x"}`
+	js := `{"server":"host.example:443","obfs_type":"Gecko","obfs_password":"four"}`
 	if err := ValidateConfig(js); err != nil {
 		t.Errorf("expected gecko with default sizes to pass, got %v", err)
 	}
@@ -228,7 +228,7 @@ func TestValidateConfig_geckoSizes(t *testing.T) {
 	}
 	for _, c := range cases {
 		js := fmt.Sprintf(
-			`{"server":"host.example:443","obfs_type":"gecko","obfs_password":"x","obfs_gecko_min_packet":%d,"obfs_gecko_max_packet":%d}`,
+			`{"server":"host.example:443","obfs_type":"gecko","obfs_password":"four","obfs_gecko_min_packet":%d,"obfs_gecko_max_packet":%d}`,
 			c.min, c.max)
 		err := ValidateConfig(js)
 		if c.ok && err != nil {
@@ -244,6 +244,25 @@ func TestValidateConfig_rejectsInvertedHopInterval(t *testing.T) {
 	js := `{"server":"host.example:8000-9000","min_hop_interval":30,"max_hop_interval":10}`
 	if err := ValidateConfig(js); err == nil {
 		t.Error("expected error for min > max")
+	}
+}
+
+func TestPreflightAndPrepareRejectInvalidWireConfigurations(t *testing.T) {
+	for _, raw := range []string{
+		`{"server":"127.0.0.1:70000"}`,
+		`{"server":"127.0.0.1:443,0"}`,
+		`{"server":"127.0.0.1:443-444","hop_interval":1}`,
+		`{"server":"127.0.0.1:443-444","min_hop_interval":5}`,
+		`{"server":"127.0.0.1:443","obfs_type":"salamander","obfs_password":"abc"}`,
+		`{"server":"127.0.0.1:443","tls_pin_sha256":"abcd"}`,
+	} {
+		if err := ValidateConfig(raw); err == nil {
+			t.Errorf("validation accepted %s", raw)
+		}
+		if s, err := PrepareSession(raw, "", nil, nil); err == nil {
+			_ = s.Close()
+			t.Errorf("prepare accepted %s", raw)
+		}
 	}
 }
 

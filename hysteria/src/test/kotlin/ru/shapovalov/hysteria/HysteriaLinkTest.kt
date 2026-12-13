@@ -302,4 +302,15 @@ class HysteriaLinkTest {
         assertTrue(buildHysteriaLink(config(tls = both), "").insecureIgnoresPinElsewhere)
         assertFalse(buildHysteriaLink(config(tls = pinOnly), "").insecureIgnoresPinElsewhere)
     }
+
+    @Test
+    fun `normalizes colons, hyphens, and whitespace in TLS pins consistently`() {
+        val withSeparators = TlsOptions(tlsSni = "host.example", tlsPinSHA256 = " AB:CD-EF \t 01 ")
+        val compact = TlsOptions(tlsSni = "host.example", tlsPinSHA256 = "abcdef01")
+
+        assertEquals(
+            buildHysteriaLink(config(tls = compact), "").uri,
+            buildHysteriaLink(config(tls = withSeparators), "").uri,
+        )
+    }
 }

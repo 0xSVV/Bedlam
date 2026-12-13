@@ -170,7 +170,7 @@ dependencies {
     baselineProfile(project(":benchmark"))
     implementation(libs.androidx.profileinstaller)
     implementation(project(":hysteria"))
-    implementation(fileTree("${rootProject.projectDir}/hysteria/libs") { include("*.aar") })
+    implementation(files(rootProject.layout.projectDirectory.file("hysteria/libs/golib.aar")))
     implementation(libs.androidx.core.ktx)
     implementation(libs.material)
     implementation(libs.androidx.activity.compose)

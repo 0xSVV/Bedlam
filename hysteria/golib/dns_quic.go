@@ -170,8 +170,14 @@ func (r *doqResolver) exchangeOnce(ctx context.Context, query []byte) ([]byte, e
 		r.dropUnlessOutOfTime(ctx, conn, err)
 		return nil, &serverConnError{err}
 	}
-	if len(resp) >= 2 && len(query) >= 2 {
+	if len(resp) < dnsHeaderLen {
+		return nil, fmt.Errorf("DoQ %s: %w: response too short", r.server, errDNSMalformed)
+	}
+	if len(query) >= 2 {
 		binary.BigEndian.PutUint16(resp[:2], binary.BigEndian.Uint16(query[:2]))
+	}
+	if err := checkDNSAnswer(query, resp); err != nil {
+		return nil, fmt.Errorf("DoQ %s: %w", r.server, err)
 	}
 	return resp, nil
 }

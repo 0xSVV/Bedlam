@@ -2,6 +2,7 @@ package ru.shapovalov.bedlam.feature.logs.data
 
 import ru.shapovalov.hysteria.api.HysteriaClient.LogEntry
 import ru.shapovalov.hysteria.api.HysteriaClient.LogLevel
+import ru.shapovalov.hysteria.api.sanitizeEndpointLabels
 import java.time.Instant
 import java.time.LocalDate
 import java.time.ZonedDateTime
@@ -41,7 +42,7 @@ fun formatLogExport(entries: List<LogEntry>, header: LogExportHeader): String {
             "${device.manufacturer} ${device.model} · Android ${device.androidRelease} " +
                     "(SDK ${device.sdkInt}) · ${device.abis.joinToString(", ")}"
         )
-        appendLine("Connection: ${header.connection}")
+        appendLine("Connection: ${sanitizeEndpointLabels(header.connection)}")
         appendLine("Routing: ${header.routing}")
         appendLine(
             "Lines: ${entries.size} (" +
@@ -68,7 +69,7 @@ fun formatLogExport(entries: List<LogEntry>, header: LogExportHeader): String {
                 append(entry.source)
                 append(' ')
             }
-            appendLine(entry.message)
+            appendLine(sanitizeEndpointLabels(entry.message))
         }
     }
 }

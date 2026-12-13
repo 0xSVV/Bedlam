@@ -15,6 +15,7 @@ data class TunConfig(
      */
     val dns: DnsUpstream = DnsUpstream.Default,
     val directDns: DirectDnsConfig = DirectDnsConfig(),
+    val dnsCacheEnabled: Boolean = true,
 ) {
     val ipv6Enabled: Boolean get() = ipv6Mode == Ipv6Mode.Enabled
     init {

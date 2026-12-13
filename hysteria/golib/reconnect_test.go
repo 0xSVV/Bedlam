@@ -8,6 +8,7 @@ import (
 	"net"
 	"os"
 	"reflect"
+	"slices"
 	"sync"
 	"testing"
 
@@ -306,6 +307,18 @@ func (*closeCountingClient) TCP(string) (net.Conn, error)   { return nil, nil }
 func (*closeCountingClient) UDP() (client.HyUDPConn, error) { return nil, nil }
 func (c *closeCountingClient) Close() error                 { c.closed++; return nil }
 
+func TestResetReportsPermanentAuthenticationFailure(t *testing.T) {
+	handler := &recordingHandler{}
+	rc := newTestReconnectClient(func() (*client.Config, error) {
+		return nil, coreErrs.AuthError{StatusCode: 403}
+	}, handler)
+	rc.inner = noopClient{}
+	rc.reset()
+	if !rc.fatal.Load() || !slices.Contains(handler.snapshot(), "disconnected") {
+		t.Fatalf("authentication error left the client retrying: %v", handler.snapshot())
+	}
+}
+
 func TestIsTerminal_echRejection(t *testing.T) {
 	err := coreErrs.ConnectError{Err: &tls.ECHRejectionError{}}
 	if !(&reconnectClient{}).isTerminal(err) {
@@ -372,11 +385,11 @@ func TestProbeIndicatesDead(t *testing.T) {
 		want bool
 	}{
 		{"nil", nil, false},
-		{"timeout", errDNSTimeout, true},
-		{"timeout wrapped", fmt.Errorf("probe: %w", errDNSTimeout), true},
-		{"deadline exceeded", os.ErrDeadlineExceeded, true},
+		{"timeout", errDNSTimeout, false},
+		{"timeout wrapped", fmt.Errorf("probe: %w", errDNSTimeout), false},
+		{"deadline exceeded", os.ErrDeadlineExceeded, false},
 		{"closed", coreErrs.ClosedError{}, true},
-		{"read failed", fmt.Errorf("read response length: %w", io.EOF), true},
+		{"read failed", fmt.Errorf("read response length: %w", io.EOF), false},
 		{"dial refused by server", coreErrs.DialError{Message: "UDP not enabled"}, false},
 		{"malformed length", fmt.Errorf("%w: invalid response length: 0", errDNSMalformed), false},
 		{"malformed txid", fmt.Errorf("%w: response transaction ID mismatch", errDNSMalformed), false},

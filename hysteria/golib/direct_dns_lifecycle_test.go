@@ -40,7 +40,7 @@ func TestDirectDNS_StopTUNClosesPooledDirectSocket(t *testing.T) {
 		_, err = conn.Read(make([]byte, 1))
 		closed <- err
 	}()
-	session := &Session{protector: &directTestProtector{allow: true}, tunIface: directTestTun{}}
+	session := &Session{protector: &directTestProtector{allow: true}, tun: &activeTUN{iface: directTestTun{}}}
 	up, err := newDirectDNSUpstream(session, directTestConfig(t, "tcp", ln.Addr().String()))
 	if err != nil {
 		t.Fatal(err)
@@ -51,7 +51,7 @@ func TestDirectDNS_StopTUNClosesPooledDirectSocket(t *testing.T) {
 	if _, err := up.exchange(ctx, dnsQuery("direct.example")); err != nil {
 		t.Fatal(err)
 	}
-	session.tunDirectDNS = up
+	session.tun.directDNS = up
 	if err := session.StopTUN(); err != nil {
 		t.Fatal(err)
 	}
@@ -63,7 +63,7 @@ func TestDirectDNS_StopTUNClosesPooledDirectSocket(t *testing.T) {
 	case <-time.After(time.Second):
 		t.Fatal("StopTUN left the old network's direct DNS connection open")
 	}
-	if session.tunDirectDNS != nil {
+	if session.tun != nil {
 		t.Fatal("StopTUN retained the old Direct DNS upstream")
 	}
 }

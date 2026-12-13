@@ -30,16 +30,16 @@ interface HysteriaClient {
     /**
      * Brings the tunnel up.
      *
-     * Suspends until the QUIC handshake completes (or fails) and the TUN device
-     * is wired to the Hysteria core. Concurrent calls are rejected.
+     * Suspends until the TUN is wired to the core. Observe [state] for an
+     * authenticated connection. Lazy startup waits for captured traffic, and a
+     * transient handshake failure enters reconnect. Concurrent starts are rejected.
      *
      * @param config tunnel configuration.
      * @param protector invoked for every UDP socket the native layer opens, on a
      *   native worker thread, before the socket is bound. Typically delegated to
      *   [`VpnService.protect`](https://developer.android.com/reference/android/net/VpnService#protect(int)).
-     *   Returning `false` is logged (`WARN`) and may indicate a routing loop is
-     *   imminent.
-     * @param tun invoked once after the handshake succeeds; must return a
+     *   A protection failure closes the socket and fails that connection attempt.
+     * @param tun invoked once the native session can accept an interface. It returns a
      *   [ParcelFileDescriptor] for an established Android TUN device. The
      *   client owns the descriptor returned by the factory. It detaches the fd,
      *   borrows it for the synchronous native call, and closes the original
@@ -47,7 +47,7 @@ interface HysteriaClient {
      *   transferring the duplicate to sing-tun.
      *
      * @throws IllegalStateException if a tunnel is already running or starting.
-     * @throws Exception with the original cause if the handshake fails.
+     * @throws Exception for invalid configuration, a terminal handshake failure, or TUN setup failure.
      */
     suspend fun start(
         config: HysteriaConfig,
@@ -59,11 +59,11 @@ interface HysteriaClient {
 
     /**
      * Replaces the TUN device of a running session without tearing down the
-     * QUIC connection. [tun] establishes the new interface first — Android
-     * atomically swaps it in on `establish()`, so no window exists where
-     * traffic flows outside the VPN. In-flight tunneled connections are reset;
-     * the connection state stays [ConnectionState.Connected] throughout. A
-     * changed [TunConfig.dns] takes effect with the new interface.
+     * QUIC connection. [tun] establishes the new Android interface before the
+     * core attaches it. In-flight TUN flows are reset. The client can report
+     * [ConnectionState.Connecting] while the replacement attaches. If native
+     * attachment fails after Android replaces the interface, the caller must
+     * retry or stop the session. Android propagates routes asynchronously.
      *
      * @throws IllegalStateException if no session is active.
      */
@@ -74,7 +74,7 @@ interface HysteriaClient {
 
     /**
      * Tears the tunnel down. Idempotent and safe to call from any dispatcher.
-     * Returns when teardown is complete or a 3-second cleanup timeout elapses.
+     * The native teardown has a three-second cleanup budget.
      *
      * @param reason recorded in the [ConnectionState.Disconnected] emission that
      *   follows. Defaults to [DisconnectReason.USER]; pass [DisconnectReason.REVOKED]
@@ -88,7 +88,7 @@ interface HysteriaClient {
 
     /**
      * Forces live upstream sockets to close so the core re-dials on the
-     * current default network. No-op if the tunnel isn't running.
+     * current default network. Re-dial runs asynchronously.
      */
     suspend fun resetConnections()
 
@@ -215,7 +215,7 @@ interface HysteriaClient {
 
 /** Snapshot of negotiated connection parameters, exposed in [ConnectionState.Connected]. */
 data class ConnectionInfo(
-    /** Server address as the client resolved and dialed it. */
+    /** Configured server label with any URL credentials and path removed. */
     val serverAddress: String,
     /** Whether the server advertised UDP-relay support in the handshake. */
     val udpEnabled: Boolean,

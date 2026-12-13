@@ -14,7 +14,6 @@ import android.os.PowerManager
 import android.os.SystemClock
 import android.util.Log
 import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
@@ -24,9 +23,11 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.channels.awaitClose
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.callbackFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.debounce
@@ -39,6 +40,7 @@ import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.mapNotNull
 import kotlinx.coroutines.flow.merge
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
@@ -67,7 +69,9 @@ import ru.shapovalov.hysteria.isActiveTunnel
 import ru.shapovalov.hysteria.api.DisconnectReason
 import ru.shapovalov.hysteria.api.HysteriaClient
 import ru.shapovalov.hysteria.api.TunConfig
+import ru.shapovalov.hysteria.api.sanitizeEndpointLabels
 import ru.shapovalov.hysteria.config.HysteriaConfig
+import java.util.concurrent.atomic.AtomicLong
 import kotlin.time.Duration.Companion.milliseconds
 
 @SuppressLint("VpnServicePolicy")
@@ -100,8 +104,6 @@ class BedlamVpnService : VpnService() {
     }
     private val selfStopLock = Any()
     private var networkObserver: UnderlyingNetworkObserver? = null
-    @Volatile private var selectedUnderlyingNetwork: Network? = null
-    private var initialNetworkSelection = CompletableDeferred<Unit>()
     private var notificationJob: Job? = null
     private var runtimeHeartbeatJob: Job? = null
     private var livenessKickJob: Job? = null
@@ -113,8 +115,10 @@ class BedlamVpnService : VpnService() {
     @Volatile
     private var startJob: Job? = null
     private val lifecycleMutex = Mutex()
-    private val networkChangeMutex = Mutex()
-    private val routeApplyMutex = Mutex()
+    private val stopRevision = AtomicLong()
+    @Volatile private var routeUpdates: RouteUpdates? = null
+    private var routeUpdateJob: Job? = null
+    private var appliedNetworkRevision = 0L
     private var reconnectWatchdogJob: Job? = null
 
     @Volatile
@@ -168,6 +172,7 @@ class BedlamVpnService : VpnService() {
         reconnectWatchdogJob?.cancel()
         reconnectTimeoutJob?.cancel()
         settingsWatcherJob?.cancel()
+        routeUpdateJob?.cancel()
         profileNameWatcherJob?.cancel()
         livenessKickJob?.cancel()
         connectHapticJob?.cancel()
@@ -221,10 +226,10 @@ class BedlamVpnService : VpnService() {
             }
         }
 
-        stopWasRequested = false
-
-        connectionName = intent?.getStringExtra(EXTRA_PROFILE_NAME).orEmpty()
-        notifications.connectionName = connectionName
+        if (!client.state.value.isActiveTunnel) {
+            connectionName = sanitizeEndpointLabels(intent?.getStringExtra(EXTRA_PROFILE_NAME).orEmpty())
+            notifications.connectionName = connectionName
+        }
 
         if (!startAsForeground()) {
             stopOnItsOwn(SelfStop.ForegroundRefused, startId)
@@ -232,7 +237,7 @@ class BedlamVpnService : VpnService() {
         }
         notifications.cancelStoppedAlert()
 
-        if (startJob?.isActive == true) {
+        if (startJob?.isActive == true && !stopWasRequested) {
             Log.i(TAG, "Ignoring VPN start while startup is already in progress")
             return START_REDELIVER_INTENT
         }
@@ -240,9 +245,11 @@ class BedlamVpnService : VpnService() {
         scheduleAlwaysOnVpnStateUpdate()
         val userInitiated = intent?.getBooleanExtra(EXTRA_USER_INITIATED, false) == true
         val vibrateOnConnect = vibratesOnConnect(userInitiated, flags)
+        val requestedStopRevision = stopRevision.get()
         val job = scope.launch(start = CoroutineStart.LAZY) {
             lifecycleMutex.withLock {
-                if (stopWasRequested) return@withLock
+                if (stopRevision.get() != requestedStopRevision) return@withLock
+                stopWasRequested = false
                 val request = when (val resolution = resolveStartRequest(intent)) {
                     is StartResolution.Ready -> resolution.request
                     is StartResolution.Refused -> {
@@ -265,7 +272,9 @@ class BedlamVpnService : VpnService() {
                 }
 
                 updateConnectionName(request.profileName)
-                startNetworkObserver()
+                val updates = RouteUpdates()
+                routeUpdates = updates
+                startNetworkObserver(updates)
                 startNotificationLoop()
                 startRuntimeHeartbeat()
                 startReconnectWatchdog()
@@ -275,11 +284,11 @@ class BedlamVpnService : VpnService() {
                 runtimeStateRepository.markStarting(
                     serviceEpoch = serviceEpoch,
                     profileId = request.profileId,
-                    profileName = request.profileName,
+                    profileName = connectionName,
                 )
                 startProfileNameWatcher(request.profileId)
-                appLog.info(AppLog.SOURCE_VPN, "Starting the tunnel for ${request.profileName}")
-                launchTunnel(request.config, startId)
+                appLog.info(AppLog.SOURCE_VPN, "Starting the tunnel for $connectionName")
+                launchTunnel(request.config, startId, updates)
             }
         }
         startJob = job
@@ -318,34 +327,48 @@ class BedlamVpnService : VpnService() {
     private fun decodeConfig(configJson: String): HysteriaConfig? {
         return try {
             json.decodeFromString<HysteriaConfig>(configJson)
-        } catch (e: Exception) {
-            Log.e(TAG, "Invalid config JSON", e)
+        } catch (_: Exception) {
+            Log.e(TAG, "Invalid config JSON")
             null
         }
     }
 
-    private suspend fun launchTunnel(config: HysteriaConfig, startId: Int) {
+    private suspend fun launchTunnel(config: HysteriaConfig, startId: Int, updates: RouteUpdates) {
         currentConfig = config
         try {
-            val networkReady = withTimeoutOrNull(INITIAL_NETWORK_SELECTION_TIMEOUT_MS) {
-                initialNetworkSelection.await()
+            while (!stopWasRequested) {
+                val selection = withTimeoutOrNull(INITIAL_NETWORK_SELECTION_TIMEOUT_MS) {
+                    updates.selection.first { it.network != null }
+                } ?: error("No usable underlying network is available for protected tunnel sockets")
+                val network = checkNotNull(selection.network)
+                val plan = buildRoutePlan(systemDnsProvider.directDnsServers(network))
+                lateinit var policy: AppliedAppPolicy
+                try {
+                    client.start(
+                        config = config,
+                        tunConfig = plan.toTunConfig(),
+                        protector = object : HysteriaClient.SocketProtector {
+                            override fun protect(fd: Int): Boolean = this@BedlamVpnService.protect(fd)
+                            override fun bindAndProtect(fd: Int): Boolean = this@BedlamVpnService.bindAndProtect(fd, requireUnderlyingNetwork = true)
+                        },
+                        tun = { tunConfig ->
+                            if (updates.selection.value != selection) throw UnderlyingNetworkChanged()
+                            val established = establishTun(network, plan, tunConfig)
+                            policy = established.policy
+                            established.descriptor
+                        },
+                        flowFilter = VpnTcpFlowFilter(this),
+                    )
+                } catch (_: UnderlyingNetworkChanged) {
+                    continue
+                }
+                if (stopWasRequested) return
+                currentRoutePlan = plan
+                appliedNetworkRevision = selection.revision
+                vpnSessionCoordinator.recordPolicyApplied(policy)
+                watchRouteUpdates(updates)
+                return
             }
-            if (networkReady == null || selectedUnderlyingNetwork == null) {
-                throw IllegalStateException("No usable underlying network is available for protected tunnel sockets")
-            }
-            val plan = buildRoutePlan(selectedNetworkDnsServers())
-            currentRoutePlan = plan
-            client.start(
-                config = config,
-                tunConfig = plan.toTunConfig(),
-                protector = object : HysteriaClient.SocketProtector {
-                    override fun protect(fd: Int): Boolean = this@BedlamVpnService.protect(fd)
-                    override fun bindAndProtect(fd: Int): Boolean = this@BedlamVpnService.bindAndProtect(fd, requireUnderlyingNetwork = true)
-                },
-                tun = { tunConfig -> establishTun(plan, tunConfig) },
-                flowFilter = VpnTcpFlowFilter(this),
-            )
-            startSettingsWatcher()
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
@@ -364,10 +387,8 @@ class BedlamVpnService : VpnService() {
             },
             dns = dnsUpstream,
             directDns = directDns,
+            dnsCacheEnabled = dnsCacheEnabled,
         )
-
-    private fun selectedNetworkDnsServers(): List<String> =
-        selectedUnderlyingNetwork?.let(systemDnsProvider::directDnsServers).orEmpty()
 
     private fun startProfileNameWatcher(profileId: String?) {
         profileNameWatcherJob?.cancel()
@@ -382,62 +403,94 @@ class BedlamVpnService : VpnService() {
     }
 
     @OptIn(FlowPreview::class)
-    private fun startSettingsWatcher() {
-        settingsWatcherJob?.cancel()
+    private fun watchRouteUpdates(updates: RouteUpdates) {
         settingsWatcherJob = scope.launch {
             combine(
                 routingRepository.observe(),
                 appFilterRepository.observe(),
             ) { _, _ -> }
                 .debounce(SETTINGS_REAPPLY_DEBOUNCE_MS.milliseconds)
-                .collect {
-                    if (!client.state.value.isActiveTunnel) return@collect
-                    val newPlan = suspendRunCatching { buildRoutePlan(selectedNetworkDnsServers()) }.getOrNull() ?: return@collect
-                    if (newPlan == currentRoutePlan) return@collect
-                    val previous = currentRoutePlan
-                    if (previous != null && newPlan.copy(dnsCacheEnabled = previous.dnsCacheEnabled) == previous) {
-                        client.setDnsCacheEnabled(newPlan.dnsCacheEnabled)
-                        currentRoutePlan = newPlan
-                        return@collect
-                    }
-                    reapplyTunnel(newPlan)
-                }
+                .collect { updates.pending.trySend(Unit) }
         }
-    }
-
-    private suspend fun reapplyTunnel(plan: RoutePlan) {
-        routeApplyMutex.withLock {
-            try {
-                Log.i(TAG, "Reapplying tunnel after settings change")
-                client.updateTun(plan.toTunConfig()) { tunConfig ->
-                    establishTun(plan, tunConfig)
+        routeUpdateJob = scope.launch {
+            for (event in updates.pending) {
+                lifecycleMutex.withLock {
+                    if (!stopWasRequested && routeUpdates === updates && client.state.value.isActiveTunnel) {
+                        applyLatestRoutePlan(updates)
+                    }
                 }
-                currentRoutePlan = plan
-            } catch (e: CancellationException) {
-                throw e
-            } catch (e: Exception) {
-                Log.e(TAG, "Reapply failed", e)
-                stopOnItsOwn(SelfStop.ReapplyFailure(e))
             }
         }
     }
 
-    private fun establishTun(plan: RoutePlan, tunConfig: TunConfig): ParcelFileDescriptor {
-        val underlying = selectedUnderlyingNetwork?.let { arrayOf(it) } ?: emptyArray()
+    private suspend fun applyLatestRoutePlan(updates: RouteUpdates) {
+        val previous = currentRoutePlan ?: return
+        repeat(TUN_REAPPLY_ATTEMPTS) { attempt ->
+            if (stopWasRequested || !client.state.value.isActiveTunnel) return
+            val selection = updates.selection.value
+            val networkChanged = selection.revision != appliedNetworkRevision
+            val network = selection.network
+            var policy: AppliedAppPolicy? = null
+            try {
+                if (network == null && !updates.tunDetached) return
+                checkNotNull(network) { "Underlying network lost during TUN replacement" }
+                val plan = buildRoutePlan(systemDnsProvider.directDnsServers(network))
+                val needsInterface = networkChanged || updates.tunDetached ||
+                    plan.copy(dnsCacheEnabled = previous.dnsCacheEnabled) != previous
+                if (needsInterface) {
+                    client.updateTun(plan.toTunConfig()) { tunConfig ->
+                        if (updates.selection.value != selection) throw UnderlyingNetworkChanged()
+                        val established = establishTun(network, plan, tunConfig)
+                        updates.tunDetached = true
+                        policy = established.policy
+                        established.descriptor
+                    }
+                    updates.tunDetached = false
+                } else if (plan.dnsCacheEnabled != previous.dnsCacheEnabled) {
+                    client.setDnsCacheEnabled(plan.dnsCacheEnabled)
+                }
+                if (stopWasRequested) return
+                currentRoutePlan = plan
+                appliedNetworkRevision = selection.revision
+                policy?.let(vpnSessionCoordinator::recordPolicyApplied)
+            } catch (_: UnderlyingNetworkChanged) {
+                updates.pending.trySend(Unit)
+                return
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                if (attempt + 1 < TUN_REAPPLY_ATTEMPTS) {
+                    Log.w(TAG, "TUN reapply failed; retrying", e)
+                    delay(TUN_REAPPLY_RETRY_DELAY_MS)
+                    return@repeat
+                }
+                Log.e(TAG, "TUN reapply failed (previous interface replaced=${updates.tunDetached})", e)
+                stopOnItsOwn(SelfStop.ReapplyFailure(e))
+                return
+            }
+            if (networkChanged) {
+                suspendRunCatching { client.resetAfterNetworkChange() }
+                    .onFailure { Log.w(TAG, "Network change reset failed", it) }
+                if (!stopWasRequested) vpnSessionCoordinator.recordNetworkChanged()
+            }
+            return
+        }
+    }
+
+    private fun establishTun(network: Network, plan: RoutePlan, tunConfig: TunConfig): EstablishedTun {
         val builder = Builder()
             .setSession(connectionName.ifEmpty { getString(R.string.vpn_session_default) })
             .setMtu(tunConfig.mtu)
             // On Android 10+, setMetered(false) causes the VPN to inherit meteredness
             // from its underlyingNetworks rather than forcing metered on Wi-Fi.
             .setMetered(false)
-            .setUnderlyingNetworks(underlying)
+            .setUnderlyingNetworks(arrayOf(network))
             .addAddress(TunConfig.IPV4_ADDRESS, TunConfig.IPV4_PREFIX_LENGTH)
             .addAddress(TunConfig.IPV6_ADDRESS, TunConfig.IPV6_PREFIX_LENGTH)
         val appliedPolicy = routePlanApplier.apply(plan, builder)
         val pfd = builder.establish()
             ?: throw IllegalStateException("VpnService.establish() returned null")
-        vpnSessionCoordinator.recordPolicyApplied(appliedPolicy)
-        return pfd
+        return EstablishedTun(pfd, appliedPolicy)
     }
 
     private fun stop(
@@ -445,16 +498,15 @@ class BedlamVpnService : VpnService() {
         requestId: String? = null,
         startId: Int = lastStartId,
     ) {
-        stopWasRequested = true
-        currentConfig = null
-        val pendingStart = startJob
-        pendingStart?.cancel()
-        if (reason == DisconnectReason.USER) appLog.info(AppLog.SOURCE_VPN, "Disconnect requested")
         scope.launch(Dispatchers.Main.immediate) {
-            pendingStart?.join()
+            val revision = stopRevision.incrementAndGet()
+            stopWasRequested = true
+            currentConfig = null
+            startJob?.cancel()
+            routeUpdateJob?.cancel()
+            if (reason == DisconnectReason.USER) appLog.info(AppLog.SOURCE_VPN, "Disconnect requested")
             lifecycleMutex.withLock {
-                if (!stopWasRequested) return@withLock
-                startJob = null
+                if (stopRevision.get() != revision) return@withLock
                 cancelActiveJobs()
                 runtimeStateRepository.markStopping(serviceEpoch, reason.name, requestId)
                 suspendRunCatching { client.stop(reason) }
@@ -476,12 +528,14 @@ class BedlamVpnService : VpnService() {
 
     private fun stopOnItsOwn(stop: SelfStop, startId: Int = lastStartId) {
         if (!claimSelfStop()) return
+        val revision = stopRevision.incrementAndGet()
         currentConfig = null
         val pendingStart = startJob
         pendingStart?.cancel()
-        scope.launch(Dispatchers.Main.immediate) {
-            pendingStart?.join()
+        routeUpdateJob?.cancel()
+        scope.launch(start = CoroutineStart.UNDISPATCHED) {
             lifecycleMutex.withLock {
+                if (stopRevision.get() != revision) return@withLock
                 stopOnItsOwnLocked(stop, startId, alreadyClaimed = true)
             }
         }
@@ -492,7 +546,10 @@ class BedlamVpnService : VpnService() {
         startId: Int,
         alreadyClaimed: Boolean = false,
     ) {
-        if (!alreadyClaimed && !claimSelfStop()) return
+        if (!alreadyClaimed) {
+            if (!claimSelfStop()) return
+            stopRevision.incrementAndGet()
+        }
         currentConfig = null
         cancelActiveJobs()
         selfStopReporter.report(stop)
@@ -512,6 +569,11 @@ class BedlamVpnService : VpnService() {
     }
 
     private suspend fun cancelActiveJobs() {
+        routeUpdates?.pending?.close()
+        routeUpdates = null
+        routeUpdateJob?.cancel()
+        routeUpdateJob = null
+        currentRoutePlan = null
         settingsWatcherJob?.cancel()
         settingsWatcherJob = null
         profileNameWatcherJob?.cancel()
@@ -557,21 +619,18 @@ class BedlamVpnService : VpnService() {
         }
     }
 
-    private fun startNetworkObserver() {
+    private fun startNetworkObserver(updates: RouteUpdates) {
         if (networkObserver != null) return
-        initialNetworkSelection = CompletableDeferred()
         networkObserver = UnderlyingNetworkObserver(
             context = this,
             scope = scope,
-            onAvailable = { network ->
-                selectedUnderlyingNetwork = network
-                if (network != null) {
-                    initialNetworkSelection.complete(Unit)
-                }
+            onAvailable = onAvailable@{ network ->
+                if (routeUpdates !== updates) return@onAvailable
+                updates.selection.update { NetworkSelection(network, it.revision + 1L) }
                 setUnderlyingNetworks(network?.let { arrayOf(it) } ?: emptyArray())
             },
             onSettledChange = {
-                scope.launch { handleUnderlyingNetworkChange() }
+                updates.pending.trySend(Unit)
             },
             onEvent = { appLog.info(AppLog.SOURCE_VPN, it) },
         ).also { it.start() }
@@ -579,7 +638,7 @@ class BedlamVpnService : VpnService() {
 
     /** Bind native sockets to the selected physical network before protecting them from the VPN. */
     private fun bindAndProtect(fd: Int, requireUnderlyingNetwork: Boolean = false): Boolean {
-        val network = selectedUnderlyingNetwork
+        val network = routeUpdates?.selection?.value?.network
         if (requireUnderlyingNetwork && network == null) return false
         if (network != null) {
             val duplicate = try {
@@ -599,44 +658,6 @@ class BedlamVpnService : VpnService() {
             }
         }
         return protect(fd)
-    }
-
-    private suspend fun handleUnderlyingNetworkChange() {
-        networkChangeMutex.withLock {
-            val newPlan = suspendRunCatching { buildRoutePlan(selectedNetworkDnsServers()) }.getOrNull()
-            if (newPlan != null) {
-                // Even unchanged resolver addresses may have pooled sockets bound
-                // to the old network. Recreate them on every settled network change.
-                reapplyDnsForNetworkChange(newPlan)
-            }
-            vpnSessionCoordinator.recordNetworkChanged()
-            suspendRunCatching { client.resetAfterNetworkChange() }
-                .onFailure { Log.w(TAG, "Network change reset failed", it) }
-        }
-    }
-
-    private suspend fun reapplyDnsForNetworkChange(plan: RoutePlan) {
-        routeApplyMutex.withLock {
-            repeat(TUN_REAPPLY_ATTEMPTS) { attempt ->
-                try {
-                    client.updateTun(plan.toTunConfig()) { tunConfig ->
-                        establishTun(plan, tunConfig)
-                    }
-                    currentRoutePlan = plan
-                    return
-                } catch (e: CancellationException) {
-                    throw e
-                } catch (e: Exception) {
-                    if (attempt < TUN_REAPPLY_ATTEMPTS - 1) {
-                        Log.w(TAG, "DNS reapply after network change failed; retrying", e)
-                        delay(TUN_REAPPLY_RETRY_DELAY_MS)
-                    } else {
-                        Log.e(TAG, "DNS reapply after network change failed; no interface left", e)
-                        stopOnItsOwn(SelfStop.Interruption("DNS reapply after network change failed"))
-                    }
-                }
-            }
-        }
     }
 
     private fun startReconnectWatchdog() {
@@ -819,8 +840,8 @@ class BedlamVpnService : VpnService() {
 
     private suspend fun updateConnectionName(name: String) {
         withContext(Dispatchers.Main.immediate) {
-            connectionName = name
-            notifications.connectionName = name
+            connectionName = sanitizeEndpointLabels(name)
+            notifications.connectionName = connectionName
         }
     }
 
@@ -859,6 +880,18 @@ class BedlamVpnService : VpnService() {
             }
             .onFailure { Log.w(TAG, "Failed to persist Always-on VPN state", it) }
     }
+
+    private class RouteUpdates {
+        val pending = Channel<Unit>(Channel.CONFLATED)
+        val selection = MutableStateFlow(NetworkSelection())
+        var tunDetached: Boolean = false
+    }
+
+    private data class NetworkSelection(val network: Network? = null, val revision: Long = 0L)
+
+    private class UnderlyingNetworkChanged : CancellationException("Underlying network changed during TUN setup")
+
+    private data class EstablishedTun(val descriptor: ParcelFileDescriptor, val policy: AppliedAppPolicy)
 
     private data class StartRequest(
         val config: HysteriaConfig,

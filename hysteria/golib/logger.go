@@ -50,6 +50,8 @@ type tunHandler struct {
 	dns         *dnsUpstream
 	directDNS   *dnsUpstream
 	dnsPolicy   *dnsPolicy
+	domainIPs   *domainAddressRegistry
+	directCache *dnsCache
 }
 
 var (
@@ -102,9 +104,10 @@ func log(level, source, format string, args ...interface{}) {
 const rateLimiterMaxKeys = 1024
 
 type rateLimiter struct {
-	interval time.Duration
-	mu       sync.Mutex
-	last     map[string]time.Time
+	interval  time.Duration
+	mu        sync.Mutex
+	last      map[string]time.Time
+	nextSweep time.Time
 }
 
 func newRateLimiter(interval time.Duration) *rateLimiter {
@@ -115,15 +118,23 @@ func (r *rateLimiter) allow(key string) bool {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	now := time.Now()
-	if t, ok := r.last[key]; ok && now.Sub(t) < r.interval {
-		return false
+	if last, ok := r.last[key]; ok {
+		if now.Sub(last) < r.interval {
+			return false
+		}
+		r.last[key] = now
+		return true
 	}
-	if len(r.last) >= rateLimiterMaxKeys {
+	if len(r.last) >= rateLimiterMaxKeys && !now.Before(r.nextSweep) {
+		r.nextSweep = now.Add(r.interval / 2)
 		for k, t := range r.last {
 			if now.Sub(t) >= r.interval {
 				delete(r.last, k)
 			}
 		}
+	}
+	if len(r.last) >= rateLimiterMaxKeys {
+		return false
 	}
 	r.last[key] = now
 	return true

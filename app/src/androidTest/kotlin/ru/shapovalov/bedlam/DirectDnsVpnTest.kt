@@ -85,16 +85,12 @@ class DirectDnsVpnTest {
                 }
             }
             assertTrue("Client must connect using configured Direct TCP DNS; state=$state", state is ConnectionState.Connected)
-            val connectivity = context.getSystemService(android.net.ConnectivityManager::class.java)
-            withTimeout(10.seconds) {
-                while (connectivity.getNetworkCapabilities(connectivity.activeNetwork)
-                        ?.hasTransport(android.net.NetworkCapabilities.TRANSPORT_VPN) != true
-                ) delay(100.milliseconds)
-            }
+            awaitFixtureTunnel { http("203.0.113.7", "/", timeoutMillis = 600) }
             val name = "remote-${System.nanoTime()}.test"
             val response = query(name)
             assertEquals("DNS response must succeed", 0, response[3].toInt() and 15)
-            assertTrue("application TCP must cross the real Hysteria server", http("203.0.113.7", "/").contains("bedlam-fixture-ok"))
+            assertEquals(0, query(name)[3].toInt() and 15)
+            assertEquals("The saved cache setting must take effect on start", 2, count("remote-tcp", name))
             val counters = http("10.0.2.2", "/stats")
             assertTrue(counters, counters.contains("direct-tcp|fixture-server.test"))
             assertTrue(counters, counters.contains("remote-tcp|$name"))
@@ -113,6 +109,7 @@ class DirectDnsVpnTest {
             assertTrue(directCounters, directCounters.contains("direct-tcp|$ipv6Name"))
             assertTrue(directCounters, !directCounters.contains("remote-tcp|$ipv6Name"))
 
+            repository.setDnsCacheEnabled(enabled = true)
             repository.setDirectDns(DnsMode.Custom, DnsTransport.Udp, listOf("10.0.2.2:15353"), emptyMap())
             awaitDirectAnswer(directName, "direct-udp")
             assertEquals(0, query(directName)[3].toInt() and 15)
@@ -121,8 +118,11 @@ class DirectDnsVpnTest {
                 "Changing Direct transport must recreate the resolver: $changedCounters",
                 changedCounters.contains("direct-udp|$directName"),
             )
-            // The direct-domain answer added 203.0.113.7 to direct routes. Use a different address.
-            assertTrue(http("203.0.113.8", "/").contains("bedlam-fixture-ok"))
+            awaitFixtureTunnel { http("203.0.113.8", "/", timeoutMillis = 600) }
+            val cachedName = "cached-${System.nanoTime()}.test"
+            assertEquals(0, query(cachedName)[3].toInt() and 15)
+            assertEquals(0, query(cachedName)[3].toInt() and 15)
+            assertEquals("The replacement TUN must honor the new cache setting", 1, count("remote-tcp", cachedName))
         } finally {
             component.vpnServiceLauncher.stop()
             withTimeout(10.seconds) {
@@ -144,9 +144,9 @@ class DirectDnsVpnTest {
         }
     }
 
-    private fun http(host: String, path: String): String = Socket().use { socket ->
-        socket.connect(InetSocketAddress(host, 18080), 5_000)
-        socket.soTimeout = 5_000
+    private fun http(host: String, path: String, timeoutMillis: Int = 5_000): String = Socket().use { socket ->
+        socket.connect(InetSocketAddress(host, 18080), timeoutMillis)
+        socket.soTimeout = timeoutMillis
         socket.getOutputStream().write("GET $path HTTP/1.0\r\nHost: fixture\r\n\r\n".toByteArray())
         socket.getInputStream().bufferedReader().readText()
     }

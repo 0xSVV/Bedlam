@@ -19,6 +19,7 @@ import (
 // connects to an actual Hysteria QUIC server, and exchanges tunneled TCP data.
 // Neither test hostname exists in system DNS.
 func TestDirectDNS_ClientServerConnectsUsingEncryptedBootstrap(t *testing.T) {
+	logs := captureLogs(t)
 	cert, roots := testCert(t)
 	previousRoots := dnsRootCAs()
 	dnsRoots = roots
@@ -30,7 +31,7 @@ func TestDirectDNS_ClientServerConnectsUsingEncryptedBootstrap(t *testing.T) {
 			return
 		}
 		name, ok := dnsQuestionName(query)
-		if !ok || name != "tunnel-server.invalid" {
+		if !ok || name != "dns.test" {
 			t.Errorf("unexpected bootstrap query %q", name)
 		}
 		dnsQueries.Add(1)
@@ -66,8 +67,8 @@ func TestDirectDNS_ClientServerConnectsUsingEncryptedBootstrap(t *testing.T) {
 		t.Fatal(err)
 	}
 	tunnelServer, err := server.NewServer(&server.Config{
-		TLSConfig: server.TLSConfig{Certificates: []tls.Certificate{cert}},
-		Conn: packetConn,
+		TLSConfig:     server.TLSConfig{Certificates: []tls.Certificate{cert}},
+		Conn:          packetConn,
 		Authenticator: acceptAllAuth{},
 		Outbound: tcpOnlyOutbound(func(addr string) (net.Conn, error) {
 			if addr != "echo.invalid:443" {
@@ -84,15 +85,15 @@ func TestDirectDNS_ClientServerConnectsUsingEncryptedBootstrap(t *testing.T) {
 	go func() { _ = tunnelServer.Serve() }()
 	_, tunnelPort, _ := net.SplitHostPort(packetConn.LocalAddr().String())
 
-	config, _ := json.Marshal(map[string]any{
-		"server": "tunnel-server.invalid:" + tunnelPort,
-		"auth": "fixture",
-		"tls_sni": "dns.test",
+	configValues := map[string]any{
+		"server": "dns.test:" + tunnelPort,
+		"auth":   "fixture",
 		"tls_ca": string(pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: cert.Certificate[0]})),
-	})
+	}
+	config, _ := json.Marshal(configValues)
 	directConfig, _ := json.Marshal(map[string]any{
 		"transport": "https",
-		"servers": []string{"https://dns.test:" + dnsPort + "/dns-query"},
+		"servers":   []string{"https://dns.test:" + dnsPort + "/dns-query"},
 		"bootstrap": map[string][]string{"dns.test": {"127.0.0.1"}},
 	})
 	protector := &directTestProtector{allow: true}
@@ -117,5 +118,21 @@ func TestDirectDNS_ClientServerConnectsUsingEncryptedBootstrap(t *testing.T) {
 	}
 	if string(response) != payload || dnsQueries.Load() == 0 || protector.calls.Load() == 0 {
 		t.Fatalf("echo=%q DNS queries=%d protected DNS sockets=%d", response, dnsQueries.Load(), protector.calls.Load())
+	}
+
+	for _, invalidTLS := range []struct{ field, value string }{
+		{"tls_sni", "another.test"},
+		{"tls_pin_sha256", "0000000000000000000000000000000000000000000000000000000000000000"},
+	} {
+		configValues[invalidTLS.field] = invalidTLS.value
+		config, _ := json.Marshal(configValues)
+		invalid, err := NewSession(string(config), string(directConfig), protector, nil)
+		if invalid != nil {
+			_ = invalid.Close()
+		}
+		if err == nil {
+			t.Errorf("%s mismatch entered reconnect: %v", invalidTLS.field, logs.linesMentioning("Reconnecting"))
+		}
+		delete(configValues, invalidTLS.field)
 	}
 }

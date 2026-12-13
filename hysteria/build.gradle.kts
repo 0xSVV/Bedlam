@@ -39,7 +39,7 @@ dependencies {
     implementation(libs.androidx.core.ktx)
     api(libs.kotlinx.coroutines.android)
     implementation(libs.kotlinx.serialization.json)
-    compileOnly(fileTree("libs") { include("*.aar") })
+    compileOnly(files("libs/golib.aar"))
 
     testImplementation(libs.junit.jupiter)
     testImplementation(libs.junit.jupiter.params)
@@ -75,6 +75,12 @@ androidComponents {
 
 val golibDir = layout.projectDirectory.dir("golib")
 val golibAar = layout.projectDirectory.file("libs/golib.aar")
+val toolchainFile = rootProject.layout.projectDirectory.file(".github/toolchain.env")
+val toolchain = providers.fileContents(toolchainFile).asText.map { text ->
+    text.lineSequence().filter { '=' in it }.associate {
+        it.substringBefore('=') to it.substringAfter('=').trim()
+    }
+}
 
 fun findExecutable(name: String, extraPaths: List<String> = emptyList()): String? {
     val isWindows = System.getProperty("os.name").lowercase().contains("win")
@@ -86,33 +92,22 @@ fun findExecutable(name: String, extraPaths: List<String> = emptyList()): String
         ?.absolutePath
 }
 
-fun findNdk(): String {
-    System.getenv("ANDROID_NDK_HOME")?.let { ndk ->
-        if (File(ndk).isDirectory) return ndk
+fun findNdk(sdkPath: String, version: String): File {
+    val override = System.getenv("ANDROID_NDK_HOME")
+    val ndkDir = if (override.isNullOrBlank()) File(sdkPath, "ndk/$version") else File(override)
+    val sourceProperties = File(ndkDir, "source.properties")
+    val revision = if (sourceProperties.isFile) {
+        val properties = Properties()
+        sourceProperties.reader().use(properties::load)
+        properties.getProperty("Pkg.Revision")
+    } else {
+        null
     }
-
-    val sdkDir = System.getenv("ANDROID_HOME")
-        ?: System.getenv("ANDROID_SDK_ROOT")
-        ?: sdkDirFromLocalProperties()
-        ?: error(
-            "Android SDK not found. Set ANDROID_HOME environment variable " +
-            "or sdk.dir in local.properties"
-        )
-
-    val ndkDir = File(sdkDir, "ndk")
-    if (!ndkDir.isDirectory) {
-        error(
-            "Android NDK not found at $ndkDir\n" +
-            "Install it via: Android Studio → Settings → SDK Tools → NDK (Side by side)\n" +
-            "Or: sdkmanager --install \"ndk;30.0.14904198\""
-        )
+    check(revision == version) {
+        "Expected Android NDK $version in $ndkDir. Install it with sdkmanager --install \"ndk;$version\" " +
+            "and use that location for ANDROID_NDK_HOME."
     }
-
-    return ndkDir.listFiles()
-        ?.filter { it.isDirectory }
-        ?.maxByOrNull { it.name }
-        ?.absolutePath
-        ?: error("NDK directory is empty at $ndkDir")
+    return ndkDir
 }
 
 fun sdkDirFromLocalProperties(): String? {
@@ -162,49 +157,71 @@ val buildGolib = tasks.register<Exec>("buildGolib") {
             "Go is not installed or not in PATH.\n" +
             "Install it from: https://go.dev/dl/"
         )
-    val gomobileExe = findExecutable("gomobile", listOf("$goPath/bin"))
-        ?: error(
-            "gomobile is not installed.\n" +
-            "Install it with:\n" +
-            "  go install golang.org/x/mobile/cmd/gomobile@latest\n" +
-            "  go install golang.org/x/mobile/cmd/gobind@latest"
-        )
-    findExecutable("gobind", listOf("$goPath/bin"))
-        ?: error(
-            "gobind is not installed.\n" +
-            "Install it with: go install golang.org/x/mobile/cmd/gobind@latest"
-        )
-    val ndkPath = findNdk()
+    val goVersion = toolchain.get().getValue("GO_VERSION")
+    val goRoot = providers.exec {
+        workingDir(golibDir)
+        environment("GOTOOLCHAIN", "go$goVersion")
+        commandLine(goExe, "env", "GOROOT")
+    }.standardOutput.asText.get().trim()
+    val goBin = File(goRoot, "bin")
+    val pinnedGoExe = File(goBin, if (System.getProperty("os.name").startsWith("Windows")) "go.exe" else "go")
+    val mobileVersion = providers.exec {
+        workingDir(golibDir)
+        environment("GOTOOLCHAIN", "local")
+        commandLine(pinnedGoExe, "list", "-m", "-f", "{{.Version}}", "golang.org/x/mobile")
+    }.standardOutput.asText.get().trim()
+    fun requireMobileTool(name: String): String {
+        val install = "go install golang.org/x/mobile/cmd/$name@$mobileVersion"
+        val executable = findExecutable(name, listOf("$goPath/bin"))
+            ?: error("Install $name with Go $goVersion using $install")
+        val buildInfo = providers.exec {
+            environment("GOTOOLCHAIN", "local")
+            commandLine(pinnedGoExe, "version", "-m", executable)
+        }.standardOutput.asText.get()
+        check(buildInfo.lineSequence().any {
+            it.trim().split(Regex("\\s+")).take(3) == listOf("mod", "golang.org/x/mobile", mobileVersion)
+        }) { "Expected $name at $mobileVersion. Reinstall it using $install" }
+        return executable
+    }
+    val gomobileExe = requireMobileTool("gomobile")
+    val gobindExe = requireMobileTool("gobind")
     val sdkPath = System.getenv("ANDROID_HOME")
         ?: System.getenv("ANDROID_SDK_ROOT")
         ?: sdkDirFromLocalProperties()
-        ?: ""
+        ?: error("Set ANDROID_HOME or sdk.dir in local.properties to locate the Android SDK")
+    val ndkDir = findNdk(sdkPath, toolchain.get().getValue("NDK_VERSION"))
     val aarPath = golibAar.asFile.absolutePath
     val androidApi = libs.versions.minSdk.get()
     val pathEnv = listOf(
-        File(goExe).parent,
+        goBin.absolutePath,
         File(gomobileExe).parent,
+        File(gobindExe).parent,
         System.getenv("PATH")
     ).joinToString(File.pathSeparator)
 
-    workingDir = golibDir.asFile
-    inputs.dir(golibDir)
-    inputs.dir(golibDir.asFile.resolve("../upstream"))
-    outputs.file(golibAar)
-
-    environment("ANDROID_HOME", sdkPath)
-    environment("ANDROID_NDK_HOME", ndkPath)
-    environment("PATH", pathEnv)
-
-    commandLine(
-        gomobileExe, "bind",
+    val bindArgs = listOf(
         "-target=android/arm64,android/arm,android/amd64",
         "-androidapi", androidApi,
         "-tags", "with_gvisor",
         "-ldflags=-s -w -checklinkname=0",
-        "-o", aarPath,
-        "."
     )
+    workingDir = golibDir.asFile
+    inputs.dir(golibDir)
+    inputs.dir(golibDir.asFile.resolve("../upstream"))
+    inputs.file(toolchainFile)
+    inputs.files(pinnedGoExe, gomobileExe, gobindExe, File(ndkDir, "source.properties"))
+    inputs.property("bindArgs", bindArgs)
+    outputs.file(golibAar)
+
+    environment("ANDROID_HOME", sdkPath)
+    environment("ANDROID_NDK_HOME", ndkDir.absolutePath)
+    environment("GOTOOLCHAIN", "local")
+    environment("GOROOT", goRoot)
+    // Windows commonly exposes the inherited variable as "Path". Keep a
+    // single key so Java and the native children's Go lookup agree.
+    setEnvironment(environment.filterKeys { !it.equals("PATH", ignoreCase = true) } + ("PATH" to pathEnv))
+
+    commandLine(listOf(gomobileExe, "bind") + bindArgs + listOf("-o", aarPath, "."))
 }
 
 tasks.named("preBuild") {
@@ -216,21 +233,25 @@ tasks.named<Delete>("clean") {
 }
 
 val goTest = tasks.register<Exec>("goTest") {
-    description = "Run Go unit tests in golib/"
+    description = "Run Go tests with gVisor (via WSL on Windows)"
     group = "verification"
 
     dependsOn(syncHysteriaSubmodule)
-
-    val goPath = findGoPath()
-    val goExe = findExecutable("go", listOf("$goPath/bin", "/usr/local/go/bin", "/opt/homebrew/bin"))
-        ?: error("Go is not installed or not in PATH. Install it from: https://go.dev/dl/")
 
     workingDir = golibDir.asFile
     inputs.dir(golibDir)
     inputs.dir(golibDir.asFile.resolve("../upstream"))
     outputs.upToDateWhen { false }
 
-    commandLine(goExe, "test", "./...")
+    val goPin = "go${toolchain.get().getValue("GO_VERSION")}"
+    if (System.getProperty("os.name").startsWith("Windows")) {
+        val wsl = findExecutable("wsl") ?: error("Install WSL and Go in the default Linux distribution to run goTest")
+        commandLine(wsl, "--exec", "env", "GOTOOLCHAIN=$goPin", "go", "test", "-tags=with_gvisor", "./...")
+    } else {
+        val goExe = findExecutable("go") ?: error("Go is not installed or not in PATH")
+        environment("GOTOOLCHAIN", goPin)
+        commandLine(goExe, "test", "-tags=with_gvisor", "./...")
+    }
 }
 
 tasks.named("check") {

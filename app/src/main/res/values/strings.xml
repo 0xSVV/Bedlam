@@ -345,7 +345,7 @@
     <string name="routing_state_expanded">Expanded</string>
     <string name="routing_state_collapsed">Collapsed</string>
     <string name="routing_checker_title">Check a route</string>
-    <string name="routing_checker_subtitle">Preview whether an IP or domain uses the VPN offline</string>
+    <string name="routing_checker_subtitle">Preview saved routes. Live DNS answers can change how shared IP addresses are routed</string>
     <string name="routing_checker_config_active">Evaluates current saved routing rules offline</string>
     <string name="routing_checker_config_unsaved">Evaluates saved routing rules (unsaved DNS edits pending)</string>
     <string name="routing_checker_policy_applied">Applied app policy active</string>
@@ -443,7 +443,7 @@
 
     <string name="routing_source_resolving">Resolving…</string>
     <string name="routing_source_pending">Awaiting first resolution</string>
-    <string name="routing_source_domain_policy">Matched live by DNS policy</string>
+    <string name="routing_source_domain_policy">DNS answers create temporary routes for shared IP addresses</string>
     <string name="routing_source_count">%1$d CIDRs</string>
     <string name="routing_source_count_with_time">%1$d CIDRs · %2$s</string>
     <string name="routing_source_error">Resolution failed: %1$s</string>
@@ -692,7 +692,7 @@
 
     <string name="profile_config_caution_auth">Authentication credential — share carefully</string>
     <string name="profile_config_caution_tls_insecure">Disables certificate verification. Vulnerable to MitM</string>
-    <string name="profile_config_caution_tls_pin">Pinned hash overrides normal certificate validation</string>
+    <string name="profile_config_caution_tls_pin">The leaf certificate must also match this hash. With insecure TLS enabled, only the hash is checked.</string>
     <string name="profile_config_caution_tls_ca">Custom CA replaces the system trust store for this profile</string>
     <string name="profile_config_caution_tls_client">mTLS material must match what the server expects</string>
     <string name="profile_config_caution_tls_ech">Base64 config list or ECH CONFIGS PEM block. A stale value makes connections fail until updated</string>

@@ -11,6 +11,7 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptrace"
+	"net/url"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -87,7 +88,7 @@ func newHTTPSResolver(c client.Client, rawURL string, base *tls.Config) (*httpsR
 func newHTTPSResolverWithDialer(rawURL string, base *tls.Config, dialStream dnsStreamDialer) (*httpsResolver, error) {
 	host, dial, err := dohDialAddr(rawURL)
 	if err != nil {
-		return nil, fmt.Errorf("DoH server %q: %w", rawURL, err)
+		return nil, err
 	}
 	r := &httpsResolver{
 		dialStream:  dialStream,
@@ -232,7 +233,7 @@ func (r *httpsResolver) id() string { return "https|" + r.url }
 
 func (r *httpsResolver) close() { r.active.Load().rt.CloseIdleConnections() }
 
-func dohExchange(ctx context.Context, hc *http.Client, url string, query []byte) ([]byte, error) {
+func dohExchange(ctx context.Context, hc *http.Client, endpoint string, query []byte) ([]byte, error) {
 	if len(query) < 12 {
 		return nil, fmt.Errorf("%w: query too short", errDNSMalformed)
 	}
@@ -241,35 +242,43 @@ func dohExchange(ctx context.Context, hc *http.Client, url string, query []byte)
 	copy(body, query)
 	body[0], body[1] = 0, 0
 
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, url, bytes.NewReader(body))
+	label := endpointLabel(endpoint)
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, endpoint, bytes.NewReader(body))
 	if err != nil {
-		return nil, fmt.Errorf("DoH %s: %w", url, err)
+		return nil, fmt.Errorf("DoH %s: invalid request URL", label)
 	}
 	req.Header.Set("Content-Type", dohContentType)
 	req.Header.Set("Accept", dohContentType)
 
 	resp, err := hc.Do(req)
 	if err != nil {
-		return nil, fmt.Errorf("DoH %s: request with a %d-byte query: %w", url, len(query), err)
+		var requestErr *url.Error
+		if errors.As(err, &requestErr) {
+			err = requestErr.Err
+		}
+		return nil, fmt.Errorf("DoH %s: request with a %d-byte query: %w", label, len(query), err)
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
 		_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 4096))
-		return nil, fmt.Errorf("DoH %s: %w", url, &dohStatusError{status: resp.StatusCode, proto: resp.Proto, queryLen: len(query)})
+		return nil, fmt.Errorf("DoH %s: %w", label, &dohStatusError{status: resp.StatusCode, proto: resp.Proto, queryLen: len(query)})
 	}
 	if ct := resp.Header.Get("Content-Type"); ct != "" && !strings.HasPrefix(ct, dohContentType) {
-		return nil, fmt.Errorf("DoH %s: unexpected content type %q", url, ct)
+		return nil, fmt.Errorf("DoH %s: unexpected content type", label)
 	}
 	data, err := io.ReadAll(io.LimitReader(resp.Body, dohMaxResponse+1))
 	if err != nil {
-		return nil, fmt.Errorf("DoH %s: read response: %w", url, err)
+		return nil, fmt.Errorf("DoH %s: read response: %w", label, err)
 	}
 	if len(data) > dohMaxResponse {
-		return nil, fmt.Errorf("DoH %s: response too large", url)
+		return nil, fmt.Errorf("DoH %s: response too large", label)
 	}
 	if len(data) < 12 {
-		return nil, fmt.Errorf("DoH %s: %w: response too short", url, errDNSMalformed)
+		return nil, fmt.Errorf("DoH %s: %w: response too short", label, errDNSMalformed)
 	}
 	binary.BigEndian.PutUint16(data[:2], origID)
+	if err := checkDNSAnswer(query, data); err != nil {
+		return nil, fmt.Errorf("DoH %s: %w", label, err)
+	}
 	return data, nil
 }

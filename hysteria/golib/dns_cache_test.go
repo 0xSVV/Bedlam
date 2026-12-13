@@ -48,9 +48,7 @@ func (s *stubResolver) close() {}
 
 func echoAnswer(ip [4]byte) func(query []byte) ([]byte, error) {
 	return func(query []byte) ([]byte, error) {
-		resp := dnsResponse("example.com", 60, ip)
-		copy(resp[:2], query[:2])
-		return resp, nil
+		return dnsResponseFor(query, 60, ip), nil
 	}
 }
 
@@ -129,6 +127,7 @@ func dnsResponseFor(query []byte, ttl uint32, ip [4]byte) []byte {
 	resp[2] = 0x81
 	resp[3] = 0x80
 	binary.BigEndian.PutUint16(resp[6:8], 1)
+	binary.BigEndian.PutUint16(resp[10:12], 0)
 	resp = append(resp, 0xc0, 0x0c)
 	resp = append(resp, 0x00, 0x01, 0x00, 0x01)
 	ttlBytes := make([]byte, 4)

@@ -3,6 +3,7 @@ package golib
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net"
 	"strings"
@@ -12,7 +13,6 @@ import (
 
 	"github.com/apernet/hysteria/core/v2/client"
 	"github.com/apernet/hysteria/extras/v2/realm"
-	singtun "github.com/sagernet/sing-tun"
 )
 
 type Session struct {
@@ -21,22 +21,19 @@ type Session struct {
 	lifetime       context.Context
 	cancelLifetime context.CancelFunc
 	fastOpen       bool
+	connectOnce    sync.Once
+	connectClient  func() (*reconnectClient, error)
+	connectErr     error
 
 	clientMu sync.Mutex
 	client   *reconnectClient
 
-	tunMu        sync.Mutex
-	tunIface     singtun.Tun
-	tunStack     singtun.Stack
-	tunCancel    context.CancelFunc
-	tunDNS       *dnsUpstream
-	tunDirectDNS *dnsUpstream
+	tunMu sync.Mutex
+	tun   *activeTUN
 
 	protector   FdProtector
 	directDNSMu sync.RWMutex
 	directDNS   *directDNSConfig
-	dnsPolicy   *dnsPolicy
-	domainIPs   *domainAddressRegistry
 
 	activeConnsMu sync.Mutex
 	activeConns   map[net.PacketConn]struct{}
@@ -50,13 +47,30 @@ type Session struct {
 }
 
 func NewSession(configJSON string, directDNSJSON string, protector FdProtector, handler EventHandler) (*Session, error) {
+	s, err := PrepareSession(configJSON, directDNSJSON, protector, handler)
+	if err != nil {
+		return nil, err
+	}
+	if err := s.Connect(); err != nil {
+		_ = s.Close()
+		return nil, err
+	}
+	return s, nil
+}
+
+// PrepareSession validates the configuration and allocates an open handle
+// without doing network I/O. Cancel or Close can interrupt Connect.
+func PrepareSession(configJSON string, directDNSJSON string, protector FdProtector, handler EventHandler) (*Session, error) {
 	var cfg clientConfig
 	if err := json.Unmarshal([]byte(configJSON), &cfg); err != nil {
 		return nil, fmt.Errorf("invalid config JSON: %w", err)
 	}
+	if err := validateConfig(&cfg); err != nil {
+		return nil, err
+	}
 
 	log(LogLevelInfo, srcTunnel, "Starting client for %s (auth=%s)",
-		cfg.Server, authSummary(cfg.Auth))
+		serverLabel(cfg.Server), authSummary(cfg.Auth))
 	if cfg.Lazy {
 		log(LogLevelInfo, srcTunnel, "Lazy mode: connecting when the first connection needs the tunnel")
 	}
@@ -65,8 +79,7 @@ func NewSession(configJSON string, directDNSJSON string, protector FdProtector, 
 	if err != nil {
 		return nil, fmt.Errorf("direct DNS config: %w", err)
 	}
-	policy, err := newDNSPolicy(directCfg.Domains, "enabled")
-	if err != nil {
+	if _, err := newDNSPolicy(directCfg.Domains, "enabled"); err != nil {
 		return nil, err
 	}
 	lifetime, cancelLifetime := context.WithCancel(context.Background())
@@ -76,11 +89,10 @@ func NewSession(configJSON string, directDNSJSON string, protector FdProtector, 
 		fastOpen:       cfg.FastOpen,
 		protector:      protector,
 		directDNS:      directCfg,
-		dnsPolicy:      policy,
-		domainIPs:      newDomainAddressRegistry(4096),
 		activeConns:    map[net.PacketConn]struct{}{},
 		dnsCache:       newDNSCache(),
 	}
+	context.AfterFunc(lifetime, s.closeAllActiveConns)
 
 	wrappedHandler := &loggingHandler{inner: handler}
 	var configFunc func() (*client.Config, error)
@@ -105,22 +117,63 @@ func NewSession(configJSON string, directDNSJSON string, protector FdProtector, 
 			return buildCoreConfig(&cfg, addr, s)
 		}
 	}
-	rc, err := newReconnectClient(
-		configFunc,
-		wrappedHandler,
-		func() (int64, int64) {
-			return s.txBytes.Load(), s.rxBytes.Load()
-		},
-		cfg.TLSECH != "",
-		cfg.Lazy,
-	)
-	if err != nil {
-		log(LogLevelError, srcTunnel, "Connection failed: %s", err.Error())
-		_ = s.Close()
-		return nil, err
+	s.connectClient = func() (*reconnectClient, error) {
+		return newReconnectClient(
+			func() (*client.Config, error) {
+				if err := lifetime.Err(); err != nil {
+					return nil, err
+				}
+				return configFunc()
+			},
+			wrappedHandler,
+			func() (int64, int64) {
+				return s.txBytes.Load(), s.rxBytes.Load()
+			},
+			cfg.TLSECH != "",
+			cfg.Lazy,
+		)
 	}
-	s.client = rc
 	return s, nil
+}
+
+// Connect starts the session once. An initial transient failure can leave
+// the reconnect client running. Lazy mode waits for the first tunneled flow.
+func (s *Session) Connect() error {
+	s.connectOnce.Do(func() {
+		if err := s.lifetimeContext().Err(); err != nil {
+			s.connectErr = err
+			return
+		}
+		connect := s.connectClient
+		s.connectClient = nil
+		if connect == nil {
+			s.connectErr = errors.New("session was not prepared")
+			return
+		}
+		rc, err := connect()
+		if err != nil {
+			s.connectErr = err
+			log(LogLevelError, srcTunnel, "Connection failed: %s", err.Error())
+			return
+		}
+		s.clientMu.Lock()
+		if err := s.lifetimeContext().Err(); err != nil {
+			s.clientMu.Unlock()
+			_ = rc.Close()
+			s.connectErr = err
+			return
+		}
+		s.client = rc
+		s.clientMu.Unlock()
+	})
+	return s.connectErr
+}
+
+// Cancel signals outstanding I/O without waiting for the dial or TUN to unwind.
+func (s *Session) Cancel() {
+	if s.cancelLifetime != nil {
+		s.cancelLifetime()
+	}
 }
 
 func ValidateConfig(configJSON string) error {
@@ -128,15 +181,22 @@ func ValidateConfig(configJSON string) error {
 	if err := json.Unmarshal([]byte(configJSON), &cfg); err != nil {
 		return fmt.Errorf("invalid config JSON: %w", err)
 	}
+	return validateConfig(&cfg)
+}
+
+func validateConfig(cfg *clientConfig) error {
 	if cfg.Server == "" {
 		return fmt.Errorf("server address required")
 	}
 	if isRealmAddr(cfg.Server) {
 		if _, err := realm.ParseAddr(cfg.Server); err != nil {
-			return fmt.Errorf("invalid realm address %q: %w", cfg.Server, err)
+			return invalidRealmAddress(err)
 		}
-	} else if _, _, err := net.SplitHostPort(cfg.Server); err != nil {
-		return fmt.Errorf("invalid server address %q: %w", cfg.Server, err)
+	} else if err := validateServerAddress(cfg); err != nil {
+		return err
+	}
+	if err := validateHopInterval(cfg); err != nil {
+		return err
 	}
 	if cfg.TLSCA != "" {
 		if !x509AppendOK(cfg.TLSCA) {
@@ -156,15 +216,13 @@ func ValidateConfig(configJSON string) error {
 			return fmt.Errorf("invalid ECH config list: %w", err)
 		}
 	}
-	if err := validateObfs(&cfg); err != nil {
+	if err := validateObfs(cfg); err != nil {
 		return err
 	}
-	if cfg.MinHopIntervalSec > 0 && cfg.MaxHopIntervalSec > 0 &&
-		cfg.MinHopIntervalSec > cfg.MaxHopIntervalSec {
-		return fmt.Errorf("min_hop_interval (%ds) exceeds max_hop_interval (%ds)",
-			cfg.MinHopIntervalSec, cfg.MaxHopIntervalSec)
+	if cfg.TLSPinSHA256 != "" && !validCertificatePin(cfg.TLSPinSHA256) {
+		return fmt.Errorf("TLS pin must be a SHA-256 certificate hash in hexadecimal")
 	}
-	if err := validateQUICBounds(&cfg); err != nil {
+	if err := validateQUICBounds(cfg); err != nil {
 		return err
 	}
 	return nil
@@ -176,13 +234,13 @@ func validateObfs(cfg *clientConfig) error {
 	case "", "plain":
 		return nil
 	case "salamander":
-		if cfg.ObfsPassword == "" {
-			return fmt.Errorf("obfs password required for salamander")
+		if len(cfg.ObfsPassword) < 4 {
+			return fmt.Errorf("Salamander password must be at least 4 bytes")
 		}
 		return nil
 	case "gecko":
-		if cfg.ObfsPassword == "" {
-			return fmt.Errorf("obfs password required for gecko")
+		if len(cfg.ObfsPassword) < 4 {
+			return fmt.Errorf("Gecko password must be at least 4 bytes")
 		}
 		return validateGeckoSizes(cfg.ObfsGeckoMinPacketSize, cfg.ObfsGeckoMaxPacketSize)
 	default:
@@ -241,46 +299,52 @@ func (s *Session) Close() error {
 		return nil
 	}
 
-	if s.cancelLifetime != nil {
-		s.cancelLifetime()
-	}
+	s.Cancel()
 	log(LogLevelInfo, srcTunnel, "Closing session...")
-
-	_ = s.StopTUN()
 
 	s.clientMu.Lock()
 	c := s.client
 	s.client = nil
 	s.clientMu.Unlock()
 
-	s.closeAllActiveConns()
 	s.dnsCache.clear()
 	s.dnsSchedulerMu.Lock()
 	scheduler := s.dnsScheduler
 	s.dnsSchedulerMu.Unlock()
-	if scheduler != nil {
+	// Each task starts promptly so a stuck dial or DNS worker cannot delay
+	// the release of the other resources. Apply one deadline to the teardown.
+	done := make(chan error, 3)
+	go func() { done <- s.StopTUN() }()
+	go func() {
 		scheduler.close()
-	}
-
-	if c == nil {
-		log(LogLevelInfo, srcTunnel, "Session closed")
-		return nil
-	}
-
-	done := make(chan error, 1)
-	go func() { done <- c.Close() }()
-
-	var err error
-	select {
-	case err = <-done:
-	case <-time.After(3 * time.Second):
-		err = fmt.Errorf("client close timed out")
-		log(LogLevelWarn, srcTunnel, "Client close timed out; continuing")
+		done <- nil
+	}()
+	go func() {
+		s.closeAllActiveConns()
+		if c == nil {
+			done <- nil
+			return
+		}
+		done <- c.Close()
+	}()
+	var errs []error
+	deadline := time.NewTimer(3 * time.Second)
+	defer deadline.Stop()
+	for range cap(done) {
+		select {
+		case err := <-done:
+			if err != nil {
+				errs = append(errs, err)
+			}
+		case <-deadline.C:
+			log(LogLevelWarn, srcTunnel, "Session cleanup timed out")
+			return errors.Join(append(errs, errors.New("session cleanup timed out"))...)
+		}
 	}
 
 	log(LogLevelInfo, srcTunnel, "Session closed (tx=%dB rx=%dB)",
 		s.txBytes.Load(), s.rxBytes.Load())
-	return err
+	return errors.Join(errs...)
 }
 
 func (s *Session) CheckConnection() {
@@ -292,6 +356,11 @@ func (s *Session) CheckConnection() {
 func (s *Session) ResetConnections() {
 	log(LogLevelInfo, srcTunnel, "Resetting upstream connections")
 	s.dnsCache.clear()
+	s.tunMu.Lock()
+	if s.tun != nil && s.tun.directCache != nil {
+		s.tun.directCache.clear()
+	}
+	s.tunMu.Unlock()
 	s.resetUpstream()
 }
 
@@ -303,13 +372,18 @@ func (s *Session) ResetConnectionsKeepingDNSCache() {
 // SetDNSCacheEnabled changes only response reuse. It does not replace the TUN,
 // upstream transports, or active connections.
 func (s *Session) SetDNSCacheEnabled(enabled bool) {
+	s.tunMu.Lock()
+	defer s.tunMu.Unlock()
 	s.dnsCache.setEnabled(enabled)
+	if s.tun != nil && s.tun.directCache != nil {
+		s.tun.directCache.setEnabled(enabled)
+	}
 }
 
 func (s *Session) resetUpstream() {
 	s.closeAllActiveConns()
 	if c := s.currentClient(); c != nil {
-		c.reset()
+		c.requestReset()
 	}
 }
 
@@ -338,6 +412,9 @@ func (s *Session) currentClient() *reconnectClient {
 func (s *Session) dnsWorkScheduler() *dnsScheduler {
 	s.dnsSchedulerMu.Lock()
 	defer s.dnsSchedulerMu.Unlock()
+	if s.closed.Load() {
+		return nil
+	}
 	if s.dnsScheduler == nil {
 		s.dnsScheduler = newDNSScheduler(dnsMaxExecuting, dnsMaxQueued)
 	}

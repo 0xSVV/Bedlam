@@ -20,7 +20,9 @@ func (p *allowBoundProtector) BindAndProtect(int32) bool {
 }
 
 func addTestLease(r *domainAddressRegistry, addr netip.Addr, now time.Time) {
-	r.entries[domainLeaseKey{address: addr, ruleID: "rule-a", generation: r.generation}] = now.Add(time.Minute)
+	// Loopback is blocked for learned leases. Set one directly for the local TCP and UDP fixtures.
+	r.direct[addr] = map[string]time.Time{"rule-a": now.Add(time.Minute)}
+	r.count++
 }
 
 func TestDirectTCPLeaseUsesProtectedSocketAndStaysOutOfTunnelCounters(t *testing.T) {
@@ -40,8 +42,8 @@ func TestDirectTCPLeaseUsesProtectedSocketAndStaysOutOfTunnelCounters(t *testing
 	protector := &allowBoundProtector{}
 	registry := newDomainAddressRegistry(8)
 	addTestLease(registry, addr.Addr(), time.Now())
-	session := &Session{protector: protector, domainIPs: registry}
-	h := &tunHandler{session: session, client: &fakeClient{}}
+	session := &Session{protector: protector}
+	h := &tunHandler{session: session, client: &fakeClient{}, domainIPs: registry}
 	app, handler := net.Pipe()
 	destination := M.SocksaddrFromNetIP(addr)
 	done := make(chan error, 1)
@@ -87,7 +89,7 @@ func TestDirectUDPLeaseUsesProtectedConnectedSocket(t *testing.T) {
 	protector := &allowBoundProtector{}
 	registry := newDomainAddressRegistry(8)
 	addTestLease(registry, addr.Addr(), time.Now())
-	h := &tunHandler{session: &Session{protector: protector, domainIPs: registry}, client: &fakeClient{}}
+	h := &tunHandler{session: &Session{protector: protector}, client: &fakeClient{}, domainIPs: registry}
 	packets := newFakePacketConn()
 	destination := M.SocksaddrFromNetIP(addr)
 	packets.in <- fakePacket{data: []byte("direct udp"), addr: M.Socksaddr{}}

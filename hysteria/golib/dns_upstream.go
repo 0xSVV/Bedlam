@@ -57,6 +57,7 @@ type dnsUpstream struct {
 	listen    []netip.Addr
 	ident     string
 	now       func() time.Time
+	lifetime  context.Context
 
 	mu             sync.Mutex
 	preferred      int
@@ -169,7 +170,14 @@ func (u *dnsUpstream) exchange(ctx context.Context, query []byte) ([]byte, error
 		index := latest
 		go func() {
 			defer cancel()
+			if u.lifetime != nil {
+				stop := context.AfterFunc(u.lifetime, cancel)
+				defer stop()
+			}
 			resp, err := u.resolvers[index].exchange(actx, query)
+			if err == nil {
+				err = checkDNSAnswer(query, resp)
+			}
 			results <- attemptResult{index: index, resp: resp, err: err}
 		}()
 	}
@@ -194,7 +202,7 @@ func (u *dnsUpstream) exchange(ctx context.Context, query []byte) ([]byte, error
 			latestErr, latestFailed = res.err, true
 			if started < n && !stopping {
 				if id := u.resolvers[latest].id(); dnsFailoverLimiter.allow(id) {
-					log(LogLevelWarn, srcDNS, "DNS %s failed, trying next: %s", id, res.err)
+					log(LogLevelWarn, srcDNS, "DNS %s failed, trying next: %s", dnsResolverLabel(id), res.err)
 				}
 				latestFailed = false
 				launch()
@@ -205,7 +213,7 @@ func (u *dnsUpstream) exchange(ctx context.Context, query []byte) ([]byte, error
 				break
 			}
 			if id := u.resolvers[latest].id(); dnsSlowServerLimiter.allow(id) {
-				log(LogLevelInfo, srcDNS, "DNS %s has not answered in %s, trying next", id, diagDuration(time.Since(latestStart)))
+				log(LogLevelInfo, srcDNS, "DNS %s has not answered in %s, trying next", dnsResolverLabel(id), diagDuration(time.Since(latestStart)))
 			}
 			latestFailed = false
 			launch()
@@ -289,10 +297,10 @@ func (u *dnsUpstream) prefer(index, instead int) {
 	}
 	u.mu.Unlock()
 	if index == 0 {
-		log(LogLevelInfo, srcDNS, "DNS answered by %s again", u.resolvers[0].id())
+		log(LogLevelInfo, srcDNS, "DNS answered by %s again", dnsResolverLabel(u.resolvers[0].id()))
 		return
 	}
-	log(LogLevelInfo, srcDNS, "DNS now answered by %s; %s did not answer", u.resolvers[index].id(), u.resolvers[instead].id())
+	log(LogLevelInfo, srcDNS, "DNS now answered by %s; %s did not answer", dnsResolverLabel(u.resolvers[index].id()), dnsResolverLabel(u.resolvers[instead].id()))
 }
 
 type serverConnError struct{ err error }
@@ -350,7 +358,11 @@ func (u *dnsUpstream) summary() string {
 	if len(u.servers) == 0 {
 		return "unavailable"
 	}
-	return u.transport + "|" + strings.Join(u.servers, ",")
+	labels := make([]string, len(u.servers))
+	for i, server := range u.servers {
+		labels[i] = dnsEndpointLabel(server)
+	}
+	return u.transport + "|" + strings.Join(labels, ",")
 }
 
 func (u *dnsUpstream) close() {
@@ -471,20 +483,20 @@ func normalizeDoHURL(raw string) (string, error) {
 	}
 	u, err := url.Parse(raw)
 	if err != nil {
-		return "", fmt.Errorf("dns server %q: %w", raw, err)
+		return "", errors.New("invalid DoH URL")
 	}
 	if !strings.EqualFold(u.Scheme, "https") {
-		return "", fmt.Errorf("dns server %q: only https:// is supported", raw)
+		return "", errors.New("DoH requires https://")
 	}
 	if u.Hostname() == "" {
-		return "", fmt.Errorf("dns server %q: missing host", raw)
+		return "", errors.New("DoH URL requires a host")
 	}
 	if u.User != nil {
-		return "", fmt.Errorf("dns server %q: user info is not allowed", raw)
+		return "", errors.New("DoH URL does not allow user information")
 	}
 	if p := u.Port(); p != "" {
 		if err := checkPort(p); err != nil {
-			return "", fmt.Errorf("dns server %q: %w", raw, err)
+			return "", fmt.Errorf("invalid DoH port: %w", err)
 		}
 	}
 	u.Scheme = "https"
@@ -498,7 +510,7 @@ func normalizeDoHURL(raw string) (string, error) {
 func dohDialAddr(rawURL string) (host, dial string, err error) {
 	u, err := url.Parse(rawURL)
 	if err != nil {
-		return "", "", err
+		return "", "", errors.New("invalid DoH URL")
 	}
 	host = u.Hostname()
 	port := u.Port()

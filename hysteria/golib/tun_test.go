@@ -87,6 +87,8 @@ func testHandler(t *testing.T, resolver dnsResolver) *tunHandler {
 		client:      &fakeClient{},
 		ipv6Enabled: true,
 		dns:         up,
+		directCache: newDNSCache(),
+		domainIPs:   newDomainAddressRegistry(4096),
 	}
 }
 
@@ -545,10 +547,10 @@ func TestLogDNSError_invalidPayloadsDoNotMuteUpstreamErrors(t *testing.T) {
 	invalid := fmt.Errorf("%w (1400 bytes)", errDNSQueryInvalid)
 	upstream := errors.New("read response length: i/o timeout")
 
-	logDNSError(id, payload, invalid)
-	logDNSError(id, payload, upstream)
-	logDNSError(id, payload, invalid)
-	logDNSError(id, payload, upstream)
+	logDNSError(id, id, payload, invalid)
+	logDNSError(id, id, payload, upstream)
+	logDNSError(id, id, payload, invalid)
+	logDNSError(id, id, payload, upstream)
 
 	refused := logs.linesMentioning("port 53")
 	wantRefused := "INFO dns Refused a packet on port 53 that is not a single DNS query (1400 bytes)"

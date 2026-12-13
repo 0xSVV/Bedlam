@@ -54,24 +54,29 @@ func newDNSCache() *dnsCache {
 }
 
 func (c *dnsCache) resolve(ctx context.Context, r dnsResolver, query []byte, onTunnel func(tx, rx int)) ([]byte, error) {
+	return c.resolveWithAdmission(ctx, r, query, onTunnel, nil)
+}
+
+func (c *dnsCache) resolveWithAdmission(ctx context.Context, r dnsResolver, query []byte, onTunnel func(tx, rx int), admit func([]byte) error) ([]byte, error) {
 	txID, qKey, ok := parseDNSQuery(query)
 	if !ok {
 		return nil, fmt.Errorf("%w (%d bytes)", errDNSQueryInvalid, len(query))
 	}
 
-	if !dnsQueryCacheSafe(query) {
+	exchange := func(ctx context.Context) ([]byte, error) {
 		resp, err := r.exchange(ctx, query)
 		countTunnelDNS(onTunnel, query, resp, err)
+		if err == nil && admit != nil {
+			err = admit(resp)
+		}
 		return resp, err
 	}
 
 	c.mu.RLock()
 	enabled, epoch := c.enabled, c.epoch
 	c.mu.RUnlock()
-	if !enabled {
-		resp, err := r.exchange(ctx, query)
-		countTunnelDNS(onTunnel, query, resp, err)
-		return resp, err
+	if !enabled || !dnsQueryCacheSafe(query) {
+		return exchange(ctx)
 	}
 	cacheKey := strconv.FormatUint(epoch, 10) + "\x00" + r.id() + "\x00" + qKey
 
@@ -81,9 +86,7 @@ func (c *dnsCache) resolve(ctx context.Context, r dnsResolver, query []byte, onT
 
 	result, err, _ := c.sf.Do(cacheKey, func() (any, error) {
 		if !c.isCurrentEpoch(epoch) {
-			resp, err := r.exchange(ctx, query)
-			countTunnelDNS(onTunnel, query, resp, err)
-			return resp, err
+			return exchange(ctx)
 		}
 		if resp := c.lookup(cacheKey, txID); resp != nil {
 			return resp, nil
@@ -97,10 +100,15 @@ func (c *dnsCache) resolve(ctx context.Context, r dnsResolver, query []byte, onT
 		}
 		sctx, cancel := context.WithDeadline(context.WithoutCancel(ctx), deadline)
 		defer cancel()
-		sctx = withLateAnswer(sctx, func(late []byte) { c.storeLateEpoch(epoch, cacheKey, late) })
+		if admit == nil {
+			sctx = withLateAnswer(sctx, func(late []byte) {
+				if checkDNSAnswer(query, late) == nil {
+					c.storeLateEpoch(epoch, cacheKey, late)
+				}
+			})
+		}
 
-		resp, err := r.exchange(sctx, query)
-		countTunnelDNS(onTunnel, query, resp, err)
+		resp, err := exchange(sctx)
 		if err != nil {
 			return nil, err
 		}
@@ -296,6 +304,12 @@ func (c *dnsCache) setEnabled(enabled bool) {
 	c.epoch++
 	c.entries = make(map[string]*dnsCacheEntry)
 	c.lru.Init()
+}
+
+func (c *dnsCache) isEnabled() bool {
+	c.mu.RLock()
+	defer c.mu.RUnlock()
+	return c.enabled
 }
 
 func parseDNSQuery(query []byte) (uint16, string, bool) {

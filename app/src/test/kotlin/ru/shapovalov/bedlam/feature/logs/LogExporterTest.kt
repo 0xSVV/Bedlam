@@ -133,4 +133,22 @@ class LogExporterTest {
         assertTrue("query-token" !in hidden, hidden)
         assertTrue("private-dns.example.net" !in hidden, hidden)
     }
+
+    @Test
+    fun `both exports remove Realm and DNS credentials without matching profiles`() = runTest {
+        val exporter = exporter()
+        runCurrent()
+        val rendezvous = "realm://old-token@realm.example:443/private-room?private-option"
+        val dns = "https://dns.example/resolver-key,secret?sensitive=query-key"
+        client.connectionState.value = ConnectionState.Reconnecting(1, "Opening $rendezvous")
+        client.logEntries.emit(logEntry(1).copy(message = "Opening $rendezvous with $dns"))
+        runCurrent()
+
+        for (hideAddresses in listOf(false, true)) {
+            val exported = exporter.export(device, exportedAt, hideAddresses = hideAddresses)
+            assertTrue("old-token" !in exported && "private-room" !in exported && "private-option" !in exported)
+            assertTrue("resolver-key" !in exported && "secret" !in exported && "query-key" !in exported)
+            assertTrue("realm://realm.example:443" in exported && "https://dns.example" in exported)
+        }
+    }
 }

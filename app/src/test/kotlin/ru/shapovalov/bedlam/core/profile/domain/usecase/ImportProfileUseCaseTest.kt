@@ -233,4 +233,19 @@ class ImportProfileUseCaseTest {
         assertInstanceOf(DuplicateProfileException::class.java, result.exceptionOrNull())
         assertEquals(1, repo.profiles.size)
     }
+
+    @Test
+    fun `uses safe Realm display label for fallback profile name and duplicate errors`() = runTest {
+        val repo = FakeRepo()
+        val secret = "realm-import-secret"
+        val json = """{"server":{"server":"realm://$secret@relay.example:443/private-room","auth":"pw"},"tls":{}}"""
+
+        val imported = useCase(repo)(json, ProfileImportFormat.Json).getOrThrow()
+        assertEquals("realm://relay.example:443", imported.name)
+        assertTrue(secret !in imported.name)
+
+        val duplicate = useCase(repo)(json, ProfileImportFormat.Json)
+        val error = assertInstanceOf(DuplicateProfileException::class.java, duplicate.exceptionOrNull())
+        assertTrue(secret !in error.existingName)
+    }
 }

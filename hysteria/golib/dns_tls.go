@@ -78,25 +78,39 @@ func (r *tlsResolver) exchange(ctx context.Context, query []byte) ([]byte, error
 	return r.pool.exchange(ctx, query)
 }
 
+// A timed-out caller releases its DNS job slot while the native stream open
+// may still be unwinding. Hold a separate slot until the open actually ends.
+var tunnelDNSDials = make(chan struct{}, dnsMaxExecuting)
+
 func dialTunnelTCP(ctx context.Context, c client.Client, addr string) (net.Conn, error) {
 	type result struct {
 		conn net.Conn
 		err  error
 	}
-	done := make(chan result, 1)
+	select {
+	case tunnelDNSDials <- struct{}{}:
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	}
+	done := make(chan result)
 	go func() {
+		defer func() { <-tunnelDNSDials }()
+		if ctx.Err() != nil {
+			return
+		}
 		conn, err := c.TCP(addr)
-		done <- result{conn, err}
+		select {
+		case done <- result{conn, err}:
+		case <-ctx.Done():
+			if conn != nil {
+				_ = conn.Close()
+			}
+		}
 	}()
 	select {
 	case r := <-done:
 		return r.conn, r.err
 	case <-ctx.Done():
-		go func() {
-			if r := <-done; r.conn != nil {
-				_ = r.conn.Close()
-			}
-		}()
 		return nil, ctx.Err()
 	}
 }

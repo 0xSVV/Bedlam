@@ -126,10 +126,29 @@ func (r *directUDPResolver) exchange(ctx context.Context, query []byte) ([]byte,
 		return nil, fmt.Errorf("read Direct DNS response: %w", err)
 	}
 	response = response[:n]
-	if err := checkDNSTxID(query, response); err != nil {
+	if err := checkDNSAnswer(query, response); err != nil {
 		return nil, err
 	}
+	if response[2]&0x02 != 0 {
+		return r.exchangeTCP(ctx, query)
+	}
 	return response, nil
+}
+
+func (r *directUDPResolver) exchangeTCP(ctx context.Context, query []byte) ([]byte, error) {
+	conn, err := r.dialer().DialContext(ctx, "tcp", r.server)
+	if err != nil {
+		return nil, fmt.Errorf("dial Direct DNS TCP fallback: %w", err)
+	}
+	defer conn.Close()
+	stop := context.AfterFunc(ctx, func() { _ = conn.Close() })
+	defer stop()
+	deadline := time.Now().Add(dnsIOTimeout)
+	if limit, ok := ctx.Deadline(); ok && limit.Before(deadline) {
+		deadline = limit
+	}
+	_ = conn.SetDeadline(deadline)
+	return dnsStreamExchange(conn, query)
 }
 
 func newDirectDNSUpstream(s *Session, cfg *directDNSConfig) (*dnsUpstream, error) {

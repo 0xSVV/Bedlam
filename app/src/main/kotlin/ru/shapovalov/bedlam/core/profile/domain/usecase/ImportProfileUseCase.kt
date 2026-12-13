@@ -10,6 +10,8 @@ import ru.shapovalov.bedlam.core.profile.domain.model.ProfileImportFormat
 import ru.shapovalov.bedlam.core.profile.domain.repository.ProfileRepository
 import ru.shapovalov.bedlam.core.util.suspendRunCatching
 import ru.shapovalov.hysteria.api.HysteriaClient
+import ru.shapovalov.hysteria.api.sanitizeEndpointLabels
+import ru.shapovalov.hysteria.api.serverDisplayAddress
 import ru.shapovalov.hysteria.parseHysteriaJson
 import ru.shapovalov.hysteria.parseHysteriaUri
 import ru.shapovalov.hysteria.splitHysteriaLinks
@@ -31,10 +33,10 @@ class ImportProfileUseCase(
         hysteriaClient.validateConfig(parsed.config).getOrThrow()
         repository.observeAll().first()
             .firstOrNull { it.config == parsed.config }
-            ?.let { throw DuplicateProfileException(it.name) }
+            ?.let { throw DuplicateProfileException(sanitizeEndpointLabels(it.name)) }
         val profileName = name?.takeIf { it.isNotBlank() }
             ?: parsed.name.takeIf { it.isNotBlank() }
-            ?: parsed.config.server.address
+            ?: serverDisplayAddress(parsed.config.server.address)
         val profile = Profile.new(profileName, parsed.config, System.currentTimeMillis())
         repository.upsert(profile)
         profile

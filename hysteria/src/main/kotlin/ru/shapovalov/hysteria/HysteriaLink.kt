@@ -121,7 +121,8 @@ private fun isRealmServer(address: String): Boolean {
     return scheme == "realm" || scheme.startsWith("realm+")
 }
 
-private fun normalizePin(pin: String): String = pin.lowercase().replace(":", "").replace("-", "")
+private fun normalizePin(pin: String): String =
+    pin.lowercase().filterNot { it == ':' || it == '-' || it.isWhitespace() }
 
 private fun echConfigList(ech: String): String {
     val body = ech.lines()

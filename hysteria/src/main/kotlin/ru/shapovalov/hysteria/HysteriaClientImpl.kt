@@ -1,14 +1,7 @@
 package ru.shapovalov.hysteria
 
-import android.os.ParcelFileDescriptor
-import android.os.SystemClock
-import android.util.Log
-import golib.EventHandler
-import golib.Golib
-import golib.LogHandler
-import golib.Session
-import golib.TestResult
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -25,33 +18,40 @@ import kotlinx.coroutines.flow.filter
 import kotlinx.coroutines.flow.onCompletion
 import kotlinx.coroutines.flow.onStart
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
-import kotlinx.coroutines.suspendCancellableCoroutine
-import kotlin.coroutines.coroutineContext
-import kotlin.coroutines.resume
-import kotlin.coroutines.resumeWithException
-import ru.shapovalov.hysteria.api.DirectDnsConfig
 import ru.shapovalov.hysteria.api.ConnectionInfo
 import ru.shapovalov.hysteria.api.DiagnosticResult
+import ru.shapovalov.hysteria.api.DirectDnsConfig
 import ru.shapovalov.hysteria.api.DisconnectReason
 import ru.shapovalov.hysteria.api.HysteriaClient
 import ru.shapovalov.hysteria.api.HysteriaClient.LogEntry
 import ru.shapovalov.hysteria.api.HysteriaClient.LogLevel
 import ru.shapovalov.hysteria.api.TunConfig
+import ru.shapovalov.hysteria.api.sanitizeEndpointLabels
+import ru.shapovalov.hysteria.api.serverDisplayAddress
 import ru.shapovalov.hysteria.api.toWireJson
 import ru.shapovalov.hysteria.config.HysteriaConfig
 import ru.shapovalov.hysteria.config.toJson
 import ru.shapovalov.hysteria.config.toWireJson
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicLong
-import java.util.concurrent.atomic.AtomicReference
+import kotlin.coroutines.coroutineContext
+import kotlin.coroutines.resume
+import kotlin.coroutines.resumeWithException
 
-class HysteriaClientImpl : HysteriaClient {
+class HysteriaClientImpl internal constructor(
+    private val bridge: NativeHysteriaBridge,
+    private val logSink: NativeLogSink,
+    private val ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
+) : HysteriaClient {
+
+    constructor() : this(GolibNativeBridge, DefaultLogSink, Dispatchers.IO)
 
     init {
-        LogSink.attach()
+        logSink.attach()
     }
 
     private val _state = MutableStateFlow<ConnectionState>(
@@ -60,25 +60,21 @@ class HysteriaClientImpl : HysteriaClient {
     override val state: StateFlow<ConnectionState> = _state.asStateFlow()
 
     @Volatile
-    private var session: Session? = null
+    private var session: NativeSession? = null
+    private var openingSession: NativeSession? = null
     private var sessionConfig: HysteriaConfig? = null
     private val sessionLock = Mutex()
     private val lifecycleLock = Any()
     private val liveGeneration = AtomicLong(0)
     private val connectionSequence = AtomicLong(0)
 
-    @Volatile
     private var serverAddress: String = ""
-    @Volatile
     private var tunReady: Boolean = false
-    @Volatile
     private var sessionStartMillis: Long = 0L
-    @Volatile
     private var sessionStartElapsedRealtime: Long = 0L
 
-    private val pendingConnect = AtomicReference<ConnectionInfo?>(null)
-    private val lastConnectInfo = AtomicReference<ConnectionInfo?>(null)
-    private val cleanupScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private var pendingConnect: ConnectionInfo? = null
+    private val cleanupScope = CoroutineScope(SupervisorJob() + ioDispatcher)
 
     override suspend fun start(
         config: HysteriaConfig,
@@ -88,25 +84,36 @@ class HysteriaClientImpl : HysteriaClient {
         flowFilter: HysteriaClient.TcpFlowFilter?,
     ) {
         val generation = sessionLock.withLock {
-            requireNotStarted()
-            beginConnecting(config)
-            liveGeneration.incrementAndGet()
-        }
-        var openedSession: Session? = null
-        try {
-            // Keep openSession() outside sessionLock so stop()/shutdown() are never
-            // blocked waiting on DNS resolution or QUIC/STUN handshakes.
-            val s = withContext(Dispatchers.IO) {
-                openSession(config, tunConfig, protector, generation)
+            synchronized(lifecycleLock) {
+                requireNotStarted()
+                beginConnecting(config)
+                liveGeneration.incrementAndGet()
             }
-            openedSession = s
-            coroutineContext.ensureActive()
+        }
+        try {
+            val s = withContext(ioDispatcher) {
+                val prepared = prepareSession(config, tunConfig, protector, generation)
+                val retained = synchronized(lifecycleLock) {
+                    if (liveGeneration.get() != generation) {
+                        false
+                    } else {
+                        openingSession = prepared
+                        true
+                    }
+                }
+                if (!retained) {
+                    closeNativeSession(prepared)
+                    throw CancellationException("client shut down during start")
+                }
+                prepared
+            }
+            s.connectCancellable()
             sessionLock.withLock {
                 coroutineContext.ensureActive()
                 if (liveGeneration.get() != generation) {
                     throw CancellationException("client shut down during start")
                 }
-                withContext(Dispatchers.IO) {
+                withContext(ioDispatcher) {
                     if (flowFilter != null) {
                         s.setTCPFlowFilter { source, sourcePort, destination, destinationPort ->
                             flowFilter.allow(source, sourcePort, destination, destinationPort)
@@ -114,6 +121,7 @@ class HysteriaClientImpl : HysteriaClient {
                     }
                     val published = synchronized(lifecycleLock) {
                         if (liveGeneration.get() == generation) {
+                            openingSession = null
                             session = s
                             sessionConfig = config
                             true
@@ -124,20 +132,13 @@ class HysteriaClientImpl : HysteriaClient {
                     if (!published) {
                         throw CancellationException("client shut down during start")
                     }
-                    openedSession = null
                     coroutineContext.ensureActive()
-                    attachTun(s, tunConfig, tun)
+                    s.setDNSCacheEnabled(tunConfig.dnsCacheEnabled)
+                    attachTun(s, tunConfig, tun, generation = generation, replacing = false)
                 }
                 markTunReady(generation)
             }
-        } catch (e: Exception) {
-            openedSession?.let { orphan ->
-                withContext(NonCancellable + Dispatchers.IO) {
-                    runCatching { orphan.close() }.onFailure {
-                        Log.w(TAG, "Cancelled session cleanup failed", it)
-                    }
-                }
-            }
+        } catch (e: Throwable) {
             withContext(NonCancellable) {
                 sessionLock.withLock {
                     abortStart(generation, e)
@@ -155,34 +156,43 @@ class HysteriaClientImpl : HysteriaClient {
 
             is ConnectionState.Disconnected, is ConnectionState.Error -> Unit
         }
-        if (session != null) throw IllegalStateException("session already exists")
+        if (session != null || openingSession != null) throw IllegalStateException("session already exists")
     }
 
     private fun beginConnecting(config: HysteriaConfig) {
         _state.value = ConnectionState.Connecting
-        serverAddress = config.server.address
+        serverAddress = serverDisplayAddress(config.server.address)
         tunReady = false
         sessionStartMillis = 0L
         sessionStartElapsedRealtime = 0L
-        pendingConnect.set(null)
+        pendingConnect = null
     }
 
-    private fun openSession(
+    private fun prepareSession(
         config: HysteriaConfig,
         tunConfig: TunConfig,
         protector: HysteriaClient.SocketProtector,
         generation: Long,
-    ): Session = Golib.newSession(
+    ): NativeSession = bridge.prepareSession(
         config.toJson(),
         tunConfig.directDns.toWireJson(),
-        object : golib.FdProtector {
-            override fun protect(fd: Int): Boolean = protector.protect(fd)
-            override fun bindAndProtect(fd: Int): Boolean = protector.bindAndProtect(fd)
-        },
+        protector,
         sessionEventHandler(generation),
     )
 
-    private fun sessionEventHandler(generation: Long): EventHandler = object : EventHandler {
+    private suspend fun NativeSession.connectCancellable(): Unit = suspendCancellableCoroutine { continuation ->
+        continuation.invokeOnCancellation { cancel() }
+        ioDispatcher.dispatch(continuation.context) {
+            try {
+                connect()
+                continuation.resume(Unit)
+            } catch (e: Exception) {
+                continuation.resumeWithException(e)
+            }
+        }
+    }
+
+    private fun sessionEventHandler(generation: Long): NativeEventHandler = object : NativeEventHandler {
         override fun onConnected(udpEnabled: Boolean, attempt: Int) {
             synchronized(lifecycleLock) {
                 if (liveGeneration.get() != generation) return
@@ -192,11 +202,10 @@ class HysteriaClientImpl : HysteriaClient {
                     attempt,
                     connectionSequence.incrementAndGet(),
                 )
-                lastConnectInfo.set(info)
                 if (tunReady) {
                     if (sessionStartMillis == 0L) {
-                        sessionStartMillis = System.currentTimeMillis()
-                        sessionStartElapsedRealtime = SystemClock.elapsedRealtime()
+                        sessionStartMillis = bridge.currentTimeMillis()
+                        sessionStartElapsedRealtime = bridge.elapsedRealtime()
                     }
                     _state.value = ConnectionState.Connected(
                         info,
@@ -204,7 +213,7 @@ class HysteriaClientImpl : HysteriaClient {
                         sessionStartElapsedRealtime,
                     )
                 } else {
-                    pendingConnect.set(info)
+                    pendingConnect = info
                 }
             }
         }
@@ -212,14 +221,16 @@ class HysteriaClientImpl : HysteriaClient {
         override fun onReconnecting(attempt: Int, reason: String) {
             synchronized(lifecycleLock) {
                 if (liveGeneration.get() != generation) return
-                _state.value = ConnectionState.Reconnecting(attempt, reason)
+                pendingConnect = null
+                _state.value = ConnectionState.Reconnecting(attempt, sanitizeEndpointLabels(reason))
             }
         }
 
         override fun onDisconnected(reason: String) {
             synchronized(lifecycleLock) {
                 if (liveGeneration.get() != generation) return
-                _state.value = ConnectionState.Error(reason)
+                pendingConnect = null
+                _state.value = ConnectionState.Error(sanitizeEndpointLabels(reason))
             }
         }
     }
@@ -228,30 +239,40 @@ class HysteriaClientImpl : HysteriaClient {
         tunConfig: TunConfig,
         tun: HysteriaClient.TunFactory,
     ): Unit = sessionLock.withLock {
-        val s = session ?: throw IllegalStateException("no active session")
-        withContext(Dispatchers.IO) {
-            attachTun(s, tunConfig, tun, replaceExisting = true)
+        val (generation, s) = synchronized(lifecycleLock) {
+            liveGeneration.get() to (session ?: throw IllegalStateException("no active session"))
         }
+        withContext(ioDispatcher) {
+            attachTun(s, tunConfig, tun, generation = generation, replacing = true)
+        }
+        markTunReady(generation)
     }
 
     private fun attachTun(
-        session: Session,
+        session: NativeSession,
         tunConfig: TunConfig,
         factory: HysteriaClient.TunFactory,
-        replaceExisting: Boolean = false,
+        generation: Long,
+        replacing: Boolean,
     ) {
-        val pfd = factory.create(tunConfig)
+        val borrowed = bridge.openTun(tunConfig, factory)
         val fd = try {
-            pfd.detachFd()
+            if (replacing) {
+                markTunReplacing(generation)
+            } else {
+                ensureGenerationActive(generation, "client shut down during TUN setup")
+            }
+            borrowed.detachFd()
         } catch (t: Throwable) {
-            runCatching { pfd.close() }.onFailure { Log.w(TAG, "TUN descriptor cleanup failed", it) }
+            runCatching { borrowed.closeOriginal() }.onFailure { bridge.warn(TAG, "TUN descriptor cleanup failed", it) }
             throw t
         }
         try {
-            if (replaceExisting) {
+            if (replacing) {
                 runCatching { session.stopTUN() }.onFailure {
-                    Log.w(TAG, "Stopping previous TUN failed", it)
+                    bridge.warn(TAG, "Stopping previous TUN failed", it)
                 }
+                session.setDNSCacheEnabled(tunConfig.dnsCacheEnabled)
             }
             session.startTUN(
                 fd,
@@ -265,8 +286,29 @@ class HysteriaClientImpl : HysteriaClient {
         } finally {
             // Go duplicates this borrowed descriptor before giving it to
             // sing-tun. Kotlin remains the owner of the detached original.
-            runCatching { ParcelFileDescriptor.adoptFd(fd).close() }
-                .onFailure { Log.w(TAG, "Borrowed TUN descriptor cleanup failed", it) }
+            runCatching { borrowed.closeDetached(fd) }
+                .onFailure { bridge.warn(TAG, "Borrowed TUN descriptor cleanup failed", it) }
+        }
+    }
+
+    private fun ensureGenerationActive(generation: Long, message: String) {
+        synchronized(lifecycleLock) {
+            if (liveGeneration.get() != generation) {
+                throw CancellationException(message)
+            }
+        }
+    }
+
+    private fun markTunReplacing(generation: Long) {
+        synchronized(lifecycleLock) {
+            if (liveGeneration.get() != generation) {
+                throw CancellationException("client shut down during TUN replacement")
+            }
+            tunReady = false
+            (_state.value as? ConnectionState.Connected)?.let {
+                pendingConnect = it.info
+                _state.value = ConnectionState.Connecting
+            }
         }
     }
 
@@ -274,10 +316,12 @@ class HysteriaClientImpl : HysteriaClient {
         synchronized(lifecycleLock) {
             if (liveGeneration.get() != generation) return
             tunReady = true
-            pendingConnect.getAndSet(null)?.let {
+            val connected = pendingConnect
+            pendingConnect = null
+            connected?.let {
                 if (sessionStartMillis == 0L) {
-                    sessionStartMillis = System.currentTimeMillis()
-                    sessionStartElapsedRealtime = SystemClock.elapsedRealtime()
+                    sessionStartMillis = bridge.currentTimeMillis()
+                    sessionStartElapsedRealtime = bridge.elapsedRealtime()
                 }
                 _state.value = ConnectionState.Connected(
                     it,
@@ -288,73 +332,56 @@ class HysteriaClientImpl : HysteriaClient {
         }
     }
 
-    private suspend fun abortStart(generation: Long, cause: Exception) {
-        val superseded = liveGeneration.get() != generation
-        if (!superseded) {
-            withContext(NonCancellable + Dispatchers.IO) { closeSessionLocked() }
+    private suspend fun abortStart(generation: Long, cause: Throwable) {
+        val state = if (cause is CancellationException) {
+            ConnectionState.Disconnected(DisconnectReason.USER)
+        } else {
+            ConnectionState.Error(sanitizeEndpointLabels(cause.message ?: "Start failed"))
         }
-        if (cause is CancellationException || superseded) return
-        _state.value = ConnectionState.Error(cause.message ?: "Start failed")
+        val s = invalidateSession(state, generation) ?: return
+        withContext(ioDispatcher) { closeNativeSession(s) }
     }
 
     override suspend fun stop(reason: DisconnectReason) {
         sessionLock.withLock {
-            withContext(NonCancellable + Dispatchers.IO) { closeSessionLocked() }
-            tunReady = false
-            sessionStartMillis = 0L
-            sessionStartElapsedRealtime = 0L
-            pendingConnect.set(null)
-            lastConnectInfo.set(null)
-            _state.value = ConnectionState.Disconnected(reason)
-            LogSink.clearReplay()
+            closeSessionLocked(reason)
+            logSink.clearReplay()
         }
     }
 
-    override suspend fun closeSession() = sessionLock.withLock {
-        withContext(NonCancellable + Dispatchers.IO) { closeSessionLocked() }
-        tunReady = false
-        sessionStartMillis = 0L
-        sessionStartElapsedRealtime = 0L
-        pendingConnect.set(null)
-        lastConnectInfo.set(null)
-        _state.value = ConnectionState.Disconnected(DisconnectReason.USER)
+    override suspend fun closeSession(): Unit = sessionLock.withLock {
+        closeSessionLocked(DisconnectReason.USER)
     }
 
     override fun shutdown(reason: DisconnectReason) {
-        val s = invalidateSession()
-        tunReady = false
-        sessionStartMillis = 0L
-        sessionStartElapsedRealtime = 0L
-        pendingConnect.set(null)
-        lastConnectInfo.set(null)
-        _state.value = ConnectionState.Disconnected(reason)
+        val s = invalidateSession(ConnectionState.Disconnected(reason))
         if (s != null) {
-            // Go Session.Close() can block up to ~3s stopping TUN & sockets; never block Main in onDestroy().
+            s.cancel()
             cleanupScope.launch {
-                runCatching { s.close() }.onFailure { Log.w(TAG, "Session close on shutdown failed", it) }
+                closeNativeSession(s)
             }
         }
-        LogSink.clearReplay()
+        logSink.clearReplay()
     }
 
     override suspend fun resetConnections() {
         val s = session ?: return
-        withContext(Dispatchers.IO) { runCatching { s.resetConnections() } }
+        withContext(ioDispatcher) { runCatching { s.resetConnections() } }
     }
 
     override suspend fun resetConnectionsKeepingDnsCache() {
         val s = session ?: return
-        withContext(Dispatchers.IO) { runCatching { s.resetConnectionsKeepingDNSCache() } }
+        withContext(ioDispatcher) { runCatching { s.resetConnectionsKeepingDNSCache() } }
     }
 
     override suspend fun setDnsCacheEnabled(enabled: Boolean) {
         val s = session ?: return
-        withContext(Dispatchers.IO) { s.setDNSCacheEnabled(enabled) }
+        withContext(ioDispatcher) { s.setDNSCacheEnabled(enabled) }
     }
 
     override suspend fun checkConnection() {
         val s = session ?: return
-        withContext(Dispatchers.IO) { runCatching { s.checkConnection() } }
+        withContext(ioDispatcher) { runCatching { s.checkConnection() } }
     }
 
     override fun stats(): HysteriaClient.TrafficStats? {
@@ -364,19 +391,19 @@ class HysteriaClientImpl : HysteriaClient {
 
     override fun validateConfig(config: HysteriaConfig): Result<Unit> = runCatching {
         val json = config.toJson()
-        Golib.validateConfig(json)
+        bridge.validateConfig(json)
     }
 
     override suspend fun testUdp(): DiagnosticResult =
-        withContext(Dispatchers.IO) {
+        withContext(ioDispatcher) {
             val s = session ?: return@withContext DiagnosticResult.Error("client not connected")
-            s.testUDP().toDiagnosticResult()
+            s.testUDP()
         }
 
     override suspend fun testDnsOverTcp(): DiagnosticResult =
-        withContext(Dispatchers.IO) {
+        withContext(ioDispatcher) {
             val s = session ?: return@withContext DiagnosticResult.Error("client not connected")
-            s.testDNSOverTCP().toDiagnosticResult()
+            s.testDNSOverTCP()
         }
 
     override suspend fun measureLatency(
@@ -384,17 +411,14 @@ class HysteriaClientImpl : HysteriaClient {
         directDns: DirectDnsConfig,
         protector: HysteriaClient.SocketProtector,
         endpoint: String,
-    ): DiagnosticResult = withContext(Dispatchers.IO) {
+    ): DiagnosticResult = withContext(ioDispatcher) {
         val probe = synchronized(lifecycleLock) {
             session?.takeIf { sessionConfig == config && _state.value is ConnectionState.Connected }
                 ?.newLatencyProbe()
-        } ?: Golib.newProfileLatencyProbe(
+        } ?: bridge.newProfileLatencyProbe(
             config.toJson(),
             directDns.toWireJson(),
-            object : golib.FdProtector {
-                override fun protect(fd: Int): Boolean = protector.protect(fd)
-                override fun bindAndProtect(fd: Int): Boolean = protector.bindAndProtect(fd)
-            },
+            protector,
         )
         try {
             suspendCancellableCoroutine { continuation ->
@@ -402,9 +426,9 @@ class HysteriaClientImpl : HysteriaClient {
                 // Native Run returns on cancellation. When Fast Open is off,
                 // newLatencyProbe returns null and the fallback owns a separate
                 // session, which cancellation closes to unblock the TCP handshake.
-                Dispatchers.IO.dispatch(continuation.context) {
+                ioDispatcher.dispatch(continuation.context) {
                     try {
-                        val result = probe.run(endpoint, 12_000).toDiagnosticResult()
+                        val result = probe.run(endpoint, 12_000)
                         continuation.resume(result)
                     } catch (e: Exception) {
                         continuation.resumeWithException(e)
@@ -416,39 +440,45 @@ class HysteriaClientImpl : HysteriaClient {
         }
     }
 
-    override fun logs(minLevel: LogLevel): Flow<LogEntry> = LogSink.flow
+    override fun logs(minLevel: LogLevel): Flow<LogEntry> = logSink.flow
         .filter { it.level.ordinal >= minLevel.ordinal }
-        .onStart { LogSink.register(minLevel) }
-        .onCompletion { LogSink.unregister(minLevel) }
+        .onStart { logSink.register(minLevel) }
+        .onCompletion { logSink.unregister(minLevel) }
 
-    private fun invalidateSession(): Session? = synchronized(lifecycleLock) {
-        liveGeneration.incrementAndGet()
-        val current = session
-        session = null
-        sessionConfig = null
-        current
+    private fun invalidateSession(state: ConnectionState, generation: Long? = null): NativeSession? =
+        synchronized(lifecycleLock) {
+            if (generation != null && liveGeneration.get() != generation) return null
+            liveGeneration.incrementAndGet()
+            val current = session ?: openingSession
+            session = null
+            openingSession = null
+            sessionConfig = null
+            tunReady = false
+            sessionStartMillis = 0L
+            sessionStartElapsedRealtime = 0L
+            pendingConnect = null
+            _state.value = state
+            current
+        }
+
+    private suspend fun closeSessionLocked(reason: DisconnectReason) {
+        val s = invalidateSession(ConnectionState.Disconnected(reason)) ?: return
+        withContext(NonCancellable + ioDispatcher) { closeNativeSession(s) }
     }
 
-    private fun closeSessionLocked() {
-        val s = invalidateSession() ?: return
+    private fun closeNativeSession(s: NativeSession) {
         runCatching { s.close() }.onFailure {
-            Log.w(TAG, "Session close failed", it)
+            bridge.warn(TAG, "Session close failed", it)
         }
     }
 
     companion object {
         private const val TAG = "HysteriaClient"
+        private val DefaultLogSink = NativeLogSink(GolibNativeBridge)
     }
 }
 
-private fun TestResult.toDiagnosticResult(): DiagnosticResult =
-    if (ok) {
-        DiagnosticResult.Ok(bytes = bytes, rttMillis = elapsedMs, target = detail)
-    } else {
-        DiagnosticResult.Error(error)
-    }
-
-private object LogSink {
+internal class NativeLogSink(private val bridge: NativeHysteriaBridge) {
     val flow: MutableSharedFlow<LogEntry> = MutableSharedFlow(
         replay = 256,
         extraBufferCapacity = 256,
@@ -462,18 +492,18 @@ private object LogSink {
 
     fun attach() {
         if (!attached.compareAndSet(false, true)) return
-        Golib.setLogHandler(LogHandler { level, source, message ->
+        bridge.attachLogHandler { level, source, message ->
             flow.tryEmit(
                 LogEntry(
                     level = parseLevel(level),
                     source = source ?: "",
-                    message = message,
-                    timestampMillis = System.currentTimeMillis(),
+                    message = sanitizeEndpointLabels(message),
+                    timestampMillis = bridge.currentTimeMillis(),
                     seq = nextSeq.incrementAndGet(),
                 )
             )
-        })
-        Golib.setMinLogLevel(LogLevel.INFO.name)
+        }
+        bridge.setMinLogLevel(LogLevel.INFO.name)
     }
 
     @OptIn(ExperimentalCoroutinesApi::class)
@@ -498,7 +528,7 @@ private object LogSink {
 
     private fun applyNativeFloor() {
         val floor = subscriberFloors.keys.minByOrNull { it.ordinal } ?: LogLevel.INFO
-        Golib.setMinLogLevel(floor.name)
+        bridge.setMinLogLevel(floor.name)
     }
 
     private fun parseLevel(s: String): LogLevel = when (s) {
@@ -507,7 +537,7 @@ private object LogSink {
         "ERROR" -> LogLevel.ERROR
         "INFO" -> LogLevel.INFO
         else -> {
-            Log.w("HysteriaLog", "Unknown native log level '$s' — coercing to INFO")
+            bridge.warn("HysteriaLog", "Unknown native log level '$s' — coercing to INFO")
             LogLevel.INFO
         }
     }

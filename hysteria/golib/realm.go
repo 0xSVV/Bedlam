@@ -8,6 +8,7 @@ import (
 	"net"
 	"net/http"
 	"net/netip"
+	"net/url"
 	"strings"
 	"sync"
 	"syscall"
@@ -41,7 +42,7 @@ func isRealmAddr(server string) bool {
 func dialRealm(cfg *clientConfig, session *Session) (*client.Config, error) {
 	addr, err := realm.ParseAddr(cfg.Server)
 	if err != nil {
-		return nil, fmt.Errorf("invalid realm address: %w", err)
+		return nil, invalidRealmAddress(err)
 	}
 
 	coreConfig := &client.Config{Auth: cfg.Auth, FastOpen: cfg.FastOpen}
@@ -65,8 +66,7 @@ func dialRealm(cfg *clientConfig, session *Session) (*client.Config, error) {
 		}
 	}()
 
-	log(LogLevelInfo, srcTransport, "Realm: dialing rendezvous %s (realm=%s)",
-		addr.HostPort, addr.RealmID)
+	log(LogLevelInfo, srcTransport, "Realm: dialing rendezvous %s", addr.HostPort)
 
 	ctx := session.lifetimeContext()
 	stunServers := realmSTUNServers(cfg, addr)
@@ -94,7 +94,7 @@ func dialRealm(cfg *clientConfig, session *Session) (*client.Config, error) {
 		PunchMetadata: meta,
 	})
 	if err != nil {
-		return nil, fmt.Errorf("realm: connect: %w", err)
+		return nil, fmt.Errorf("realm: connect: %w", safeRendezvousError(err))
 	}
 
 	peerAddrs, err := parseAddrPorts(connectResp.Addresses)
@@ -127,6 +127,27 @@ func dialRealm(cfg *clientConfig, session *Session) (*client.Config, error) {
 
 	success = true
 	return coreConfig, nil
+}
+
+func invalidRealmAddress(err error) error {
+	if errors.Is(err, realm.ErrInvalidScheme) {
+		return errors.New("unsupported Realm scheme")
+	}
+	return errors.New("invalid Realm address (expected token, rendezvous host and realm ID)")
+}
+
+func safeRendezvousError(err error) error {
+	var status *realm.StatusError
+	if errors.As(err, &status) {
+		// The response text is supplied by the rendezvous server.
+		return &realm.StatusError{StatusCode: status.StatusCode}
+	}
+	var urlErr *url.Error
+	if errors.As(err, &urlErr) {
+		return urlErr.Err
+	}
+	// Response decoding errors can carry server-controlled text.
+	return errors.New("rendezvous request failed")
 }
 
 func realmSTUNServers(cfg *clientConfig, addr *realm.Addr) []string {

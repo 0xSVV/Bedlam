@@ -12,7 +12,7 @@ import (
 	"golang.org/x/net/dns/dnsmessage"
 )
 
-func TestDomainAddressRegistry_admissionIsBoundedAndGenerationScoped(t *testing.T) {
+func TestDomainAddressRegistry_boundsLeasesAndPrefersObservedRemoteAddresses(t *testing.T) {
 	now := time.Unix(100, 0)
 	r := newDomainAddressRegistry(1)
 	addr := netip.MustParseAddr("203.0.113.9")
@@ -25,16 +25,22 @@ func TestDomainAddressRegistry_admissionIsBoundedAndGenerationScoped(t *testing.
 	if r.admit("rule-b", []netip.Addr{netip.MustParseAddr("203.0.113.10")}, time.Minute, now) {
 		t.Fatal("registry exceeded its cap")
 	}
-	// Replaying the same cached response must not extend the original lease.
-	if !r.admit("rule-a", []netip.Addr{addr}, time.Hour, now.Add(20*time.Second)) {
-		t.Fatal("existing lease should remain admissible")
+	refreshed := now.Add(20 * time.Second)
+	if !r.admit("rule-a", []netip.Addr{addr}, time.Hour, refreshed) {
+		t.Fatal("fresh upstream answer should refresh the lease")
 	}
-	if r.hasRule("rule-a", addr, now.Add(31*time.Second)) {
-		t.Fatal("replay extended the lease")
+	if !r.hasRule("rule-a", addr, now.Add(31*time.Second)) {
+		t.Fatal("fresh answer did not extend the lease")
 	}
-	r.reset()
-	if r.hasRule("rule-a", addr, now.Add(time.Second)) {
-		t.Fatal("reset retained an old generation")
+	r.observeRemote([]netip.Addr{addr}, time.Minute, refreshed)
+	if r.hasAnyOwner(addr, refreshed) {
+		t.Fatal("a known shared address should prefer the tunnel")
+	}
+	if !r.hasAnyOwner(addr, refreshed.Add(time.Minute)) {
+		t.Fatal("remote observation did not expire")
+	}
+	if r.hasAnyOwner(addr, refreshed.Add(maximumDomainRouteLease)) {
+		t.Fatal("direct lease exceeded its lifetime limit")
 	}
 }
 
@@ -95,6 +101,59 @@ func TestDomainAnswerAddresses_zeroTTLInCNAMEChainIsPreserved(t *testing.T) {
 	}
 }
 
+func TestDirectDNSPreservesNXDOMAINWithoutLeases(t *testing.T) {
+	resolver := &stubResolver{name: "negative", reply: func(query []byte) ([]byte, error) {
+		answer := append([]byte(nil), query...)
+		answer[2], answer[3] = 0x81, 0x83
+		return answer, nil
+	}}
+	h := testHandler(t, resolver)
+	query := dnsQuery("example.test")
+	answer, err := h.resolveDNS(context.Background(), h.dns, query, "rule-a")
+	if err != nil || len(answer) < 4 || answer[3]&15 != 3 {
+		t.Fatalf("direct DNS reply = %x, error = %v, want NXDOMAIN", answer, err)
+	}
+	if h.domainIPs.count != 0 {
+		t.Fatal("negative response created a route lease")
+	}
+}
+
+func TestRetiringTUNDiscardsDelayedDirectAnswer(t *testing.T) {
+	entered, release := make(chan struct{}), make(chan struct{})
+	resolver := &stubResolver{name: "old", reply: func(query []byte) ([]byte, error) {
+		close(entered)
+		<-release
+		return echoAnswer([4]byte{203, 0, 113, 7})(query)
+	}}
+	old := testHandler(t, resolver)
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	old.dns.lifetime = ctx
+	query := dnsQuery("example.test")
+	done := make(chan error, 1)
+	go func() {
+		_, err := old.resolveDNS(ctx, old.dns, query, "old-rule")
+		done <- err
+	}()
+	select {
+	case <-entered:
+	case <-time.After(time.Second):
+		close(release)
+		t.Fatal("lookup did not reach the resolver")
+	}
+	cancel()
+	next := testHandler(t, resolver)
+	next.session = old.session
+	close(release)
+	if err := <-done; err == nil {
+		t.Fatal("retired lookup was published")
+	}
+	if next.domainIPs.hasAnyOwner(netip.MustParseAddr("203.0.113.7"), time.Now()) ||
+		next.directCache.tryCached(next.dns, query) != nil {
+		t.Fatal("replacement TUN retained a retired DNS answer or route")
+	}
+}
+
 func TestDNSPolicy_selectsSameDirectResolverForUDPAndTCPQueries(t *testing.T) {
 	policy, err := newDNSPolicy([]directDomainRule{{ID: "domain-1", Name: "example.com"}}, "enabled")
 	if err != nil {
@@ -121,7 +180,7 @@ func TestServeDNSPackets_directAnswerLeaseExistsBeforeResponseWrite(t *testing.T
 	h := testHandler(t, remoteResolver)
 	h.directDNS = &dnsUpstream{ident: "direct", resolvers: []dnsResolver{directResolver}}
 	h.dnsPolicy, _ = newDNSPolicy([]directDomainRule{{ID: "domain-1", Name: "example.com"}}, "enabled")
-	h.session.domainIPs = newDomainAddressRegistry(8)
+	h.domainIPs = newDomainAddressRegistry(8)
 	packets := newFakePacketConn()
 	dest := M.SocksaddrFrom(netip.MustParseAddr("172.19.0.2"), 53)
 	packets.in <- fakePacket{data: dnsQuery("example.com"), addr: dest}
@@ -131,7 +190,7 @@ func TestServeDNSPackets_directAnswerLeaseExistsBeforeResponseWrite(t *testing.T
 	select {
 	case answer := <-packets.out:
 		address := netip.MustParseAddr("203.0.113.7")
-		if !h.session.domainIPs.hasRule("domain-1", address, time.Now()) {
+		if !h.domainIPs.hasRule("domain-1", address, time.Now()) {
 			t.Fatal("DNS response escaped before its address lease was admitted")
 		}
 		if directResolver.calls.Load() != 1 || remoteResolver.calls.Load() != 0 {
@@ -154,7 +213,7 @@ func TestServeDNSStream_directAnswerLeaseExistsBeforeResponseWrite(t *testing.T)
 	h := testHandler(t, remoteResolver)
 	h.directDNS = &dnsUpstream{ident: "direct", resolvers: []dnsResolver{directResolver}}
 	h.dnsPolicy, _ = newDNSPolicy([]directDomainRule{{ID: "domain-1", Name: "example.com"}}, "enabled")
-	h.session.domainIPs = newDomainAddressRegistry(8)
+	h.domainIPs = newDomainAddressRegistry(8)
 	clientConn, serverConn := net.Pipe()
 	done := make(chan struct{})
 	go func() { _ = h.serveDNSStream(context.Background(), serverConn); close(done) }()
@@ -165,7 +224,7 @@ func TestServeDNSStream_directAnswerLeaseExistsBeforeResponseWrite(t *testing.T)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !h.session.domainIPs.hasRule("domain-1", netip.MustParseAddr("203.0.113.8"), time.Now()) {
+	if !h.domainIPs.hasRule("domain-1", netip.MustParseAddr("203.0.113.8"), time.Now()) {
 		t.Fatal("DNS response escaped before its address lease was admitted")
 	}
 	if directResolver.calls.Load() != 1 || remoteResolver.calls.Load() != 0 {

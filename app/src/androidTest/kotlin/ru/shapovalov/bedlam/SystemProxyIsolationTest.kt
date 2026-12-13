@@ -94,7 +94,9 @@ class SystemProxyIsolationTest {
 
                 for (host in listOf("203.0.113.7", "2001:db8::7")) {
                     val authority = if (':' in host) "[$host]" else host
-                    val direct = request(host, 80, "GET / HTTP/1.0\r\nHost: fixture\r\n\r\n")
+                    val direct = awaitFixtureTunnel {
+                        request(host, 80, "GET / HTTP/1.0\r\nHost: fixture\r\n\r\n", timeoutMillis = 600)
+                    }
                     assertTrue("Ordinary captured TCP failed in $mode to $host: $direct", direct.contains("bedlam-fixture-ok"))
                     val forwardedBefore = tcpCount("$authority:80")
                     val throughProxy = runCatching {
@@ -136,9 +138,9 @@ class SystemProxyIsolationTest {
         return org.json.JSONObject(response.substringAfter("\r\n\r\n")).optInt("tcp|$destination")
     }
 
-    private fun request(host: String, port: Int, message: String): String = Socket().use { socket ->
-        socket.connect(InetSocketAddress(host, port), 3_000)
-        socket.soTimeout = 3_000
+    private fun request(host: String, port: Int, message: String, timeoutMillis: Int = 3_000): String = Socket().use { socket ->
+        socket.connect(InetSocketAddress(host, port), timeoutMillis)
+        socket.soTimeout = timeoutMillis
         socket.getOutputStream().write(message.toByteArray())
         socket.getInputStream().bufferedReader().readText()
     }

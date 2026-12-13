@@ -7,7 +7,6 @@ import (
 	"io"
 	"net"
 	"net/netip"
-	"sync"
 	"time"
 
 	singtun "github.com/sagernet/sing-tun"
@@ -22,13 +21,29 @@ const (
 	udpSessionTimeout      = 300 * time.Second
 	udpIdleRefreshInterval = time.Second
 	udpSessionLimit        = 16384
+	tcpHalfCloseTimeout    = 30 * time.Second
 )
 
+type activeTUN struct {
+	iface       singtun.Tun
+	stack       singtun.Stack
+	cancel      context.CancelFunc
+	dns         *dnsUpstream
+	directDNS   *dnsUpstream
+	directCache *dnsCache
+}
+
 func (s *Session) StartTUN(fd int32, mtu int32, inet4Prefix, inet6Prefix string, ipv6Mode string, dnsJSON string, directDNSJSON string) error {
+	if s.closed.Load() {
+		return fmt.Errorf("session is closing")
+	}
 	s.tunMu.Lock()
 	defer s.tunMu.Unlock()
 
-	if s.tunIface != nil {
+	if s.closed.Load() || s.lifetimeContext().Err() != nil {
+		return fmt.Errorf("session is closing")
+	}
+	if s.tun != nil {
 		return fmt.Errorf("TUN already running")
 	}
 
@@ -59,9 +74,6 @@ func (s *Session) StartTUN(fd int32, mtu int32, inet4Prefix, inet6Prefix string,
 		upstream.close()
 		return fmt.Errorf("direct DNS config: %w", err)
 	}
-	s.directDNSMu.Lock()
-	s.directDNS = directCfg
-	s.directDNSMu.Unlock()
 	directUpstream, err := newDirectDNSUpstream(s, directCfg)
 	if err != nil {
 		upstream.close()
@@ -91,7 +103,7 @@ func (s *Session) StartTUN(fd int32, mtu int32, inet4Prefix, inet6Prefix string,
 		return fmt.Errorf("create TUN: %w", err)
 	}
 
-	ctx, cancel := context.WithCancel(context.Background())
+	ctx, cancel := context.WithCancel(s.lifetimeContext())
 
 	policy, err := newDNSPolicy(directCfg.Domains, ipv6Mode)
 	if err != nil {
@@ -101,8 +113,15 @@ func (s *Session) StartTUN(fd int32, mtu int32, inet4Prefix, inet6Prefix string,
 		directUpstream.close()
 		return fmt.Errorf("Direct DNS policy: %w", err)
 	}
-	s.domainIPs.reset()
-	handler := &tunHandler{session: s, client: c, ipv6Enabled: ipv6Mode != "disabled", ipv6Mode: ipv6Mode, dns: upstream, directDNS: directUpstream, dnsPolicy: policy}
+	directCache := newDNSCache()
+	directCache.setEnabled(s.dnsCache.isEnabled())
+	upstream.lifetime = ctx
+	directUpstream.lifetime = ctx
+	handler := &tunHandler{
+		session: s, client: c, ipv6Enabled: ipv6Mode != "disabled",
+		ipv6Mode: ipv6Mode, dns: upstream, directDNS: directUpstream,
+		dnsPolicy: policy, domainIPs: newDomainAddressRegistry(4096), directCache: directCache,
+	}
 	stackTun, activateEndpoint := deferTunRead(tunIface)
 	stack, err := singtun.NewGVisor(tunStackOptions(ctx, stackTun, tunOpts, handler))
 	if err != nil {
@@ -115,6 +134,7 @@ func (s *Session) StartTUN(fd int32, mtu int32, inet4Prefix, inet6Prefix string,
 
 	if err := tunIface.Start(); err != nil {
 		cancel()
+		_ = stack.Close()
 		tunIface.Close()
 		upstream.close()
 		directUpstream.close()
@@ -129,13 +149,20 @@ func (s *Session) StartTUN(fd int32, mtu int32, inet4Prefix, inet6Prefix string,
 		directUpstream.close()
 		return fmt.Errorf("start TUN stack: %w", err)
 	}
+	if s.closed.Load() || ctx.Err() != nil {
+		cancel()
+		_ = stack.Close()
+		_ = tunIface.Close()
+		upstream.close()
+		directUpstream.close()
+		return fmt.Errorf("session is closing")
+	}
 
+	s.directDNSMu.Lock()
+	s.directDNS = directCfg
+	s.directDNSMu.Unlock()
+	s.tun = &activeTUN{tunIface, stack, cancel, upstream, directUpstream, directCache}
 	activateEndpoint()
-	s.tunIface = tunIface
-	s.tunStack = stack
-	s.tunCancel = cancel
-	s.tunDNS = upstream
-	s.tunDirectDNS = directUpstream
 
 	log(LogLevelInfo, srcTun, "TUN started (fd=%d, mtu=%d, stack=gvisor, ipv6=%v, direct-dns=%s, remote-dns=%s)",
 		fd, mtu, ipv6Mode, directUpstream.summary(), upstream.summary())
@@ -195,32 +222,22 @@ func (h *tunHandler) countDNS(tx, rx int) {
 
 func (s *Session) StopTUN() error {
 	s.tunMu.Lock()
-	iface := s.tunIface
-	stack := s.tunStack
-	cancel := s.tunCancel
-	dns := s.tunDNS
-	directDNS := s.tunDirectDNS
-	s.tunIface = nil
-	s.tunStack = nil
-	s.tunCancel = nil
-	s.tunDNS = nil
-	s.tunDirectDNS = nil
-	s.tunMu.Unlock()
-
-	if iface == nil {
+	defer s.tunMu.Unlock()
+	tun := s.tun
+	if tun == nil {
 		return nil
 	}
-
-	if cancel != nil {
-		cancel()
+	s.tun = nil
+	if tun.cancel != nil {
+		tun.cancel()
 	}
 
 	done := make(chan error, 1)
 	go func() {
-		if stack != nil {
-			_ = stack.Close()
+		if tun.stack != nil {
+			_ = tun.stack.Close()
 		}
-		done <- iface.Close()
+		done <- tun.iface.Close()
 	}()
 	var err error
 	select {
@@ -229,11 +246,11 @@ func (s *Session) StopTUN() error {
 		err = fmt.Errorf("TUN close timed out")
 		log(LogLevelWarn, srcTun, "TUN close timed out; continuing")
 	}
-	if dns != nil {
-		dns.close()
+	if tun.dns != nil {
+		tun.dns.close()
 	}
-	if directDNS != nil {
-		directDNS.close()
+	if tun.directDNS != nil {
+		tun.directDNS.close()
 	}
 
 	log(LogLevelInfo, srcTun, "TUN stopped")
@@ -281,7 +298,7 @@ func (h *tunHandler) newConnection(ctx context.Context, conn net.Conn, source M.
 
 	var remote net.Conn
 	var err error
-	directFlow := h.session.domainIPs.hasAnyOwner(destination.Addr, time.Now())
+	directFlow := h.domainIPs.hasAnyOwner(destination.Addr, time.Now())
 	if directFlow {
 		dialer := (&directUDPResolver{session: h.session}).dialer()
 		remote, err = dialer.DialContext(ctx, "tcp", target)
@@ -299,28 +316,42 @@ func (h *tunHandler) newConnection(ctx context.Context, conn net.Conn, source M.
 	}
 	defer remote.Close()
 
-	var wg sync.WaitGroup
-	wg.Add(2)
-	go func() {
-		defer wg.Done()
-		if directFlow {
-			_, _ = io.Copy(remote, conn)
-		} else {
-			_, _ = io.Copy(&countingWriter{w: remote, add: h.session.addTx}, conn)
-		}
-		_ = remote.Close()
-	}()
-	go func() {
-		defer wg.Done()
-		if directFlow {
-			_, _ = io.Copy(conn, remote)
-		} else {
-			_, _ = io.Copy(&countingWriter{w: conn, add: h.session.addRx}, remote)
-		}
-		_ = conn.Close()
-	}()
-	wg.Wait()
+	var toRemote, toApp io.Writer = remote, conn
+	if !directFlow {
+		toRemote = &countingWriter{w: remote, add: h.session.addTx}
+		toApp = &countingWriter{w: conn, add: h.session.addRx}
+	}
+	relayTCP(ctx, conn, remote, toApp, toRemote)
 	return nil
+}
+
+func relayTCP(ctx context.Context, app, remote net.Conn, toApp, toRemote io.Writer) {
+	closeBoth := func() {
+		_ = app.Close()
+		_ = remote.Close()
+	}
+	stop := context.AfterFunc(ctx, closeBoth)
+	defer stop()
+	done := make(chan bool, 2)
+	copyHalf := func(dst net.Conn, writer io.Writer, src net.Conn) {
+		_, err := io.Copy(writer, src)
+		half, ok := dst.(interface{ CloseWrite() error })
+		done <- err == nil && ok && half.CloseWrite() == nil
+	}
+	go copyHalf(remote, toRemote, app)
+	go copyHalf(app, toApp, remote)
+	if <-done {
+		timer := time.NewTimer(tcpHalfCloseTimeout)
+		defer timer.Stop()
+		select {
+		case <-done:
+			return
+		case <-timer.C:
+		case <-ctx.Done():
+		}
+	}
+	closeBoth()
+	<-done
 }
 
 type countingWriter struct {
@@ -359,7 +390,10 @@ func (h *tunHandler) newPacketConnection(ctx context.Context, conn N.PacketConn,
 		return h.serveDNSPackets(ctx, conn, dest)
 	}
 
-	if h.session.domainIPs.hasAnyOwner(destination.Addr, time.Now()) {
+	if h.isResolverAddr(destination) {
+		return fmt.Errorf("local resolver refuses %s", destination)
+	}
+	if h.domainIPs.hasAnyOwner(destination.Addr, time.Now()) {
 		return h.handleDirectUDPRelay(ctx, conn, destination)
 	}
 	return h.handleUDPRelay(ctx, conn, destination)
@@ -390,13 +424,18 @@ func (h *tunHandler) cachedDNSResponse(upstream *dnsUpstream, query []byte, rule
 	if upstream == nil {
 		return nil
 	}
-	resp := h.session.dnsCache.tryCached(upstream, query)
-	if resp == nil || ruleID == "" {
+	if ruleID == "" {
+		resp := h.session.dnsCache.tryCached(upstream, query)
+		h.observeRemoteAnswer(query, resp)
 		return resp
 	}
+	resp := h.directCache.tryCached(upstream, query)
+	if resp == nil {
+		return nil
+	}
 	addresses, _, err := domainAnswerAddresses(query, resp)
-	if err != nil || !h.session.domainIPs.hasFresh(ruleID, addresses, time.Now()) {
-		h.session.dnsCache.drop(upstream, query)
+	if err != nil || !h.domainIPs.hasFresh(ruleID, addresses, time.Now()) {
+		h.directCache.drop(upstream, query)
 		return nil
 	}
 	return resp
@@ -406,22 +445,35 @@ func (h *tunHandler) resolveDNS(ctx context.Context, upstream *dnsUpstream, quer
 	if upstream == nil {
 		return nil, fmt.Errorf("Direct DNS is unavailable")
 	}
-	countTraffic := h.countDNS
-	if ruleID != "" {
-		countTraffic = func(int, int) {}
-	}
-	resp, err := h.session.dnsCache.resolve(ctx, upstream, query, countTraffic)
-	if err != nil || ruleID == "" {
+	if ruleID == "" {
+		resp, err := h.session.dnsCache.resolve(ctx, upstream, query, h.countDNS)
+		if err == nil {
+			h.observeRemoteAnswer(query, resp)
+		}
 		return resp, err
 	}
-	addresses, ttl, err := domainAnswerAddresses(query, resp)
-	if err != nil {
-		return nil, err
+	return h.directCache.resolveWithAdmission(ctx, upstream, query, nil, func(resp []byte) error {
+		if upstream.lifetime != nil && upstream.lifetime.Err() != nil {
+			return upstream.lifetime.Err()
+		}
+		addresses, ttl, err := domainAnswerAddresses(query, resp)
+		if err != nil {
+			return err
+		}
+		if !h.domainIPs.admit(ruleID, addresses, ttl, time.Now()) {
+			return fmt.Errorf("Direct DNS answer could not be admitted to the route lease registry")
+		}
+		return nil
+	})
+}
+
+func (h *tunHandler) observeRemoteAnswer(query, resp []byte) {
+	if resp == nil || h.dnsPolicy == nil || (len(h.dnsPolicy.directDomains) == 0 && h.ipv6Mode != "bypass_only") {
+		return
 	}
-	if !h.session.domainIPs.admit(ruleID, addresses, ttl, time.Now()) {
-		return nil, fmt.Errorf("Direct DNS answer could not be admitted to the route lease registry")
+	if addresses, ttl, err := domainAnswerAddresses(query, resp); err == nil {
+		h.domainIPs.observeRemote(addresses, ttl, time.Now())
 	}
-	return resp, nil
 }
 
 func (h *tunHandler) serveDNSPackets(ctx context.Context, conn N.PacketConn, defaultDest string) error {
@@ -449,7 +501,7 @@ func (h *tunHandler) serveDNSPackets(ctx context.Context, conn N.PacketConn, def
 			continue
 		}
 
-		log(LogLevelDebug, srcDNS, "DNS query for %s via %s (%d bytes)", dnsAddr, resolver.id(), len(query))
+		log(LogLevelDebug, srcDNS, "DNS query for %s via %s (%d bytes)", dnsAddr, resolver.summary(), len(query))
 
 		src := srcAddrForDNS(dnsAddr)
 
@@ -461,14 +513,14 @@ func (h *tunHandler) serveDNSPackets(ctx context.Context, conn N.PacketConn, def
 		}
 
 		if resp := h.cachedDNSResponse(resolver, query, ruleID); resp != nil {
-			log(LogLevelDebug, srcDNS, "DNS response: %d bytes from %s (cached)", len(resp), resolver.id())
+			log(LogLevelDebug, srcDNS, "DNS response: %d bytes from %s (cached)", len(resp), resolver.summary())
 			if werr := conn.WritePacket(buf.As(resp), src); werr != nil {
 				log(LogLevelDebug, srcDNS, "DNS write to local error: %s", werr)
 			}
 			continue
 		}
 		if _, _, ok := parseDNSQuery(query); !ok {
-			logDNSError(resolver.id(), query, errDNSQueryInvalid)
+			logDNSError(resolver.id(), resolver.summary(), query, errDNSQueryInvalid)
 			if sf := buildServFail(query); sf != nil {
 				if werr := conn.WritePacket(buf.As(sf), src); werr != nil {
 					log(LogLevelDebug, srcDNS, "DNS servfail write error: %s", werr)
@@ -483,7 +535,7 @@ func (h *tunHandler) serveDNSPackets(ctx context.Context, conn N.PacketConn, def
 			resp, err := h.resolveDNS(qctx, resolver, query, ruleID)
 
 			if err != nil {
-				logDNSError(resolver.id(), query, err)
+				logDNSError(resolver.id(), resolver.summary(), query, err)
 				if sf := buildServFail(query); sf != nil {
 					if werr := conn.WritePacket(buf.As(sf), src); werr != nil {
 						log(LogLevelDebug, srcDNS, "DNS servfail write error: %s", werr)
@@ -491,7 +543,7 @@ func (h *tunHandler) serveDNSPackets(ctx context.Context, conn N.PacketConn, def
 				}
 				return
 			}
-			log(LogLevelDebug, srcDNS, "DNS response: %d bytes from %s", len(resp), resolver.id())
+			log(LogLevelDebug, srcDNS, "DNS response: %d bytes from %s", len(resp), resolver.summary())
 			if werr := conn.WritePacket(buf.As(resp), src); werr != nil {
 				log(LogLevelDebug, srcDNS, "DNS write to local error: %s", werr)
 			}
@@ -525,7 +577,7 @@ func (h *tunHandler) serveDNSStream(ctx context.Context, conn net.Conn) error {
 			if cached := h.cachedDNSResponse(resolver, query, ruleID); cached != nil {
 				resp = cached
 			} else if _, _, ok := parseDNSQuery(query); !ok {
-				logDNSError(resolver.id(), query, errDNSQueryInvalid)
+				logDNSError(resolver.id(), resolver.summary(), query, errDNSQueryInvalid)
 				resp = buildServFail(query)
 			} else {
 				qctx, cancel := context.WithTimeout(ctx, dnsQueryTimeout)
@@ -552,7 +604,7 @@ func (h *tunHandler) serveDNSStream(ctx context.Context, conn net.Conn) error {
 					}
 				}
 				if err != nil {
-					logDNSError(resolver.id(), query, err)
+					logDNSError(resolver.id(), resolver.summary(), query, err)
 					resp = buildServFail(query)
 				}
 			}
@@ -567,7 +619,7 @@ func (h *tunHandler) serveDNSStream(ctx context.Context, conn net.Conn) error {
 	}
 }
 
-func logDNSError(upstreamID string, query []byte, err error) {
+func logDNSError(upstreamID, label string, query []byte, err error) {
 	if errors.Is(err, errDNSQueryInvalid) {
 		if dnsErrLimiter.allow("invalid|" + upstreamID) {
 			log(LogLevelInfo, srcDNS, "Refused a packet on port 53 that is not a single DNS query (%d bytes)", len(query))
@@ -575,7 +627,7 @@ func logDNSError(upstreamID string, query []byte, err error) {
 		return
 	}
 	if dnsErrLimiter.allow(upstreamID) {
-		log(LogLevelWarn, srcDNS, "DNS error: %s: %s", upstreamID, err)
+		log(LogLevelWarn, srcDNS, "DNS error: %s: %s", label, err)
 	}
 }
 

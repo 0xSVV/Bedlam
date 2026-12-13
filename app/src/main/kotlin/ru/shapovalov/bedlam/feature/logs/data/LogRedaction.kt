@@ -11,6 +11,7 @@ import ru.shapovalov.bedlam.core.util.isRealmAddress
 import ru.shapovalov.bedlam.core.util.parseHost
 import ru.shapovalov.hysteria.api.DnsTransport
 import ru.shapovalov.hysteria.api.TunConfig
+import ru.shapovalov.hysteria.api.serverDisplayAddress
 import java.net.URI
 
 data class RedactionRules(
@@ -38,7 +39,8 @@ fun redactionRules(
         hostNames = profiles.flatMap { profile ->
             listOfNotNull(serverHostName(profile.config.server.address), dnsHostName(profile.config.tls.tlsSni))
         }.toSet() + dnsServers.mapNotNull(::dnsServerHostName),
-        dnsServers = dnsServers,
+        dnsServers = (dnsServers + dnsServers.filter { it.startsWith("https://", ignoreCase = true) }
+            .map(::serverDisplayAddress).filter { it.startsWith("https://", ignoreCase = true) }).distinct(),
     )
 }
 
@@ -75,7 +77,7 @@ private fun redactDnsServers(text: String, servers: List<String>): String {
     val pattern = Regex(
         "(?<![A-Za-z0-9.-])(?:" +
                 servers.sortedByDescending { it.length }.joinToString("|") { Regex.escape(it) } +
-                ")(?![A-Za-z0-9])",
+                ")(?![A-Za-z0-9/?#])",
         RegexOption.IGNORE_CASE,
     )
     return pattern.replace(text) { match ->

@@ -1,7 +1,9 @@
 package golib
 
 import (
+	"context"
 	"crypto/tls"
+	"crypto/x509"
 	"errors"
 	"fmt"
 	"net"
@@ -14,6 +16,8 @@ import (
 
 	"github.com/apernet/hysteria/core/v2/client"
 	coreErrs "github.com/apernet/hysteria/core/v2/errors"
+	"github.com/apernet/hysteria/extras/v2/realm"
+	"github.com/apernet/quic-go"
 )
 
 const (
@@ -63,6 +67,7 @@ type reconnectClient struct {
 	stopWatchdog chan struct{}
 	watchdogDone chan struct{}
 	pokeCh       chan struct{}
+	resetCh      chan struct{}
 
 	backoffMu  sync.Mutex
 	nextDialAt time.Time
@@ -137,10 +142,11 @@ func newReconnectClient(
 		stopWatchdog:  make(chan struct{}),
 		watchdogDone:  make(chan struct{}),
 		pokeCh:        make(chan struct{}, 1),
+		resetCh:       make(chan struct{}, 1),
 	}
 	rc.awaitingFirstUse.Store(lazy)
 	if err := rc.dial(false); err != nil && !errors.Is(err, errAwaitingFirstUse) {
-		if rc.isTerminal(err) {
+		if rc.isTerminal(err) || errors.Is(err, context.Canceled) {
 			close(rc.watchdogDone)
 			return nil, err
 		}
@@ -237,15 +243,30 @@ func (rc *reconnectClient) reset() {
 	rc.markDead(errConnectionsReset, srcReset)
 	rc.resetBackoff()
 	if err := rc.dial(true); err != nil {
+		if rc.isTerminal(err) {
+			rc.failTerminal(err)
+			return
+		}
 		log(LogLevelDebug, srcReset, "Re-dial after reset failed: %s", err)
 	}
 }
 
+func (rc *reconnectClient) requestReset() {
+	select {
+	case rc.resetCh <- struct{}{}:
+	default:
+	}
+}
+
 func (rc *reconnectClient) failTerminal(err error) {
-	if !rc.fatal.CompareAndSwap(false, true) {
+	rc.mu.Lock()
+	if rc.closed || rc.inner != nil || !rc.fatal.CompareAndSwap(false, true) {
+		rc.mu.Unlock()
 		return
 	}
-	gen := rc.nextGen()
+	rc.generation++
+	gen := rc.generation
+	rc.mu.Unlock()
 	rc.emit(gen, func() {
 		rc.handler.OnDisconnected(err.Error())
 	})
@@ -346,12 +367,12 @@ func (rc *reconnectClient) Close() error {
 	rc.mu.Unlock()
 
 	close(rc.stopWatchdog)
-	<-rc.watchdogDone
-
+	var err error
 	if inner != nil {
-		return inner.Close()
+		err = inner.Close()
 	}
-	return nil
+	<-rc.watchdogDone
+	return err
 }
 
 func (rc *reconnectClient) watchdog() {
@@ -364,6 +385,8 @@ func (rc *reconnectClient) watchdog() {
 			return
 		case <-rc.pokeCh:
 			rc.checkNow()
+		case <-rc.resetCh:
+			rc.reset()
 		case <-ticker.C:
 			rc.tick()
 		}
@@ -393,9 +416,6 @@ func (rc *reconnectClient) checkNow() {
 		return
 	}
 	_, err := dnsOverTCP(c, probeDNSServer, buildDNSQuery())
-	if isProbeTimeout(err) {
-		_, err = dnsOverTCP(c, probeDNSServer, buildDNSQuery())
-	}
 	if !probeIndicatesDead(err) {
 		return
 	}
@@ -405,17 +425,6 @@ func (rc *reconnectClient) checkNow() {
 	if _, err := rc.currentClient(srcWatchdog); err != nil {
 		log(LogLevelDebug, srcWatchdog, "Re-dial after probe failure failed: %s", err)
 	}
-}
-
-func isProbeTimeout(err error) bool {
-	if err == nil {
-		return false
-	}
-	if errors.Is(err, errDNSTimeout) {
-		return true
-	}
-	var ne net.Error
-	return errors.As(err, &ne) && ne.Timeout()
 }
 
 func (rc *reconnectClient) tick() {
@@ -501,14 +510,14 @@ func isTunnelDead(err error) bool {
 }
 
 func probeIndicatesDead(err error) bool {
-	if err == nil {
-		return false
-	}
-	if errors.Is(err, errDNSMalformed) {
-		return false
-	}
-	var dialErr coreErrs.DialError
-	return !errors.As(err, &dialErr)
+	// The resolver can be slow, filtered, or unreachable on a healthy
+	// relay. Only transport failure justifies dropping other active streams.
+	var idle *quic.IdleTimeoutError
+	var transport *quic.TransportError
+	var application *quic.ApplicationError
+	var reset *quic.StatelessResetError
+	return isTunnelDead(err) || errors.As(err, &idle) || errors.As(err, &transport) ||
+		errors.As(err, &application) || errors.As(err, &reset)
 }
 
 func (rc *reconnectClient) isTerminal(err error) bool {
@@ -522,6 +531,29 @@ func (rc *reconnectClient) isTerminal(err error) bool {
 	var cfgErr coreErrs.ConfigError
 	if errors.As(err, &cfgErr) {
 		return true
+	}
+	var realmStatus *realm.StatusError
+	if errors.As(err, &realmStatus) && (realmStatus.StatusCode == 401 || realmStatus.StatusCode == 403) {
+		return true
+	}
+	if errors.Is(err, errCertificatePinMismatch) {
+		return true
+	}
+	var hostnameErr x509.HostnameError
+	var authorityErr x509.UnknownAuthorityError
+	var invalidCert x509.CertificateInvalidError
+	if errors.As(err, &hostnameErr) || errors.As(err, &authorityErr) || errors.As(err, &invalidCert) {
+		return true
+	}
+	var quicErr *quic.TransportError
+	if errors.As(err, &quicErr) && !quicErr.Remote && quicErr.ErrorCode == quic.InternalError {
+		// In the Chrome/uTLS path quic-go can flatten a local certificate
+		// rejection into the transport error message without the TLS cause.
+		message := strings.TrimPrefix(quicErr.ErrorMessage, "tls: ")
+		if strings.HasPrefix(message, "failed to verify certificate:") ||
+			message == errCertificatePinMismatch.Error() {
+			return true
+		}
 	}
 	var echErr *tls.ECHRejectionError
 	if errors.As(err, &echErr) {

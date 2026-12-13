@@ -49,6 +49,7 @@ type udpResolver struct {
 
 	mu       sync.Mutex
 	session  *udpSession
+	opening  *udpSessionOpen
 	inflight map[uint16]*udpWaiter
 	closed   bool
 	tcpOnly  bool
@@ -56,6 +57,12 @@ type udpResolver struct {
 	lastSeq  uint64
 
 	sendMu sync.Mutex
+}
+
+type udpSessionOpen struct {
+	done    chan struct{}
+	session *udpSession
+	err     error
 }
 
 func newUDPResolver(c client.Client, server string) *udpResolver {
@@ -150,7 +157,7 @@ func (r *udpResolver) exchange(ctx context.Context, query []byte) ([]byte, error
 }
 
 func (r *udpResolver) exchangeOnce(ctx context.Context, query []byte) ([]byte, bool, error) {
-	s, err := r.ensureSession()
+	s, err := r.ensureSession(ctx)
 	if err != nil {
 		return nil, false, err
 	}
@@ -203,23 +210,60 @@ func (r *udpResolver) exchangeOnce(ctx context.Context, query []byte) ([]byte, b
 	}
 }
 
-func (r *udpResolver) ensureSession() (*udpSession, error) {
+func (r *udpResolver) ensureSession(ctx context.Context) (*udpSession, error) {
 	r.mu.Lock()
-	defer r.mu.Unlock()
 	if r.closed {
+		r.mu.Unlock()
 		return nil, net.ErrClosed
 	}
 	if r.session != nil {
-		return r.session, nil
+		session := r.session
+		r.mu.Unlock()
+		return session, nil
 	}
-	conn, err := r.client.UDP()
-	if err != nil {
-		return nil, err
+	open := r.opening
+	if open == nil {
+		open = &udpSessionOpen{done: make(chan struct{})}
+		r.opening = open
+		go r.openSession(ctx, open)
 	}
-	s := &udpSession{conn: conn, dead: make(chan struct{})}
-	r.session = s
-	go r.recvLoop(s)
-	return s, nil
+	r.mu.Unlock()
+	select {
+	case <-open.done:
+		return open.session, open.err
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	}
+}
+
+func (r *udpResolver) openSession(ctx context.Context, open *udpSessionOpen) {
+	var conn client.HyUDPConn
+	var err error
+	select {
+	case tunnelDNSDials <- struct{}{}:
+		if err = ctx.Err(); err == nil {
+			conn, err = r.client.UDP()
+		}
+		<-tunnelDNSDials
+	case <-ctx.Done():
+		err = ctx.Err()
+	}
+	r.mu.Lock()
+	r.opening = nil
+	if r.closed {
+		err = net.ErrClosed
+	}
+	if err == nil {
+		open.session = &udpSession{conn: conn, dead: make(chan struct{})}
+		r.session = open.session
+		go r.recvLoop(open.session)
+	}
+	open.err = err
+	close(open.done)
+	r.mu.Unlock()
+	if err != nil && conn != nil {
+		_ = conn.Close()
+	}
 }
 
 // recvLoop delivers replies while holding r.mu. The send is non-blocking and

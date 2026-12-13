@@ -1,7 +1,6 @@
 package golib
 
 import (
-	"encoding/binary"
 	"fmt"
 	"net/netip"
 	"sync"
@@ -10,61 +9,63 @@ import (
 	"golang.org/x/net/dns/dnsmessage"
 )
 
-const minimumDomainRouteLease = 30 * time.Second
-
-type domainLeaseKey struct {
-	address    netip.Addr
-	ruleID     string
-	generation uint64
-}
+const (
+	minimumDomainRouteLease = 30 * time.Second
+	maximumDomainRouteLease = 5 * time.Minute
+)
 
 type domainAddressRegistry struct {
-	mu         sync.Mutex
-	limit      int
-	generation uint64
-	entries    map[domainLeaseKey]time.Time
+	mu     sync.Mutex
+	limit  int
+	count  int
+	direct map[netip.Addr]map[string]time.Time
+	remote map[netip.Addr]time.Time
 }
 
 func newDomainAddressRegistry(limit int) *domainAddressRegistry {
-	return &domainAddressRegistry{limit: limit, entries: make(map[domainLeaseKey]time.Time)}
+	return &domainAddressRegistry{
+		limit: limit, direct: make(map[netip.Addr]map[string]time.Time),
+		remote: make(map[netip.Addr]time.Time),
+	}
 }
 
 func (r *domainAddressRegistry) admit(ruleID string, addresses []netip.Addr, ttl time.Duration, now time.Time) bool {
 	if ruleID == "" || len(addresses) == 0 {
 		return len(addresses) == 0
 	}
-	if ttl < minimumDomainRouteLease {
-		ttl = minimumDomainRouteLease
-	}
-	expires := now.Add(ttl)
+	expires := now.Add(min(max(ttl, minimumDomainRouteLease), maximumDomainRouteLease))
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	for key, until := range r.entries {
-		if !now.Before(until) {
-			delete(r.entries, key)
-		}
-	}
-	newKeys := make(map[domainLeaseKey]struct{}, len(addresses))
+	unique := make(map[netip.Addr]struct{}, len(addresses))
 	for _, address := range addresses {
+		address = address.Unmap()
 		if !address.IsValid() || address.IsUnspecified() || address.IsMulticast() || address.IsLoopback() || address.IsLinkLocalUnicast() {
 			return false
 		}
-		newKeys[domainLeaseKey{address: address.Unmap(), ruleID: ruleID, generation: r.generation}] = struct{}{}
+		unique[address] = struct{}{}
+		r.pruneAddress(address, now)
 	}
 	additional := 0
-	for key := range newKeys {
-		if _, exists := r.entries[key]; !exists {
+	for address := range unique {
+		if _, exists := r.direct[address][ruleID]; !exists {
 			additional++
 		}
 	}
-	if len(r.entries)+additional > r.limit {
-		return false
-	}
-	for key := range newKeys {
-		if _, exists := r.entries[key]; !exists {
-			r.entries[key] = expires
+	if r.count+additional > r.limit {
+		for address := range r.direct {
+			r.pruneAddress(address, now)
 		}
 	}
+	if r.count+additional > r.limit {
+		return false
+	}
+	for address := range unique {
+		if r.direct[address] == nil {
+			r.direct[address] = make(map[string]time.Time)
+		}
+		r.direct[address][ruleID] = expires
+	}
+	r.count += additional
 	return true
 }
 
@@ -75,52 +76,73 @@ func (r *domainAddressRegistry) hasAnyOwner(address netip.Addr, now time.Time) b
 	address = address.Unmap()
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	for key, until := range r.entries {
-		if key.generation != r.generation || !now.Before(until) {
-			delete(r.entries, key)
-			continue
-		}
-		if key.address == address {
-			return true
-		}
+	if now.Before(r.remote[address]) {
+		return false
 	}
-	return false
+	delete(r.remote, address)
+	r.pruneAddress(address, now)
+	return len(r.direct[address]) != 0
 }
 
 func (r *domainAddressRegistry) hasRule(ruleID string, address netip.Addr, now time.Time) bool {
 	address = address.Unmap()
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	key := domainLeaseKey{address: address, ruleID: ruleID, generation: r.generation}
-	until, ok := r.entries[key]
-	if ok && !now.Before(until) {
-		delete(r.entries, key)
-		ok = false
-	}
-	return ok
+	return now.Before(r.direct[address][ruleID])
 }
 
-// reset creates a new policy/network generation and retires every old lease.
-func (r *domainAddressRegistry) reset() {
+func (r *domainAddressRegistry) pruneAddress(address netip.Addr, now time.Time) {
+	rules := r.direct[address]
+	for rule, expiry := range rules {
+		if !now.Before(expiry) {
+			delete(rules, rule)
+			r.count--
+		}
+	}
+	if len(rules) == 0 {
+		delete(r.direct, address)
+	}
+}
+
+// A recent remote DNS answer wins when a direct name shares its address.
+func (r *domainAddressRegistry) observeRemote(addresses []netip.Addr, ttl time.Duration, now time.Time) {
+	if len(addresses) == 0 {
+		return
+	}
+	expiry := now.Add(min(max(ttl, minimumDomainRouteLease), maximumDomainRouteLease))
 	r.mu.Lock()
-	r.generation++
-	r.entries = make(map[domainLeaseKey]time.Time)
-	r.mu.Unlock()
+	defer r.mu.Unlock()
+	if len(r.remote)+len(addresses) > r.limit {
+		for address, until := range r.remote {
+			if !now.Before(until) {
+				delete(r.remote, address)
+			}
+		}
+	}
+	for _, address := range addresses {
+		address = address.Unmap()
+		if old, exists := r.remote[address]; exists || len(r.remote) < r.limit {
+			if expiry.After(old) {
+				r.remote[address] = expiry
+			}
+		}
+	}
 }
 
 // domainAnswerAddresses validates the DNS transaction and only returns A/AAAA
 // records reachable from the question through answer-section CNAMEs.
 func domainAnswerAddresses(query, response []byte) ([]netip.Addr, time.Duration, error) {
-	if len(response) < dnsHeaderLen {
-		return nil, 0, fmt.Errorf("short DNS response")
-	}
-	if query == nil || len(query) < dnsHeaderLen || binary.BigEndian.Uint16(query[:2]) != binary.BigEndian.Uint16(response[:2]) {
-		return nil, 0, fmt.Errorf("DNS transaction ID mismatch")
+	if err := checkDNSAnswer(query, response); err != nil {
+		return nil, 0, err
 	}
 	var parser dnsmessage.Parser
 	header, err := parser.Start(response)
-	if err != nil || !header.Response || header.RCode != dnsmessage.RCodeSuccess {
-		return nil, 0, fmt.Errorf("invalid DNS answer header")
+	if err != nil {
+		return nil, 0, err
+	}
+	// A negative or truncated reply carries no usable addresses.
+	if header.RCode != dnsmessage.RCodeSuccess || header.Truncated {
+		return nil, 0, nil
 	}
 	question, err := parser.Question()
 	if err != nil || question.Class != dnsmessage.ClassINET {
@@ -215,7 +237,7 @@ func domainAnswerAddresses(query, response []byte) ([]netip.Addr, time.Duration,
 			if (qtype == 1 && rec.ip.Is4()) || (qtype == dnsTypeAAAA && rec.ip.Is6()) {
 				out = append(out, rec.ip)
 				ttl := rec.ttl
-				if hasChainTTL && (ttl == 0 || chainTTL < ttl) {
+				if hasChainTTL && chainTTL < ttl {
 					ttl = chainTTL
 				}
 				if !hasMinTTL || ttl < minTTL {

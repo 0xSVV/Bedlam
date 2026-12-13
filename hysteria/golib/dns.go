@@ -7,7 +7,6 @@ import (
 	"fmt"
 	"io"
 	"net"
-	"sync"
 	"time"
 
 	"github.com/apernet/hysteria/core/v2/client"
@@ -108,6 +107,21 @@ func checkDNSTxID(query, resp []byte) error {
 	return nil
 }
 
+func checkDNSAnswer(query, resp []byte) error {
+	if err := checkDNSTxID(query, resp); err != nil {
+		return err
+	}
+	if len(query) < dnsHeaderLen || resp[2]&dnsResponseFlag == 0 || resp[2]&dnsOpcodeMask != query[2]&dnsOpcodeMask {
+		return fmt.Errorf("%w: invalid response flags", errDNSMalformed)
+	}
+	want, wantOK := dnsQuestion(query)
+	got, gotOK := dnsQuestion(resp)
+	if !wantOK || !gotOK || want != got {
+		return fmt.Errorf("%w: response question mismatch", errDNSMalformed)
+	}
+	return nil
+}
+
 func dnsStreamExchange(conn net.Conn, query []byte) ([]byte, error) {
 	if err := writeDNSFrame(conn, query); err != nil {
 		return nil, fmt.Errorf("write query: %w", err)
@@ -127,57 +141,25 @@ func dnsOverTCP(c client.Client, dnsServer string, query []byte) ([]byte, error)
 }
 
 func dnsOverTCPContext(ctx context.Context, c client.Client, dnsServer string, query []byte) ([]byte, error) {
-	type result struct {
-		resp []byte
-		err  error
-	}
-	done := make(chan result, 1)
-	var (
-		mu       sync.Mutex
-		conn     net.Conn
-		timedOut bool
-	)
-	go func() {
-		cn, err := c.TCP(dnsServer)
-		if err != nil {
-			done <- result{nil, fmt.Errorf("dial DNS server: %w", err)}
-			return
+	probeCtx, cancel := context.WithTimeoutCause(ctx, dnsDialTimeout, errDNSTimeout)
+	defer cancel()
+	conn, err := dialTunnelTCP(probeCtx, c, dnsServer)
+	if err != nil {
+		if cause := context.Cause(probeCtx); cause != nil {
+			err = cause
 		}
-		defer cn.Close()
-
-		mu.Lock()
-		if timedOut {
-			mu.Unlock()
-			return
-		}
-		conn = cn
-		mu.Unlock()
-
-		cn.SetDeadline(time.Now().Add(dnsIOTimeout))
-
-		resp, err := dnsStreamExchange(cn, query)
-		done <- result{resp, err}
-	}()
-
-	abort := func() {
-		mu.Lock()
-		timedOut = true
-		if conn != nil {
-			_ = conn.Close()
-		}
-		mu.Unlock()
+		return nil, fmt.Errorf("dial DNS server: %w", err)
 	}
-
-	select {
-	case r := <-done:
-		return r.resp, r.err
-	case <-time.After(dnsDialTimeout):
-		abort()
-		return nil, fmt.Errorf("DNS query to %s: %w", dnsServer, errDNSTimeout)
-	case <-ctx.Done():
-		abort()
-		return nil, fmt.Errorf("DNS query to %s: %w", dnsServer, ctx.Err())
+	defer conn.Close()
+	stop := context.AfterFunc(probeCtx, func() { _ = conn.Close() })
+	defer stop()
+	_ = conn.SetDeadline(time.Now().Add(dnsIOTimeout))
+	response, err := dnsStreamExchange(conn, query)
+	if err != nil && context.Cause(probeCtx) != nil {
+		err = context.Cause(probeCtx)
 	}
+	return response, err
+
 }
 
 func isDNSPort(addr string) bool {

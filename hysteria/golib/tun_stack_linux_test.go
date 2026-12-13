@@ -104,7 +104,6 @@ func newTunStackRig(t *testing.T, ipv6Enabled bool) *tunStackRig {
 		client:      &reconnectClient{inner: fc},
 		activeConns: map[net.PacketConn]struct{}{},
 		dnsCache:    newDNSCache(),
-		domainIPs:   newDomainAddressRegistry(4096),
 	}
 	r.start(ipv6Enabled)
 	return r

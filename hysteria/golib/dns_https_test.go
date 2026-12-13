@@ -115,7 +115,7 @@ func newUnstartedDoHServer(t *testing.T, ip [4]byte, status int) *dohServer {
 			w.WriteHeader(status)
 			return
 		}
-		resp := dnsResponse("example.com", 60, ip)
+		resp := dnsResponseFor(q, 60, ip)
 		resp[0], resp[1] = 0, 0
 		w.Header().Set("Content-Type", dohContentType)
 		_, _ = w.Write(resp)
