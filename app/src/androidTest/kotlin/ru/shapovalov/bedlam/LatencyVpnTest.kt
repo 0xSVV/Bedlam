@@ -83,9 +83,10 @@ class LatencyVpnTest {
 
             component.vpnServiceLauncher.start(profile, userInitiated = true)
             withTimeout(15.seconds) { component.hysteriaClient.state.first { it is ConnectionState.Connected } }
+            val latencyPattern = Pattern.compile("[0-9]+ ms\\b.*")
             assertTrue(
                 "Connected profile must automatically display real milliseconds",
-                device.wait(Until.hasObject(By.text(Pattern.compile("[0-9]+ ms"))), 20_000),
+                device.wait(Until.hasObject(By.text(latencyPattern)), 20_000),
             )
             val before = counter("auth|accepted")
             val requestCount = counter("tcp|cp.cloudflare.com:443")
@@ -114,16 +115,16 @@ class LatencyVpnTest {
             }
             assertTrue(
                 "Reconnect must replace the cleared latency with a fresh result",
-                device.wait(Until.hasObject(By.text(Pattern.compile("[0-9]+ ms"))), 20_000),
+                device.wait(Until.hasObject(By.text(latencyPattern)), 20_000),
             )
 
             device.setOrientationLeft()
             device.waitForIdle()
-            assertTrue(device.wait(Until.hasObject(By.text(Pattern.compile("[0-9]+ ms"))), 5_000))
+            assertTrue(device.wait(Until.hasObject(By.text(latencyPattern)), 5_000))
             device.setOrientationNatural()
             component.vpnServiceLauncher.stop()
             withTimeout(10.seconds) { component.hysteriaClient.state.first { it is ConnectionState.Disconnected } }
-            assertTrue("Disconnect left a stale latency", device.wait(Until.gone(By.text(Pattern.compile("[0-9]+ ms"))), 5_000))
+            assertTrue("Disconnect left a stale latency", device.wait(Until.gone(By.text(latencyPattern)), 5_000))
 
             val withoutFastOpen = profile.copy(config = profile.config.copy(
                 behavior = BehaviorOptions(fastOpen = false),
@@ -133,7 +134,7 @@ class LatencyVpnTest {
             val slowOpenConnection = withTimeout(15.seconds) {
                 component.hysteriaClient.state.first { it is ConnectionState.Connected }
             } as ConnectionState.Connected
-            assertTrue(device.wait(Until.hasObject(By.text(Pattern.compile("[0-9]+ ms"))), 20_000))
+            assertTrue(device.wait(Until.hasObject(By.text(latencyPattern)), 20_000))
             val authBeforeFallback = counter("auth|accepted")
             val fallback = withTimeout(20.seconds) { ping(withoutFastOpen) }
             assertTrue("Fast Open disabled must use a working fallback: $fallback", fallback is LatencyResult.Success)

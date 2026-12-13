@@ -140,8 +140,8 @@ class RedesignedScreensTest {
                 )
             }
         }
-        compose.onNodeWithText("Show").assertExists().performClick()
-        compose.onNodeWithText("Hide").assertExists()
+        compose.onNodeWithContentDescription("Show tlsClientKey").assertExists().performClick()
+        compose.onNodeWithContentDescription("Hide tlsClientKey").assertExists()
         val updated = "-----BEGIN PRIVATE KEY-----\nUPDATED\n-----END PRIVATE KEY-----"
         compose.onNodeWithText("tlsClientKey").performTextReplacement(updated)
         compose.runOnIdle {
@@ -343,7 +343,7 @@ class RedesignedScreensTest {
                 }
             }
         }
-        compose.onNodeWithText("Includes your server password and credentials")
+        compose.onNodeWithText("Includes server password and credentials", substring = true)
             .performScrollTo()
             .assertIsDisplayed()
         compose.onNodeWithText("• Bandwidth limits", substring = true)

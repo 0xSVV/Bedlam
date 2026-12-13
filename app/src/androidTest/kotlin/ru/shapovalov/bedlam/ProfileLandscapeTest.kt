@@ -10,6 +10,7 @@ import androidx.test.runner.lifecycle.Stage
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import androidx.test.uiautomator.By
+import androidx.test.uiautomator.Direction
 import androidx.test.uiautomator.UiDevice
 import androidx.test.uiautomator.Until
 import kotlinx.coroutines.runBlocking
@@ -49,7 +50,7 @@ class ProfileLandscapeTest {
                     Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK,
                 ),
             )
-            checkNotNull(device.wait(Until.findObject(By.desc("Open profile configuration")), 5_000)) {
+            checkNotNull(device.wait(Until.findObject(By.desc("Configure ${profile.name}")), 5_000)) {
                 "Home did not show the active fixture profile"
             }.click()
             checkNotNull(device.wait(Until.findObject(By.desc("Edit")), 5_000))
@@ -114,10 +115,26 @@ class ProfileLandscapeTest {
 
     private fun assertContentAboveToolbar(device: UiDevice) {
         val edit = checkNotNull(device.wait(Until.findObject(By.desc("Edit")), 5_000))
-        val list = checkNotNull(device.findObject(By.scrollable(true)))
+        device.findObject(By.text("TLS"))?.click()
+        device.waitForIdle()
+        var footer = device.findObject(By.textContains("Hysteria"))
+        var scrolls = 0
+        while ((footer == null || footer.visibleBounds.bottom > edit.visibleBounds.top) && scrolls < 10) {
+            val currentList = device.findObjects(By.scrollable(true))
+                .maxByOrNull { it.visibleBounds.height() } ?: break
+            val bounds = currentList.visibleBounds
+            val bottomMargin = (bounds.bottom - edit.visibleBounds.top + 140)
+                .coerceIn(0, (bounds.height() / 2).coerceAtLeast(0))
+            currentList.setGestureMargins(0, 0, 0, bottomMargin)
+            currentList.scroll(Direction.DOWN, 1f)
+            device.waitForIdle()
+            footer = device.findObject(By.textContains("Hysteria"))
+            scrolls++
+        }
+        val bottomItem = checkNotNull(footer) { "Could not scroll to bottom config footer" }
         assertTrue(
-            "Scrolling viewport ${list.visibleBounds} overlaps toolbar action ${edit.visibleBounds}",
-            list.visibleBounds.bottom <= edit.visibleBounds.top,
+            "Bottom item ${bottomItem.visibleBounds} overlaps floating toolbar action ${edit.visibleBounds}",
+            bottomItem.visibleBounds.bottom <= edit.visibleBounds.top,
         )
     }
 }
