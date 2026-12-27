@@ -12,6 +12,7 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.isSystemInDarkTheme
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.core.splashscreen.SplashScreen.Companion.installSplashScreen
 import androidx.core.view.WindowCompat
@@ -22,7 +23,6 @@ import kotlinx.coroutines.launch
 import ru.shapovalov.bedlam.core.power.domain.repository.PowerReliabilityRepository
 import ru.shapovalov.bedlam.core.profile.domain.model.Profile
 import ru.shapovalov.bedlam.core.profile.domain.repository.ProfileRepository
-import ru.shapovalov.bedlam.core.theme.AppearanceSettings
 import ru.shapovalov.bedlam.core.theme.ThemeMode
 import ru.shapovalov.bedlam.core.util.openUrl
 import ru.shapovalov.bedlam.core.vpn.VpnServiceLauncher
@@ -31,6 +31,7 @@ import ru.shapovalov.bedlam.di.injected
 import ru.shapovalov.bedlam.navigation.RootComponent
 import ru.shapovalov.bedlam.ui.NativeLoadErrorContent
 import ru.shapovalov.bedlam.ui.theme.BedlamTheme
+import ru.shapovalov.bedlam.ui.theme.LocalAppearance
 import ru.shapovalov.bedlam.ui.theme.ProvideSystemBarIcons
 
 class MainActivity : ComponentActivity() {
@@ -111,9 +112,10 @@ class MainActivity : ComponentActivity() {
         ) { stopVpnService() }
         if (savedInstanceState == null) handleImportIntent(intent)
 
+        val appearancePreferences = appComponent.appearancePreferences
         setContent {
-            val appearance by appComponent.appearancePreferences.settings.collectAsStateWithLifecycle(
-                initialValue = AppearanceSettings(),
+            val appearance by appearancePreferences.settings.collectAsStateWithLifecycle(
+                initialValue = appearancePreferences.current,
             )
             val systemDark = isSystemInDarkTheme()
             val darkTheme = when (appearance.themeMode) {
@@ -121,9 +123,11 @@ class MainActivity : ComponentActivity() {
                 ThemeMode.Light -> false
                 ThemeMode.Dark -> true
             }
-            ProvideSystemBarIcons(window, darkIcons = !darkTheme) {
-                BedlamTheme(darkTheme = darkTheme) {
-                    RootContent(root)
+            CompositionLocalProvider(LocalAppearance provides appearance) {
+                ProvideSystemBarIcons(window, darkIcons = !darkTheme) {
+                    BedlamTheme(darkTheme = darkTheme) {
+                        RootContent(root)
+                    }
                 }
             }
         }

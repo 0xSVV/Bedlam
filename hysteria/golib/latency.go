@@ -153,12 +153,24 @@ func (p *LatencyProbe) measure(ctx context.Context, endpoint *url.URL) *TestResu
 		return &TestResult{Error: "connection"}
 	}
 	rc.awaitingFirstUse.Store(false)
-	c, err := rc.currentClient("latency")
+	c, token, err := rc.currentClientRef("latency")
 	if err != nil {
 		return &TestResult{Error: "connection"}
 	}
 	if ctx.Err() != nil {
 		return latencyContextError(ctx)
+	}
+
+	// A borrowed stream can reveal a dead tunnel before the watchdog does.
+	// Fast Open can surface that failure on the first read, after TCP succeeds.
+	requestFailed := func(err error) *TestResult {
+		if !p.owned && ctx.Err() == nil && probeIndicatesDead(err) {
+			// HTTP errors may contain the full URL, including private query values.
+			if rc.markDeadIfCurrent(token, errors.New("tunnel closed during HTTPS check"), "latency") {
+				rc.poke()
+			}
+		}
+		return latencyRequestError(err)
 	}
 
 	// Dial happens here instead of http.Transport's detached dial goroutine,
@@ -170,7 +182,7 @@ func (p *LatencyProbe) measure(ctx context.Context, endpoint *url.URL) *TestResu
 	}
 	conn, err := c.TCP(addr)
 	if err != nil {
-		return latencyRequestError(err)
+		return requestFailed(err)
 	}
 	defer conn.Close()
 	stop := context.AfterFunc(ctx, func() { _ = conn.Close() })
@@ -199,7 +211,7 @@ func (p *LatencyProbe) measure(ctx context.Context, endpoint *url.URL) *TestResu
 	req.Header.Set("Cache-Control", "no-cache")
 	resp, err := client.Do(req)
 	if err != nil {
-		return latencyRequestError(err)
+		return requestFailed(err)
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusNoContent {

@@ -1,17 +1,32 @@
 package ru.shapovalov.bedlam.ui.theme
 
+import android.os.Build
+import androidx.annotation.ChecksSdkIntAtLeast
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.MotionScheme
 import androidx.compose.material3.darkColorScheme
+import androidx.compose.material3.dynamicDarkColorScheme
+import androidx.compose.material3.dynamicLightColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.ReadOnlyComposable
+import androidx.compose.runtime.compositionLocalOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.LocalContext
+import ru.shapovalov.bedlam.core.theme.AppearanceSettings
+
+internal val LocalAppearance = compositionLocalOf { AppearanceSettings() }
+
+@get:ChecksSdkIntAtLeast(api = Build.VERSION_CODES.S)
+internal val AppearanceSettings.dynamicColorsActive: Boolean
+    get() = dynamicColor && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S
 
 @Immutable
 data class ExtendedColors(
@@ -118,12 +133,20 @@ fun BedlamTheme(
     darkTheme: Boolean = isSystemInDarkTheme(),
     content: @Composable () -> Unit,
 ) {
+    val colors = if (LocalAppearance.current.dynamicColorsActive) {
+        val context = LocalContext.current
+        remember(context, LocalConfiguration.current, darkTheme) {
+            if (darkTheme) dynamicDarkColorScheme(context) else dynamicLightColorScheme(context)
+        }
+    } else {
+        if (darkTheme) darkScheme else lightScheme
+    }
     CompositionLocalProvider(
         LocalSpacing provides DefaultSpacing,
         LocalExtendedColors provides if (darkTheme) darkExtendedColors else lightExtendedColors,
     ) {
         MaterialTheme(
-            colorScheme = if (darkTheme) darkScheme else lightScheme,
+            colorScheme = colors,
             motionScheme = MotionScheme.expressive(),
             typography = BedlamTypography,
             content = content,

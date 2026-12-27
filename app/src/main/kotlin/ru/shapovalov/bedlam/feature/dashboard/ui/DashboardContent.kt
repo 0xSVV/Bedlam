@@ -150,6 +150,7 @@ fun DashboardContent(component: DashboardComponent, modifier: Modifier = Modifie
             hasActiveProfile = state.activeProfile != null,
             hasProfiles = state.profiles.isNotEmpty(),
             activeProfileName = state.activeProfile?.name,
+            activeLatency = state.displayedProfileId?.let { state.latencies[it] },
             pendingSwitchName = state.pendingSwitchProfile?.name,
             onToggle = component::onToggleConnection,
             onConfirmSwitch = component::onConfirmSwitch,

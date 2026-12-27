@@ -8,11 +8,15 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
+	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
 
+	coreErrs "github.com/apernet/hysteria/core/v2/errors"
 	"github.com/apernet/hysteria/core/v2/server"
+	"github.com/apernet/quic-go"
 )
 
 func latencyTunnel(t *testing.T, handler http.HandlerFunc, fastOpen bool) (*Session, *httptest.Server) {
@@ -144,6 +148,65 @@ func TestLatencyRequestErrorPreservesSocketTimeout(t *testing.T) {
 	}
 	if r := latencyRequestError(errors.New("connection refused")); r.Error != "request" {
 		t.Fatalf("non-timeout error misclassified: %+v", r)
+	}
+}
+
+type latencyEvents struct{ recordingHandler }
+
+func (h *latencyEvents) OnReconnecting(_ int32, reason string) { h.add(reason) }
+
+func TestLatencyReportsOnlyCurrentTunnelFailures(t *testing.T) {
+	endpoint := &url.URL{Scheme: "https", Host: "example.test", Path: "/secret", RawQuery: "token=secret"}
+	for _, tt := range []struct {
+		name      string
+		dialErr   error
+		readErr   error
+		owned     bool
+		cancel    bool
+		replace   bool
+		reconnect bool
+	}{
+		{name: "closed during dial", dialErr: coreErrs.ClosedError{}, reconnect: true},
+		{name: "QUIC closed during HTTPS", readErr: &quic.IdleTimeoutError{}, reconnect: true},
+		{name: "destination refused", dialErr: coreErrs.DialError{Message: "refused"}},
+		{name: "HTTPS deadline", readErr: context.DeadlineExceeded},
+		{name: "isolated probe", dialErr: coreErrs.ClosedError{}, owned: true},
+		{name: "cancelled probe", dialErr: coreErrs.ClosedError{}, cancel: true},
+		{name: "retired tunnel", dialErr: coreErrs.ClosedError{}, replace: true},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			events := &latencyEvents{}
+			rc := &reconnectClient{handler: events, clientToken: 1, pokeCh: make(chan struct{}, 1)}
+			ctx, cancel := context.WithCancel(context.Background())
+			defer cancel()
+			rc.inner = &fakeClient{tcp: func(string) (net.Conn, error) {
+				if tt.cancel {
+					cancel()
+				}
+				if tt.replace {
+					rc.mu.Lock()
+					rc.inner = noopClient{}
+					rc.clientToken++
+					rc.mu.Unlock()
+				}
+				if tt.readErr != nil {
+					return failingConn{err: tt.readErr}, nil
+				}
+				return nil, tt.dialErr
+			}}
+			probe := &LatencyProbe{session: &Session{client: rc}, owned: tt.owned}
+			if result := probe.measure(ctx, endpoint); result.Ok {
+				t.Fatal("broken latency probe succeeded")
+			}
+			got := events.snapshot()
+			if tt.reconnect {
+				if rc.inner != nil || len(rc.pokeCh) != 1 || len(got) != 1 || strings.Contains(got[0], "secret") {
+					t.Fatalf("expected one safe reconnect and an immediate retry, got %v", got)
+				}
+			} else if rc.inner == nil || len(rc.pokeCh) != 0 || len(got) != 0 {
+				t.Fatalf("unexpected tunnel reset: %v", got)
+			}
+		})
 	}
 }
 

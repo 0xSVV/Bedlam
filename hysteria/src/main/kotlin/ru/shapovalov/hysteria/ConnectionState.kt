@@ -19,7 +19,8 @@ sealed interface ConnectionState {
     data object Connecting : ConnectionState
 
     /**
-     * Tunnel is live and traffic flows through it.
+     * The server has authenticated the client and the TUN is ready.
+     * Individual destinations and DNS resolvers may still be unreachable.
      *
      * Measure a displayed duration against [connectedSinceElapsedRealtime];
      * [connectedSinceMillis] is for what must survive the process or be handed

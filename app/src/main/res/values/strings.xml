@@ -71,7 +71,12 @@
 
     <string name="dashboard_state_disconnected">Disconnected</string>
     <string name="dashboard_state_connecting">Connecting…</string>
+    <string name="dashboard_state_still_connecting">Still connecting…</string>
     <string name="dashboard_state_connected">Connected</string>
+    <string name="dashboard_check_running">Checking HTTPS…</string>
+    <string name="dashboard_check_timeout">HTTPS check timed out</string>
+    <string name="dashboard_check_failed">HTTPS check failed</string>
+    <string name="dashboard_check_unavailable">Profile test unavailable</string>
     <string name="dashboard_state_reconnecting">Reconnecting (#%1$d)</string>
     <string name="dashboard_state_error">Failed</string>
     <string name="dashboard_connection_error">Error: %1$s</string>
@@ -135,7 +140,15 @@
     <string name="settings_section_appearance">Appearance</string>
     <string name="settings_section_app">App</string>
     <string name="settings_appearance_theme_title">Theme</string>
-    <string name="settings_appearance_theme_subtitle">Bedlam palette</string>
+    <string name="settings_appearance_bedlam_colors">Bedlam colors</string>
+    <string name="settings_appearance_dynamic_colors">Dynamic colors</string>
+    <string name="settings_appearance_dynamic_summary">Use your device’s color palette</string>
+    <string name="settings_appearance_dynamic_unavailable">Requires Android 12 or later</string>
+    <string name="settings_appearance_connection_button">Connection button</string>
+    <string name="settings_appearance_classic">Classic</string>
+    <string name="settings_appearance_preview">Tap to preview</string>
+    <string name="settings_appearance_preview_cd">Preview connection button</string>
+    <string name="settings_appearance_rose">Rose</string>
     <string name="settings_appearance_system">System</string>
     <string name="settings_appearance_light">Light</string>
     <string name="settings_appearance_dark">Dark</string>
@@ -166,7 +179,6 @@
     <string name="settings_routing_title">Routing</string>
     <string name="settings_routing_summary_lan_bypass">LAN bypass</string>
     <string name="settings_routing_summary_dns">%1$s DNS</string>
-    <string name="settings_routing_dns_adguard">AdGuard</string>
     <plurals name="settings_routing_summary_direct_rules">
         <item quantity="one">%1$d direct rule</item>
         <item quantity="other">%1$d direct rules</item>
@@ -366,12 +378,11 @@
     <string name="routing_checker_app_bedlam">Bedlam</string>
     <string name="routing_checker_app_selected">Selected app</string>
     <string name="routing_checker_app_unselected">Unselected app</string>
-    <string name="routing_remote_dns_title">Tunnel DNS</string>
+    <string name="routing_remote_dns_title">Remote DNS</string>
     <string name="routing_remote_dns_subtitle">Resolves domains inside the VPN tunnel</string>
     <string name="routing_dns_provider_title">Provider</string>
     <string name="routing_dns_system">System</string>
-    <string name="routing_dns_adguard">AdGuard (ad and tracker blocking)</string>
-    <string name="routing_dns_adguard_short">AdGuard</string>
+    <string name="routing_dns_adguard">AdGuard</string>
     <string name="routing_dns_cloudflare">Cloudflare</string>
     <string name="routing_dns_cloudflare_family">Cloudflare (Family)</string>
     <string name="routing_dns_cloudflare_security">Cloudflare (Security)</string>
@@ -400,7 +411,7 @@
     <string name="routing_dns_transport_http3">DNS over HTTP/3</string>
     <string name="routing_dns_transport_system_hint">System resolvers speak plain DNS — UDP or TCP only</string>
     <string name="routing_direct_dns_title">Direct DNS</string>
-    <string name="routing_direct_dns_hint">Resolves direct routes and connects to your server outside the tunnel</string>
+    <string name="routing_direct_dns_hint">Resolves server hostnames and direct domain rules outside the tunnel. A server IP needs no lookup.</string>
     <string name="routing_direct_dns_bootstrap_label">Bootstrap IP addresses</string>
     <string name="routing_direct_dns_bootstrap_needed">Needed for %1$s — format: hostname=IP, IP</string>
     <string name="routing_direct_dns_error_empty">Enter at least one DNS server</string>

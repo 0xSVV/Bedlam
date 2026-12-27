@@ -3,6 +3,7 @@ package ru.shapovalov.bedlam.core.theme
 import android.content.Context
 import androidx.datastore.core.DataStore
 import androidx.datastore.preferences.core.Preferences
+import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
@@ -25,6 +26,8 @@ enum class ThemeMode {
 
 data class AppearanceSettings(
     val themeMode: ThemeMode = ThemeMode.System,
+    val dynamicColor: Boolean = false,
+    val roseButton: Boolean = false,
 )
 
 @AppScope
@@ -39,17 +42,31 @@ class AppearancePreferences internal constructor(
         private set
 
     val settings: Flow<AppearanceSettings> = dataStore.data.map { prefs ->
-        val rawMode = prefs[KEY_THEME_MODE]
-        val mode = ThemeMode.entries.firstOrNull { it.name == rawMode } ?: ThemeMode.System
-        AppearanceSettings(themeMode = mode).also { current = it }
+        prefs.toSettings().also { current = it }
     }
 
-    suspend fun setThemeMode(mode: ThemeMode) {
-        current = AppearanceSettings(themeMode = mode)
-        dataStore.edit { prefs -> prefs[KEY_THEME_MODE] = mode.name }
+    suspend fun setThemeMode(mode: ThemeMode) = set(KEY_THEME_MODE, mode.name)
+
+    suspend fun setDynamicColor(enabled: Boolean) = set(KEY_DYNAMIC_COLOR, enabled)
+
+    suspend fun setRoseButton(enabled: Boolean) = set(KEY_ROSE_BUTTON, enabled)
+
+    private suspend fun <T> set(key: Preferences.Key<T>, value: T) {
+        current = dataStore.edit { it[key] = value }.toSettings()
+    }
+
+    private fun Preferences.toSettings(): AppearanceSettings {
+        val rawMode = this[KEY_THEME_MODE]
+        return AppearanceSettings(
+            themeMode = ThemeMode.entries.firstOrNull { it.name == rawMode } ?: ThemeMode.System,
+            dynamicColor = this[KEY_DYNAMIC_COLOR] ?: false,
+            roseButton = this[KEY_ROSE_BUTTON] ?: false,
+        )
     }
 
     private companion object {
         val KEY_THEME_MODE = stringPreferencesKey("theme_mode")
+        val KEY_DYNAMIC_COLOR = booleanPreferencesKey("dynamic_color")
+        val KEY_ROSE_BUTTON = booleanPreferencesKey("rose_button")
     }
 }

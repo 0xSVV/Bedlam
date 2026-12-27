@@ -11,6 +11,22 @@ import (
 	"time"
 )
 
+func TestDirectDNS_BlockedDoTOnlyPreventsHostnameBootstrap(t *testing.T) {
+	cfg := encryptedDirectConfig(t, "tls", "dns.test:853", map[string][]string{"dns.test": {"127.0.0.1"}})
+	protector := &directTestProtector{allow: false}
+	session := &Session{protector: protector, directDNS: cfg}
+
+	for _, server := range []string{"192.0.2.17:443", "[2001:db8::17]:443"} {
+		addr, err := session.resolveHost(server)
+		if err != nil || addr.String() != server || protector.calls.Load() != 0 {
+			t.Fatalf("numeric server %s should skip DNS: addr=%v err=%v attempts=%d", server, addr, err, protector.calls.Load())
+		}
+	}
+	if _, err := session.resolveHost("tunnel-server.invalid:443"); err == nil || protector.calls.Load() == 0 {
+		t.Fatalf("hostname requires a successful Direct DNS lookup: err=%v attempts=%d", err, protector.calls.Load())
+	}
+}
+
 // These tests are deliberately not parallel: the fixture CA temporarily replaces
 // the cached system trust store, exactly as installing a test CA would on device.
 func TestDirectDNS_EncryptedTunnelHostnameBootstrap(t *testing.T) {

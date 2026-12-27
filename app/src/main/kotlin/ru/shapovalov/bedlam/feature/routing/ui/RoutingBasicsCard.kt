@@ -318,7 +318,7 @@ internal fun RemoteDnsCard(
         }
         DropdownRow(
             title = stringResource(R.string.routing_dns_provider_title),
-            value = mode.shortLabel(),
+            value = mode.label(),
             selected = mode,
             subtitle = when {
                 mode == DnsMode.System -> stringResource(R.string.routing_dns_system_warning)
@@ -840,8 +840,8 @@ internal fun dnsStagedStatusText(
 ): String = when {
     baselineMode != currentMode -> stringResource(
         R.string.routing_dns_staged_status,
-        baselineMode.shortLabel(),
-        currentMode.shortLabel(),
+        baselineMode.label(),
+        currentMode.label(),
     )
     baselineTransport != currentTransport -> stringResource(
         R.string.routing_dns_staged_transport,
@@ -883,12 +883,6 @@ internal fun DnsMode.label(): String = stringResource(
         DnsMode.Custom -> R.string.routing_dns_custom
     }
 )
-
-@Composable
-internal fun DnsMode.shortLabel(): String = when (this) {
-    DnsMode.AdGuard -> stringResource(R.string.routing_dns_adguard_short)
-    else -> label()
-}
 
 @Composable
 internal fun DnsTransport.label(): String = stringResource(

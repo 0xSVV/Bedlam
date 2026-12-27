@@ -34,6 +34,25 @@ class EndpointLabelsTest {
     }
 
     @Test
+    fun `sanitizing a TUN startup log preserves every resolver and its separators on repeated passes`() {
+        val line = "TUN started (fd=148, mtu=1500, stack=gvisor, ipv6=disabled, " +
+            "direct-dns=https|https://dns.google, remote-dns=https|https://one.one.one.one, https://[2001:db8::1]:8443)"
+        val sanitized = sanitizeEndpointLabels(line)
+        assertEquals(line, sanitized)
+        assertEquals(line, sanitizeEndpointLabels(sanitized))
+    }
+
+    @Test
+    fun `only trailing log separators survive secrets with embedded punctuation`() {
+        val line = "DoH https://dns.example:8443/a,b)c;d?token=secret: failed; " +
+            "using https://dns.google; (realm://bad%zz,token@relay.example/private)"
+        assertEquals(
+            "DoH https://dns.example:8443: failed; using https://dns.google; ([endpoint])",
+            sanitizeEndpointLabels(line),
+        )
+    }
+
+    @Test
     fun `sanitizeEndpointLabels strips all embedded credentialed URLs and leaves plain text intact`() {
         val secret = "realm-token-123"
         val dohPath = "private-doh-id"

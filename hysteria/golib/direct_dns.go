@@ -287,6 +287,7 @@ func (s *Session) directResolver() *net.Resolver {
 
 func (s *Session) lookupDirectHost(ctx context.Context, host string) ([]net.IPAddr, error) {
 	if ip := net.ParseIP(host); ip != nil {
+		log(LogLevelInfo, srcDNS, "Server address is an IP, skipping Direct DNS lookup")
 		return []net.IPAddr{{IP: ip}}, nil
 	}
 	if cfg := s.directDNSConfig(); cfg == nil || len(cfg.Servers) == 0 {

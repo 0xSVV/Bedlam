@@ -12,7 +12,7 @@ internal sealed interface RemoteDnsValidation {
     data class InvalidServer(val raw: String) : RemoteDnsValidation
 }
 
-/** Validates an unsaved Tunnel DNS custom editor draft. */
+/** Validates an unsaved Remote DNS custom editor draft. */
 internal object RemoteDnsInput {
 
     fun validate(

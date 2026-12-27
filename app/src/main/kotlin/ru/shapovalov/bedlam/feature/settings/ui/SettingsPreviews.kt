@@ -12,6 +12,7 @@ import ru.shapovalov.bedlam.core.power.domain.model.PowerRiskLevel
 import ru.shapovalov.bedlam.core.power.domain.model.PowerVendor
 import ru.shapovalov.bedlam.core.power.domain.model.StandbyBucket
 import ru.shapovalov.bedlam.core.routing.domain.model.DnsMode
+import ru.shapovalov.bedlam.core.theme.AppearanceSettings
 import ru.shapovalov.bedlam.feature.settings.presentation.SettingsStore.State.AppFilterSummary
 import ru.shapovalov.bedlam.feature.settings.presentation.SettingsStore.State.RoutingSummary
 import ru.shapovalov.bedlam.feature.settings.presentation.SettingsStore.State.UpdateCheck
@@ -128,6 +129,7 @@ private fun SettingsRootPreview(
             onOpenAppSelection = {},
             onOpenRouting = {},
             onOpenBatteryReliability = {},
+            onOpenAppearance = {},
             onOpenAbout = {},
             showQuickSettingsTile = !quickSettingsTileAdded,
             onQuickSettingsTileAdded = {},
@@ -138,6 +140,20 @@ private fun SettingsRootPreview(
             onCheckForUpdates = {},
             appFilterSummary = appFilterSummary,
             routingSummary = routingSummary,
+        )
+    }
+}
+
+@SettingsScreenPreviews
+@Composable
+private fun AppearancePreview() {
+    SettingsPreview {
+        AppearanceContent(
+            appearance = AppearanceSettings(roseButton = true),
+            onSetThemeMode = {},
+            onSetDynamicColor = {},
+            onSetRoseButton = {},
+            onBack = {},
         )
     }
 }

@@ -79,7 +79,7 @@ internal fun DirectDnsCard(
         }
         DropdownRow(
             title = stringResource(R.string.routing_dns_provider_title),
-            value = mode.shortLabel(),
+            value = mode.label(),
             selected = mode,
             options = DnsMode.entries,
             renderLabel = { it.label() },

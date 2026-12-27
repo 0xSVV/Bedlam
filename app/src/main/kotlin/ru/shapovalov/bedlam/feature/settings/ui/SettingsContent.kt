@@ -50,11 +50,9 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.Icon
-import androidx.compose.material3.MaterialShapes
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.toShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
@@ -99,8 +97,9 @@ import ru.shapovalov.bedlam.feature.settings.presentation.SettingsComponent.Chil
 import ru.shapovalov.bedlam.feature.settings.presentation.SettingsStore.State.AppFilterSummary
 import ru.shapovalov.bedlam.feature.settings.presentation.SettingsStore.State.RoutingSummary
 import ru.shapovalov.bedlam.feature.settings.presentation.SettingsStore.State.UpdateCheck
-import ru.shapovalov.bedlam.ui.layout.AdaptiveRadioGroup
 import ru.shapovalov.bedlam.ui.shimmer.shimmer
+import ru.shapovalov.bedlam.ui.theme.LocalAppearance
+import ru.shapovalov.bedlam.ui.theme.dynamicColorsActive
 import ru.shapovalov.bedlam.ui.theme.extendedColors
 import ru.shapovalov.bedlam.ui.theme.spacing
 
@@ -111,16 +110,8 @@ fun SettingsContent(
     modifier: Modifier = Modifier,
     rootChrome: @Composable (@Composable () -> Unit) -> Unit = { it() },
 ) {
-    val context = LocalContext.current
     val scope = rememberCoroutineScope()
-    val appearancePrefs = remember(context) {
-        runCatching { context.appComponent.appearancePreferences }.getOrNull()
-    }
-    val initialAppearance = remember(appearancePrefs) {
-        appearancePrefs?.current ?: AppearanceSettings()
-    }
-    val appearance by (appearancePrefs?.settings ?: kotlinx.coroutines.flow.flowOf(initialAppearance))
-        .collectAsStateWithLifecycle(initialValue = initialAppearance)
+    val appearance = LocalAppearance.current
 
     Children(
         stack = component.childStack,
@@ -138,6 +129,7 @@ fun SettingsContent(
                     onOpenAppSelection = component::onOpenAppSelection,
                     onOpenRouting = component::onOpenRouting,
                     onOpenBatteryReliability = component::onOpenBatteryReliability,
+                    onOpenAppearance = component::onOpenAppearance,
                     onOpenAbout = component::onOpenAbout,
                     showQuickSettingsTile = state.quickSettingsTileLoaded && !state.quickSettingsTileAdded,
                     onQuickSettingsTileAdded = component::onSetQuickSettingsTileAdded,
@@ -149,9 +141,6 @@ fun SettingsContent(
                     appFilterSummary = state.appFilterSummary,
                     routingSummary = state.routingSummary,
                     appearance = appearance,
-                    onSetThemeMode = { mode ->
-                        scope.launch { appearancePrefs?.setThemeMode(mode) }
-                    },
                 )
             }
 
@@ -164,6 +153,17 @@ fun SettingsContent(
                     confirmedFingerprint = state.confirmedReliabilityFingerprint,
                     onMarkConfirmed = component::onMarkReliabilityConfirmed,
                     onNotificationPermissionRequested = component::onNotificationPermissionRequested,
+                    onBack = component::onBack,
+                )
+            }
+
+            Child.Appearance -> SettingsSubScreenMaxWidth {
+                val preferences = LocalContext.current.appComponent.appearancePreferences
+                AppearanceContent(
+                    appearance = appearance,
+                    onSetThemeMode = { mode -> scope.launch { preferences.setThemeMode(mode) } },
+                    onSetDynamicColor = { enabled -> scope.launch { preferences.setDynamicColor(enabled) } },
+                    onSetRoseButton = { enabled -> scope.launch { preferences.setRoseButton(enabled) } },
                     onBack = component::onBack,
                 )
             }
@@ -193,6 +193,7 @@ internal fun SettingsRoot(
     onOpenAppSelection: () -> Unit,
     onOpenRouting: () -> Unit,
     onOpenBatteryReliability: () -> Unit,
+    onOpenAppearance: () -> Unit,
     onOpenAbout: () -> Unit,
     showQuickSettingsTile: Boolean,
     onQuickSettingsTileAdded: (Boolean) -> Unit,
@@ -204,7 +205,6 @@ internal fun SettingsRoot(
     appFilterSummary: AppFilterSummary? = null,
     routingSummary: RoutingSummary? = null,
     appearance: AppearanceSettings = AppearanceSettings(),
-    onSetThemeMode: (ThemeMode) -> Unit = {},
 ) {
     val spacing = MaterialTheme.spacing
     val colorScheme = MaterialTheme.colorScheme
@@ -343,16 +343,16 @@ internal fun SettingsRoot(
 
         Spacer(Modifier.height(spacing.large))
 
-        SettingsSection(title = stringResource(R.string.settings_section_appearance)) {
-            AppearanceCard(
-                appearance = appearance,
-                onSetThemeMode = onSetThemeMode,
-            )
-        }
-
-        Spacer(Modifier.height(spacing.large))
-
         SettingsSection(title = stringResource(R.string.settings_section_app)) {
+            SettingsSegmentedItem(
+                icon = R.drawable.ic_brush,
+                title = stringResource(R.string.settings_section_appearance),
+                subtitle = appearanceSubtitle(appearance),
+                isFirst = true,
+                isLast = false,
+                onClick = onOpenAppearance,
+            )
+            Spacer(Modifier.height(SegmentedItemGap))
             SettingsSegmentedItem(
                 icon = R.drawable.ic_update,
                 title = stringResource(R.string.settings_updates_title),
@@ -365,7 +365,7 @@ internal fun SettingsRoot(
                     null
                 },
                 enabled = !isUpdateChecking,
-                isFirst = true,
+                isFirst = false,
                 isLast = false,
                 trailing = {
                     UpdateTrailingAffordance(
@@ -666,76 +666,27 @@ private fun UpdateTrailingAffordance(
     }
 }
 
-@OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
-private fun AppearanceCard(
-    appearance: AppearanceSettings,
-    onSetThemeMode: (ThemeMode) -> Unit,
-) {
-    val spacing = MaterialTheme.spacing
-    val colorScheme = MaterialTheme.colorScheme
-    val modes = remember { ThemeMode.entries }
-
-    Surface(
-        modifier = Modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(SettingsCardOuterRadius),
-        color = colorScheme.surfaceContainerLow,
-    ) {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(spacing.large),
-            verticalArrangement = Arrangement.spacedBy(spacing.medium),
-        ) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(spacing.medium),
-            ) {
-                Box(
-                    modifier = Modifier
-                        .size(MiniPreviewButtonSize)
-                        .clip(MaterialShapes.Cookie9Sided.toShape())
-                        .background(colorScheme.primaryContainer),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    Icon(
-                        painter = painterResource(R.drawable.ic_power_settings_new),
-                        contentDescription = null,
-                        tint = colorScheme.onPrimaryContainer,
-                        modifier = Modifier.size(LeadingIconSize),
-                    )
-                }
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                        text = stringResource(R.string.settings_appearance_theme_title),
-                        style = MaterialTheme.typography.titleMediumEmphasized,
-                        color = colorScheme.onSurface,
-                    )
-                    Text(
-                        text = stringResource(R.string.settings_appearance_theme_subtitle),
-                        style = MaterialTheme.typography.bodySmall,
-                        color = colorScheme.onSurfaceVariant,
-                    )
-                }
-            }
-
-            AdaptiveRadioGroup(
-                selected = appearance.themeMode,
-                options = modes,
-                labels = modes.map { mode ->
-                    stringResource(
-                        when (mode) {
-                            ThemeMode.System -> R.string.settings_appearance_system
-                            ThemeMode.Light -> R.string.settings_appearance_light
-                            ThemeMode.Dark -> R.string.settings_appearance_dark
-                        }
-                    )
-                },
-                onPick = onSetThemeMode,
-            )
-        }
+internal fun ThemeMode.label(): String = stringResource(
+    when (this) {
+        ThemeMode.System -> R.string.settings_appearance_system
+        ThemeMode.Light -> R.string.settings_appearance_light
+        ThemeMode.Dark -> R.string.settings_appearance_dark
     }
+)
+
+@Composable
+private fun appearanceSubtitle(appearance: AppearanceSettings): String {
+    val palette = if (appearance.dynamicColorsActive) {
+        R.string.settings_appearance_dynamic_colors
+    } else {
+        R.string.settings_appearance_bedlam_colors
+    }
+    return buildList {
+        add(appearance.themeMode.label())
+        add(stringResource(palette))
+        if (appearance.roseButton) add(stringResource(R.string.settings_appearance_rose))
+    }.joinToString(SUMMARY_SEPARATOR)
 }
 
 @Composable
@@ -824,7 +775,7 @@ private fun DnsMode.summaryLabel(): String = when (this) {
 
     DnsMode.AdGuard -> stringResource(
         R.string.settings_routing_summary_dns,
-        stringResource(R.string.settings_routing_dns_adguard),
+        stringResource(R.string.routing_dns_adguard),
     )
 
     DnsMode.Cloudflare -> stringResource(
@@ -912,7 +863,6 @@ private val SegmentedItemGap = 2.dp
 private val SettingsCardOuterRadius = 20.dp
 private val SettingsCardInnerRadius = 4.dp
 private val LeadingIconContainerSize = 40.dp
-private val MiniPreviewButtonSize = 44.dp
 private val LeadingIconSize = 22.dp
 private val ActionTrailingIconSize = 20.dp
 private val UpdateSpinnerSize = 18.dp

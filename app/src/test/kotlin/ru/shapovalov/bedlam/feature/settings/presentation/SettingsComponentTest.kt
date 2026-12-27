@@ -50,6 +50,23 @@ class SettingsComponentTest {
     }
 
     @Test
+    fun `appearance opens as a child and back returns to the settings root`() = runTest {
+        val graph = TestGraph()
+        withComponentContext { lifecycle, context ->
+            val settings = graph.settingsFactory.create(context) {}
+            lifecycle.resume()
+
+            settings.onOpenAppearance()
+            assertEquals(Child.Appearance, settings.activeChild())
+            assertEquals(2, settings.childStack.value.items.size)
+
+            settings.onBack()
+            assertEquals(Child.Root, settings.activeChild())
+            assertEquals(1, settings.childStack.value.items.size)
+        }
+    }
+
+    @Test
     fun `opening about pushes the about screen and back returns to the root`() = runTest {
         val graph = TestGraph()
         withComponentContext { lifecycle, context ->

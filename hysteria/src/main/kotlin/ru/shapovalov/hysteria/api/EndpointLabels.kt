@@ -13,8 +13,15 @@ fun serverDisplayAddress(address: String): String {
 }
 
 /** Removes secrets even for a log whose profile or resolver has since been deleted. */
-fun sanitizeEndpointLabels(text: String): String =
-    if ("://" in text) endpointUrls.replace(text) { urlEndpointLabel(it.value) } else text
+fun sanitizeEndpointLabels(text: String): String {
+    if ("://" !in text) return text
+    return endpointUrls.replace(text) { match ->
+        // Log separators can follow a bare host. Keep punctuation inside a URL
+        // in the match so a comma or parenthesis cannot expose part of a secret.
+        val url = match.value.trimEnd { it in ",);:" }
+        urlEndpointLabel(url) + match.value.substring(url.length)
+    }
+}
 
 private fun urlEndpointLabel(raw: String): String =
     runCatching { URI(raw) }.getOrNull()?.let { uri ->

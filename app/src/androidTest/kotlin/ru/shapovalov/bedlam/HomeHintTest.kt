@@ -1,6 +1,7 @@
 package ru.shapovalov.bedlam
 
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
@@ -11,12 +12,43 @@ import org.junit.Assert.assertEquals
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
+import ru.shapovalov.bedlam.core.latency.LatencyResult
 import ru.shapovalov.bedlam.feature.dashboard.ui.ConnectionHero
 import ru.shapovalov.hysteria.ConnectionState
+import ru.shapovalov.hysteria.api.ConnectionInfo
 
 @RunWith(AndroidJUnit4::class)
 class HomeHintTest {
     @get:Rule val compose = createComposeRule()
+
+    @Test
+    fun profileCheckIsSeparateFromTunnelStateAndClearsAfterSuccess() {
+        val result = mutableStateOf<LatencyResult>(LatencyResult.Measuring)
+        val connected = ConnectionState.Connected(ConnectionInfo("vpn.test:443", true, 0), 0, 0)
+        compose.setContent {
+            MaterialTheme {
+                ConnectionHero(
+                    connectionState = connected,
+                    connectedSinceMillis = null,
+                    hasActiveProfile = true,
+                    activeLatency = result.value,
+                    pendingSwitchName = null,
+                    onToggle = {},
+                    onConfirmSwitch = {},
+                    onCancelSwitch = {},
+                    onOpenSession = {},
+                )
+            }
+        }
+        compose.onNodeWithText("Checking HTTPS…", substring = true).assertExists()
+        compose.runOnIdle { result.value = LatencyResult.TimedOut }
+        compose.onNodeWithText("HTTPS check timed out", substring = true).assertExists()
+        compose.onNodeWithText("Connected").assertExists()
+        compose.onNodeWithContentDescription("Disconnect").assertIsEnabled()
+        compose.runOnIdle { result.value = LatencyResult.Success(85) }
+        compose.onNodeWithText("HTTPS check timed out", substring = true).assertDoesNotExist()
+        compose.onNodeWithText("Connected").assertExists()
+    }
 
     @Test
     fun existingProfilesWithoutSelectionPromptForSelection() {

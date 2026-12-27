@@ -20,7 +20,7 @@ class DnsCardLayoutTest {
     @get:Rule val compose = createComposeRule()
 
     @Test
-    fun tunnelDnsSubtitleProviderAndTransportHaveCleanVerticalSpacing() {
+    fun remoteDnsSubtitleProviderAndTransportHaveCleanVerticalSpacing() {
         compose.setContent {
             MaterialTheme {
                 RemoteDnsCard(
@@ -31,7 +31,7 @@ class DnsCardLayoutTest {
                 )
             }
         }
-        val titleBounds = compose.onNodeWithText("Tunnel DNS", useUnmergedTree = true)
+        val titleBounds = compose.onNodeWithText("Remote DNS", useUnmergedTree = true)
             .fetchSemanticsNode().boundsInRoot
         val subtitleBounds = compose.onNodeWithText(
             "Resolves domains inside the VPN tunnel",

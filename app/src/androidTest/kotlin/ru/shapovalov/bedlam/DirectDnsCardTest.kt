@@ -194,7 +194,7 @@ class DirectDnsCardTest {
         compose.onNodeWithText("Save").assertIsNotEnabled()
         assertNull(saved)
         compose.onNodeWithText("DNS servers").performTextInput("192.168.1.1")
-        compose.onNodeWithText("Tunnel DNS cannot reach local addresses", substring = true).assertExists()
+        compose.onNodeWithText("Remote DNS cannot reach local addresses", substring = true).assertExists()
         compose.onNodeWithText("Save").assertIsNotEnabled()
         compose.onNodeWithText("DNS servers").performTextReplacement("9.9.9.9")
         compose.onNodeWithText("Save").assertIsEnabled().performClick()
@@ -216,6 +216,6 @@ class DirectDnsCardTest {
             }
         }
         compose.onNodeWithText("Using Cloudflare.", substring = true).assertExists()
-        compose.onNodeWithText("Tunnel DNS cannot reach local addresses", substring = true).assertExists()
+        compose.onNodeWithText("Remote DNS cannot reach local addresses", substring = true).assertExists()
     }
 }

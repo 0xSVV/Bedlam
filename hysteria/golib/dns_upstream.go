@@ -362,7 +362,8 @@ func (u *dnsUpstream) summary() string {
 	for i, server := range u.servers {
 		labels[i] = dnsEndpointLabel(server)
 	}
-	return u.transport + "|" + strings.Join(labels, ",")
+	// Separate URL tokens so the app can sanitize each endpoint independently.
+	return u.transport + "|" + strings.Join(labels, ", ")
 }
 
 func (u *dnsUpstream) close() {

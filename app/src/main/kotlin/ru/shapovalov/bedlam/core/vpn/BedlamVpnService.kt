@@ -431,9 +431,17 @@ class BedlamVpnService : VpnService() {
             val selection = updates.selection.value
             val networkChanged = selection.revision != appliedNetworkRevision
             val network = selection.network
+            if (network == null && !updates.tunDetached) {
+                // Keep capturing traffic, but retire the lost transport now instead
+                // of showing Connected until the next QUIC timeout or new flow.
+                if (networkChanged && client.state.value is ConnectionState.Connected) {
+                    appliedNetworkRevision = selection.revision
+                    resetForNetworkChange()
+                }
+                return
+            }
             var policy: AppliedAppPolicy? = null
             try {
-                if (network == null && !updates.tunDetached) return
                 checkNotNull(network) { "Underlying network lost during TUN replacement" }
                 val plan = buildRoutePlan(systemDnsProvider.directDnsServers(network))
                 val needsInterface = networkChanged || updates.tunDetached ||
@@ -469,13 +477,15 @@ class BedlamVpnService : VpnService() {
                 stopOnItsOwn(SelfStop.ReapplyFailure(e))
                 return
             }
-            if (networkChanged) {
-                suspendRunCatching { client.resetAfterNetworkChange() }
-                    .onFailure { Log.w(TAG, "Network change reset failed", it) }
-                if (!stopWasRequested) vpnSessionCoordinator.recordNetworkChanged()
-            }
+            if (networkChanged) resetForNetworkChange()
             return
         }
+    }
+
+    private suspend fun resetForNetworkChange() {
+        suspendRunCatching { client.resetAfterNetworkChange() }
+            .onFailure { Log.w(TAG, "Network change reset failed", it) }
+        if (!stopWasRequested) vpnSessionCoordinator.recordNetworkChanged()
     }
 
     private fun establishTun(network: Network, plan: RoutePlan, tunConfig: TunConfig): EstablishedTun {

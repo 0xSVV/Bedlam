@@ -29,7 +29,7 @@ func TestDoHDiagnosticsOmitSecretPathAndQuery(t *testing.T) {
 	const querySecret = "private-doh-query-key"
 	rawURL := "https://dns.example:8443/" + pathSecret + "?token=" + querySecret
 
-	cfg, err := parseDNSUpstream(`{"transport":"https","servers":["` + rawURL + `"]}`)
+	cfg, err := parseDNSUpstream(`{"transport":"https","servers":["` + rawURL + `","https://dns.google/dns-query"]}`)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -43,8 +43,8 @@ func TestDoHDiagnosticsOmitSecretPathAndQuery(t *testing.T) {
 	if strings.Contains(summary, pathSecret) || strings.Contains(summary, querySecret) {
 		t.Fatalf("DoH summary leaked secrets: %q", summary)
 	}
-	if summary != "https|https://dns.example:8443" {
-		t.Fatalf("DoH summary = %q, want https|https://dns.example:8443", summary)
+	if want := "https|https://dns.example:8443, https://dns.google"; summary != want {
+		t.Fatalf("DoH summary = %q, want %q", summary, want)
 	}
 
 	srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

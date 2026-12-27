@@ -135,6 +135,26 @@ class LogExporterTest {
     }
 
     @Test
+    fun `TUN summaries preserve public DoH hosts and mask configured custom hosts when sharing`() = runTest {
+        routing.config.value = RoutingConfig(
+            directCustomDns = listOf("https://private.example:8443/path-secret"),
+            customDns = listOf("https://other.example/dns-query?token=secret"),
+        )
+        val exporter = exporter()
+        runCurrent()
+        val message = "TUN started (direct-dns=https|https://private.example:8443, " +
+            "remote-dns=https|https://dns.google, https://other.example)"
+        client.logEntries.emit(logEntry(1).copy(message = message))
+        runCurrent()
+
+        val plain = exporter.export(device, exportedAt, hideAddresses = false)
+        val hidden = exporter.export(device, exportedAt, hideAddresses = true)
+
+        assertTrue(message in plain, plain)
+        assertTrue("TUN started (direct-dns=https|<dns-1>, remote-dns=https|https://dns.google, <dns-2>)" in hidden, hidden)
+    }
+
+    @Test
     fun `both exports remove Realm and DNS credentials without matching profiles`() = runTest {
         val exporter = exporter()
         runCurrent()

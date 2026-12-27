@@ -342,7 +342,7 @@ object RouteChecker {
                 return RouteCheckResult(
                     outcome = RouteOutcome.Vpn,
                     ruleTarget = RouteRuleTarget.DefaultTunnel,
-                    detail = "Tunnel DNS resolver host route (${matchedResolver.asString()})",
+                    detail = "Remote DNS resolver host route (${matchedResolver.asString()})",
                 )
             }
 

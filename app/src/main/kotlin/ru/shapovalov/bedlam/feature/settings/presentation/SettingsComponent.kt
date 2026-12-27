@@ -65,6 +65,7 @@ class SettingsComponent(
                     Child.BatteryReliability
                 }
 
+                Config.Appearance -> Child.Appearance
                 Config.About -> Child.About
             }
         },
@@ -99,6 +100,10 @@ class SettingsComponent(
         navigation.pushNew(Config.BatteryReliability)
     }
 
+    fun onOpenAppearance() {
+        navigation.pushNew(Config.Appearance)
+    }
+
     fun onOpenAbout() {
         navigation.pushNew(Config.About)
     }
@@ -128,6 +133,7 @@ class SettingsComponent(
         data class AppSelection(val component: AppSelectionComponent) : Child
         data class Routing(val component: RoutingComponent) : Child
         data object BatteryReliability : Child
+        data object Appearance : Child
         data object About : Child
     }
 
@@ -144,6 +150,9 @@ class SettingsComponent(
 
         @Serializable
         data object BatteryReliability : Config
+
+        @Serializable
+        data object Appearance : Config
 
         @Serializable
         data object About : Config
