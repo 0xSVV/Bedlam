@@ -164,6 +164,7 @@ fun SettingsContent(
                     onSetThemeMode = { mode -> scope.launch { preferences.setThemeMode(mode) } },
                     onSetDynamicColor = { enabled -> scope.launch { preferences.setDynamicColor(enabled) } },
                     onSetRoseButton = { enabled -> scope.launch { preferences.setRoseButton(enabled) } },
+                    onSetSeasonalDetails = { enabled -> scope.launch { preferences.setSeasonalDetails(enabled) } },
                     onBack = component::onBack,
                 )
             }
@@ -682,11 +683,15 @@ private fun appearanceSubtitle(appearance: AppearanceSettings): String {
     } else {
         R.string.settings_appearance_bedlam_colors
     }
-    return buildList {
-        add(appearance.themeMode.label())
-        add(stringResource(palette))
-        if (appearance.roseButton) add(stringResource(R.string.settings_appearance_rose))
-    }.joinToString(SUMMARY_SEPARATOR)
+    val button = stringResource(
+        if (appearance.roseButton) R.string.settings_appearance_rose else R.string.settings_appearance_classic
+    )
+    val theme = appearance.themeMode.label() + SUMMARY_SEPARATOR + stringResource(palette)
+    return if (appearance.seasonalDetails) {
+        "$theme\n$button" + SUMMARY_SEPARATOR + stringResource(R.string.settings_appearance_seasonal_details)
+    } else {
+        theme + SUMMARY_SEPARATOR + button
+    }
 }
 
 @Composable

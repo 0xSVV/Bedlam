@@ -11,6 +11,7 @@ import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.BoxWithConstraintsScope
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -29,6 +30,7 @@ import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.union
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.rememberLazyListState
@@ -52,6 +54,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -76,13 +79,14 @@ import ru.shapovalov.bedlam.R
 import ru.shapovalov.bedlam.feature.dashboard.presentation.DashboardComponent
 import ru.shapovalov.bedlam.feature.dashboard.presentation.DashboardStore
 import ru.shapovalov.bedlam.ui.layout.windowHeight
+import ru.shapovalov.bedlam.ui.theme.LocalAppearance
 import ru.shapovalov.bedlam.ui.theme.spacing
 import ru.shapovalov.hysteria.ConnectionState
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun DashboardContent(component: DashboardComponent, modifier: Modifier = Modifier) {
-    val state by component.state.collectAsStateWithLifecycle()
+    val state = component.state.collectAsStateWithLifecycle().value
     val resumed by component.isResumed.collectAsStateWithLifecycle()
     val clipboard = LocalClipboard.current
     val context = LocalContext.current
@@ -120,7 +124,7 @@ fun DashboardContent(component: DashboardComponent, modifier: Modifier = Modifie
         if (connectionFailure) connectionSnackbar.value = snackbar
     }
     val inErrorState = state.connectionState is ConnectionState.Error
-    LaunchedEffect(inErrorState) {
+    SideEffect(inErrorState) {
         if (!inErrorState) connectionSnackbar.value?.cancel()
     }
     BackHandler(enabled = state.pendingSwitchProfileId != null) { component.onCancelSwitch() }
@@ -139,19 +143,22 @@ fun DashboardContent(component: DashboardComponent, modifier: Modifier = Modifie
         .only(WindowInsetsSides.Bottom)
     val narrowListState = rememberLazyListState()
     var heroButtonsVisible by remember { mutableStateOf(true) }
-    val pendingSwitchTarget = state.pendingSwitchProfile
+    val pendingSwitchTarget = state.pendingSwitchProfileId?.let { state.pendingSwitchProfile }
     val showStickySwitchBar = pendingSwitchTarget != null && !heroButtonsVisible
     val extraBottomForStickyBar = if (showStickySwitchBar) StickySwitchBarReserveHeight else 0.dp
     val showTopImportAction = state.profilesLoaded && state.profiles.isNotEmpty()
+    val seasonalDetails = LocalAppearance.current.seasonalDetails
     val hero: @Composable () -> Unit = {
+        val activeProfile = state.activeProfile
         ConnectionHero(
             connectionState = state.displayedConnectionState,
             connectedSinceMillis = state.connectedSinceMillis,
-            hasActiveProfile = state.activeProfile != null,
+            hasActiveProfile = activeProfile != null,
             hasProfiles = state.profiles.isNotEmpty(),
-            activeProfileName = state.activeProfile?.name,
+            seasonalDetails = seasonalDetails,
+            activeProfileName = activeProfile?.name,
             activeLatency = state.displayedProfileId?.let { state.latencies[it] },
-            pendingSwitchName = state.pendingSwitchProfile?.name,
+            pendingSwitchName = pendingSwitchTarget?.name,
             onToggle = component::onToggleConnection,
             onConfirmSwitch = component::onConfirmSwitch,
             onCancelSwitch = component::onCancelSwitch,
@@ -162,12 +169,10 @@ fun DashboardContent(component: DashboardComponent, modifier: Modifier = Modifie
             onActionButtonsVisibilityChanged = { heroButtonsVisible = it },
         )
     }
-    BoxWithConstraints(
-        modifier = modifier
-            .fillMaxSize()
-            .windowInsetsPadding(
-                WindowInsets.safeDrawing.only(WindowInsetsSides.Top + WindowInsetsSides.Horizontal)
-            ),
+    DashboardSurface(
+        modifier = modifier,
+        seasonalDetails = seasonalDetails,
+        fireworks = state.showFireworks,
     ) {
         val expanded = maxWidth >= ExpandedWidthBreakpoint ||
             (maxWidth >= LandscapeTwoColumnMinWidth && isCompactHeight)
@@ -287,6 +292,33 @@ fun DashboardContent(component: DashboardComponent, modifier: Modifier = Modifie
                 }
             }
         }
+    }
+}
+
+// Route tests update latency independently of the tunnel. They must never change its decoration.
+internal val DashboardStore.State.showFireworks: Boolean
+    get() = displayedConnectionState is ConnectionState.Connected && !isSwitching && pendingSwitchProfileId == null
+
+@Composable
+private fun DashboardSurface(
+    modifier: Modifier,
+    seasonalDetails: Boolean,
+    fireworks: Boolean,
+    content: @Composable BoxWithConstraintsScope.() -> Unit,
+) {
+    Box(modifier.fillMaxSize(), contentAlignment = Alignment.TopCenter) {
+        // The background spans the window. Only the scrolling content observes the width cap and insets.
+        if (seasonalDetails) {
+            WinterParticles(fireworks, Modifier.matchParentSize())
+        }
+        BoxWithConstraints(
+            modifier = Modifier.widthIn(max = DashboardMaxWidth)
+                .fillMaxSize()
+                .windowInsetsPadding(
+                    WindowInsets.safeDrawing.only(WindowInsetsSides.Top + WindowInsetsSides.Horizontal)
+                ),
+            content = content,
+        )
     }
 }
 
@@ -457,6 +489,7 @@ private fun DashboardStore.ErrorReason.resolve(): String = when (this) {
     }
 }
 
+private val DashboardMaxWidth = 1200.dp
 private val ExpandedWidthBreakpoint = 840.dp
 private val LandscapeTwoColumnMinWidth = 600.dp
 private val CompactHeightBreakpoint = 500.dp

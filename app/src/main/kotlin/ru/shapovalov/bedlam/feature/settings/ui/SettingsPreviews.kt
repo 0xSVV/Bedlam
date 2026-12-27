@@ -149,10 +149,11 @@ private fun SettingsRootPreview(
 private fun AppearancePreview() {
     SettingsPreview {
         AppearanceContent(
-            appearance = AppearanceSettings(roseButton = true),
+            appearance = AppearanceSettings(),
             onSetThemeMode = {},
             onSetDynamicColor = {},
             onSetRoseButton = {},
+            onSetSeasonalDetails = {},
             onBack = {},
         )
     }

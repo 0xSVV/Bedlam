@@ -17,7 +17,9 @@ Connect an API 33+ emulator or supported physical device, then run:
 
 Generated `baseline-prof.txt` and `startup-prof.txt` files are saved under `app/src/main/generated/baselineProfiles` and should be committed after regeneration. App and Hysteria Kotlin rules are included; fixture classes are excluded. Library profiles are also merged by AGP. Profile generation is explicit so an ordinary release build does not need a connected device.
 
-The startup generator records only launch code in the Startup Profile. The other generator records navigation, app and log scrolling, large network details, About, connection morphing, and session skeleton rendering in the Baseline Profile. The fixed loading states call the same production composables without depending on network response times.
+The startup generator records only launch code in the Startup Profile. The other generator records navigation, app and log scrolling, large network details, About, connection animations, and session skeleton rendering in the Baseline Profile. The rendering scenarios use the production composables without opening a tunnel.
+
+Compare `connectionMorph` with `winterClassic` for the Classic button and `roseConnecting` with `winterConnecting` for the breathing Rose. Each pair runs the same connection state with seasonal details off and on. `winterConnected` measures snowfall and fireworks behind the open Rose.
 
 ## Run benchmarks
 

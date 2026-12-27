@@ -21,6 +21,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.drawscope.clipPath
 import androidx.compose.ui.graphics.drawscope.scale
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.Dp
 import androidx.graphics.shapes.Morph
@@ -34,6 +35,7 @@ import ru.shapovalov.bedlam.ui.theme.dynamicColorsActive
 @Composable
 internal fun RoseButton(
     stage: ConnectionButtonStage,
+    ice: ButtonIce?,
     isConfirming: Boolean,
     morph: ConnectionButtonMorph,
     @DrawableRes iconRes: Int,
@@ -54,14 +56,17 @@ internal fun RoseButton(
     val scheme = MaterialTheme.motionScheme
     val dynamicColor = LocalAppearance.current.dynamicColorsActive
     val palette = remember(colors, dynamicColor) { RosePalette(colors, dynamicColor) }
-    val renderer = remember(palette) { RoseRenderer(palette) }
+    val renderer = remember(palette) { RoseRenderer(palette, lightSurface = colors.surface.luminance() >= 0.5f) }
+    val fade = remember { ButtonFaceFade() }
     val accent = animateColorAsState(palette.accent(stage), scheme.slowEffectsSpec(), label = "rose-color")
     val interactions = remember { MutableInteractionSource() }
     val pressed by interactions.collectIsPressedAsState()
     val pressScale = animateFloatAsState(if (pressed) 0.92f else 1f, scheme.fastSpatialSpec(), label = "rose-press")
     val showIcon = isConfirming || stage != ConnectionButtonStage.Connecting || motion.motionDisabled
     val shade = animateFloatAsState(if (showIcon) 1f else 0f, scheme.defaultEffectsSpec(), label = "rose-heart")
-    val tint = if (isConfirming) colors.onPrimary else Color.White
+    val confirmFace = if (ice != null) colors.primaryContainer else colors.primary
+    val confirmTint = if (ice != null) colors.onPrimaryContainer else colors.onPrimary
+    val tint = if (isConfirming) confirmTint else Color.White
     val shape = morph.button
     val polygon = remember(shape.fromShape, shape.toShape) { Morph(shape.fromShape, shape.toShape) }
     val geometry = remember { MorphGeometry() }
@@ -80,20 +85,29 @@ internal fun RoseButton(
                 if (size.minDimension == 0f) return@drawWithContent
                 val containerScale = diameter / size.minDimension
                 scale(containerScale) {
+                    val reveal = 1f - split * 0.5f
                     if (split < 1f) {
                         with(renderer) {
                             drawRose(
                                 openness = motion.openness * (1f - split),
                                 phase = motion.phase,
-                                reveal = 1f - split * 0.5f,
+                                reveal = reveal,
                                 accent = accent.value,
                                 icon = shade.value.coerceIn(0f, 1f),
+                                ice = ice,
                             )
                         }
                     }
                     val outline = if (split > 0f) {
                         val path = geometry.path(polygon, shape.progress, size)
-                        drawPath(path, colors.primary, alpha = split)
+                        if (ice == null) {
+                            drawPath(path, confirmFace, alpha = split)
+                        } else with(fade) {
+                            drawFaceAtOpacity(split) {
+                                drawPath(path, confirmFace)
+                                clipPath(path) { with(ice) { drawIce(path) } }
+                            }
+                        }
                         path
                     } else {
                         renderer.outline
@@ -114,6 +128,13 @@ internal fun RoseButton(
             ),
         contentAlignment = Alignment.Center,
     ) {
-        ConnectionButtonIcon(visible = showIcon, iconRes = iconRes, tint = { tint }, motionScheme = scheme)
+        ConnectionButtonIcon(
+            visible = showIcon,
+            iconRes = iconRes,
+            tint = {
+                if (ice == null) tint else if (morph.split > 0.4f) confirmTint else Color.White
+            },
+            motionScheme = scheme,
+        )
     }
 }

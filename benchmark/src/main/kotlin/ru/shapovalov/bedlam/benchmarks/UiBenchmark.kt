@@ -51,6 +51,10 @@ class UiBenchmark {
     ) { openAbout() }
 
     @Test fun connectionMorph() = render("connecting")
+    @Test fun roseConnecting() = render("roseConnecting")
+    @Test fun winterClassic() = render("winterClassic")
+    @Test fun winterConnecting() = render("winterConnecting")
+    @Test fun winterConnected() = render("winterConnected")
     @Test fun sessionSkeleton() = render("shimmer")
 
     private fun render(scenario: String) = rule.measureRepeated(

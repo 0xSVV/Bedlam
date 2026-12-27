@@ -13,7 +13,7 @@ import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.runtime.CompositionLocalProvider
-import androidx.compose.runtime.getValue
+import androidx.compose.runtime.SideEffect
 import androidx.core.splashscreen.SplashScreen.Companion.installSplashScreen
 import androidx.core.view.WindowCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -80,7 +80,7 @@ class MainActivity : ComponentActivity() {
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
-        installSplashScreen()
+        val splash = installSplashScreen()
         super.onCreate(savedInstanceState)
         WindowCompat.enableEdgeToEdge(window)
         val nightMode = resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK
@@ -113,10 +113,13 @@ class MainActivity : ComponentActivity() {
         if (savedInstanceState == null) handleImportIntent(intent)
 
         val appearancePreferences = appComponent.appearancePreferences
+        // The preferences can arrive between composition and pre-draw. Wait for the themed UI itself.
+        var themeReady = false
+        splash.setKeepOnScreenCondition { !themeReady }
         setContent {
-            val appearance by appearancePreferences.settings.collectAsStateWithLifecycle(
+            val appearance = appearancePreferences.settings.collectAsStateWithLifecycle(
                 initialValue = appearancePreferences.current,
-            )
+            ).value ?: return@setContent
             val systemDark = isSystemInDarkTheme()
             val darkTheme = when (appearance.themeMode) {
                 ThemeMode.System -> systemDark
@@ -130,6 +133,7 @@ class MainActivity : ComponentActivity() {
                     }
                 }
             }
+            SideEffect(Unit) { themeReady = true }
         }
     }
 

@@ -17,7 +17,8 @@ Bedlam publishes signed per-ABI (arm64-v8a, armeabi-v7a, x86_64) and universal A
 - A live log viewer with level filters. Each export starts with the visible entries and public addresses hidden. Check the preview before sharing because site names, ports and local addresses can remain visible.
 - Reconnects on its own: QUIC keep-alive, a watchdog that probes a stalled tunnel and re-resolves the server address, and an immediate re-dial when the network switches between Wi-Fi and mobile.
 - A Quick Settings tile, always-on VPN support, and a foreground service that holds up under aggressive battery management.
-- In Settings → Appearance, choose System, Light or Dark, enable dynamic colors on Android 12 or later, and preview the Classic or Rose connection button.
+- In Settings → Appearance, choose System, Light or Dark and enable dynamic colors on Android 12 or later. Rose and Seasonal details are on by default. You can switch to Classic or turn off the winter effects independently.
+- With Seasonal details on, snow drifts across the dashboard behind the controls and fireworks appear when connected. Both button styles stay frosted as they change shape. Tap the preview in Appearance to try the animation without starting a VPN connection. The same setting adds twinkling lights to About.
 - In-app updates from GitHub releases. Bedlam offers a new version on launch with its release notes, shows download progress, and installs the APK that matches the device ABI.
 
 The UI is Jetpack Compose and Material 3 over a unidirectional architecture. It makes no analytics or tracking calls. Network requests cover the tunnel, HTTPS latency tests, the route sources you add, Session IP lookups (`ipapi.co` and `ipify.org`), optional speed tests (`speed.cloudflare.com`), and the release check against GitHub.

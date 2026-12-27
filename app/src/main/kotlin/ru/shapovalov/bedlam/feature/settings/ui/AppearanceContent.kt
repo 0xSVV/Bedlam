@@ -5,6 +5,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.WindowInsets
@@ -40,7 +41,11 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.MotionDurationScale
 import androidx.compose.ui.input.nestedscroll.nestedScroll
+import androidx.compose.ui.layout.LayoutBoundsHolder
+import androidx.compose.ui.layout.layoutBounds
+import androidx.compose.ui.layout.onVisibilityChanged
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
@@ -55,7 +60,10 @@ import ru.shapovalov.bedlam.core.theme.AppearanceSettings
 import ru.shapovalov.bedlam.core.theme.ThemeMode
 import ru.shapovalov.bedlam.feature.dashboard.ui.ConnectionButton
 import ru.shapovalov.bedlam.feature.dashboard.ui.ConnectionButtonStage
+import ru.shapovalov.bedlam.feature.dashboard.ui.FireworkMillis
+import ru.shapovalov.bedlam.feature.dashboard.ui.WinterParticles
 import ru.shapovalov.bedlam.ui.layout.AdaptiveRadioGroup
+import ru.shapovalov.bedlam.ui.layout.windowHeight
 import ru.shapovalov.bedlam.ui.theme.spacing
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalMaterial3ExpressiveApi::class)
@@ -65,6 +73,7 @@ internal fun AppearanceContent(
     onSetThemeMode: (ThemeMode) -> Unit,
     onSetDynamicColor: (Boolean) -> Unit,
     onSetRoseButton: (Boolean) -> Unit,
+    onSetSeasonalDetails: (Boolean) -> Unit,
     onBack: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -92,8 +101,11 @@ internal fun AppearanceContent(
             )
         },
     ) { padding ->
+        val viewport = remember { LayoutBoundsHolder() }
         Column(
-            modifier = Modifier.fillMaxSize().padding(padding).verticalScroll(rememberScrollState())
+            modifier = Modifier.fillMaxSize().padding(padding)
+                .layoutBounds(viewport)
+                .verticalScroll(rememberScrollState())
                 .padding(horizontal = spacing.large, vertical = spacing.small),
             verticalArrangement = Arrangement.spacedBy(spacing.large),
         ) {
@@ -124,73 +136,130 @@ internal fun AppearanceContent(
                         onPick = onSetThemeMode,
                         modifier = Modifier.padding(start = spacing.large, end = spacing.large, top = spacing.medium),
                     )
-                    DynamicColorSetting(appearance.dynamicColor, onSetDynamicColor)
+                    val supportsDynamicColor = Build.VERSION.SDK_INT >= Build.VERSION_CODES.S
+                    AppearanceSwitch(
+                        title = stringResource(R.string.settings_appearance_dynamic_colors),
+                        summary = stringResource(
+                            if (supportsDynamicColor) R.string.settings_appearance_dynamic_summary
+                            else R.string.settings_appearance_dynamic_unavailable
+                        ),
+                        checked = supportsDynamicColor && appearance.dynamicColor,
+                        enabled = supportsDynamicColor,
+                        onChange = onSetDynamicColor,
+                    )
                 }
             }
             Surface(shape = RoundedCornerShape(24.dp), color = colors.surfaceContainerLow) {
-                Column(
-                    Modifier.padding(spacing.large),
-                    verticalArrangement = Arrangement.spacedBy(spacing.medium),
-                ) {
-                    Text(
-                        stringResource(R.string.settings_appearance_connection_button),
-                        style = MaterialTheme.typography.titleMediumEmphasized,
-                        modifier = Modifier.semantics { heading() },
-                    )
-                    ButtonPreview(appearance.roseButton)
-                    AdaptiveRadioGroup(
-                        selected = appearance.roseButton,
-                        options = listOf(false, true),
-                        labels = listOf(
-                            stringResource(R.string.settings_appearance_classic),
-                            stringResource(R.string.settings_appearance_rose),
-                        ),
-                        onPick = onSetRoseButton,
-                    )
-                }
+                ConnectionButtonSettings(appearance, viewport, onSetRoseButton, onSetSeasonalDetails)
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3ExpressiveApi::class)
+@Composable
+private fun ConnectionButtonSettings(
+    appearance: AppearanceSettings,
+    viewport: LayoutBoundsHolder,
+    onSetRoseButton: (Boolean) -> Unit,
+    onSetSeasonalDetails: (Boolean) -> Unit,
+) {
+    val spacing = MaterialTheme.spacing
+    BoxWithConstraints(Modifier.fillMaxWidth()) {
+        val sideBySide = maxWidth >= 560.dp
+        val compact = sideBySide && windowHeight() < 500.dp
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Column(Modifier.weight(1f)) {
+                Text(
+                    stringResource(R.string.settings_appearance_connection_button),
+                    style = MaterialTheme.typography.titleMediumEmphasized,
+                    modifier = Modifier.padding(start = spacing.large, end = spacing.large, top = spacing.large)
+                        .semantics { heading() },
+                )
+                if (!sideBySide) ButtonPreview(appearance, viewport)
+                AdaptiveRadioGroup(
+                    selected = appearance.roseButton,
+                    options = listOf(false, true),
+                    labels = listOf(
+                        stringResource(R.string.settings_appearance_classic),
+                        stringResource(R.string.settings_appearance_rose),
+                    ),
+                    onPick = onSetRoseButton,
+                    modifier = Modifier.padding(start = spacing.large, end = spacing.large, top = spacing.medium),
+                )
+                AppearanceSwitch(
+                    title = stringResource(R.string.settings_appearance_seasonal_details),
+                    summary = stringResource(R.string.settings_appearance_seasonal_summary),
+                    checked = appearance.seasonalDetails,
+                    onChange = onSetSeasonalDetails,
+                )
+            }
+            if (sideBySide) {
+                ButtonPreview(
+                    appearance = appearance,
+                    viewport = viewport,
+                    modifier = Modifier.weight(1f).padding(bottom = spacing.medium),
+                    compact = compact,
+                )
             }
         }
     }
 }
 
 @Composable
-private fun DynamicColorSetting(value: Boolean, onChange: (Boolean) -> Unit) {
+private fun AppearanceSwitch(
+    title: String,
+    summary: String,
+    checked: Boolean,
+    onChange: (Boolean) -> Unit,
+    enabled: Boolean = true,
+) {
     val spacing = MaterialTheme.spacing
-    val available = Build.VERSION.SDK_INT >= Build.VERSION_CODES.S
-    val checked = available && value
     Row(
         modifier = Modifier.fillMaxWidth()
-            .toggleable(value = checked, enabled = available, role = Role.Switch, onValueChange = onChange)
+            .toggleable(value = checked, enabled = enabled, role = Role.Switch, onValueChange = onChange)
             .padding(start = spacing.large, end = spacing.large, top = spacing.medium, bottom = spacing.large),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(spacing.medium),
     ) {
         Column(Modifier.weight(1f)) {
-            Text(stringResource(R.string.settings_appearance_dynamic_colors), style = MaterialTheme.typography.bodyLarge)
+            Text(title, style = MaterialTheme.typography.bodyLarge)
             Text(
-                stringResource(
-                    if (available) R.string.settings_appearance_dynamic_summary
-                    else R.string.settings_appearance_dynamic_unavailable
-                ),
+                summary,
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
         }
-        Switch(checked = checked, enabled = available, onCheckedChange = null)
+        Switch(checked = checked, enabled = enabled, onCheckedChange = null)
     }
 }
 
 @Composable
-private fun ButtonPreview(roseButton: Boolean) {
-    // All transitions are local to the preview. Changing styles also cancels a running demo.
-    var stage by remember(roseButton) { mutableStateOf(ConnectionButtonStage.Idle) }
-    LaunchedEffect(stage) {
-        if (stage == ConnectionButtonStage.Connecting) {
-            delay(1_400)
-            stage = ConnectionButtonStage.Connected
-        } else if (stage == ConnectionButtonStage.Connected) {
-            delay(1_800)
-            stage = ConnectionButtonStage.Idle
+private fun ButtonPreview(
+    appearance: AppearanceSettings,
+    viewport: LayoutBoundsHolder,
+    modifier: Modifier = Modifier,
+    compact: Boolean = false,
+) {
+    val roseButton = appearance.roseButton
+    val seasonalDetails = appearance.seasonalDetails
+    var previewVisible by remember { mutableStateOf(false) }
+    // Keep the button available for accessibility scrolling, but cancel any demo when it leaves view.
+    var stage by remember(roseButton, seasonalDetails, previewVisible) { mutableStateOf(ConnectionButtonStage.Idle) }
+    if (stage != ConnectionButtonStage.Idle) {
+        LaunchedEffect(stage) {
+            // Match the system animation speed, keeping each caption readable when motion is disabled.
+            val durationScale = coroutineContext[MotionDurationScale]?.scaleFactor?.takeIf { it > 0f } ?: 1f
+            if (stage == ConnectionButtonStage.Connecting) {
+                // Let the petals complete one breath before opening the heart.
+                val duration = if (roseButton) ConnectionButtonStage.Connecting.waveMillis + 200 else 1_400
+                delay((duration * durationScale).toLong())
+                stage = ConnectionButtonStage.Connected
+            } else {
+                val duration = if (seasonalDetails) 2 * FireworkMillis else 1_800
+                delay((duration * durationScale).toLong())
+                stage = ConnectionButtonStage.Idle
+            }
         }
     }
     val description = stringResource(R.string.settings_appearance_preview_cd)
@@ -201,11 +270,24 @@ private fun ButtonPreview(roseButton: Boolean) {
             else -> R.string.settings_appearance_preview
         }
     )
-    Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
-        Box(Modifier.height(164.dp), contentAlignment = Alignment.Center) {
+    val spacing = MaterialTheme.spacing
+    Column(
+        modifier = modifier.fillMaxWidth().padding(top = spacing.medium),
+        horizontalAlignment = Alignment.CenterHorizontally,
+    ) {
+        Box(
+            modifier = Modifier.fillMaxWidth().height(if (compact) 152.dp else 192.dp)
+                .onVisibilityChanged(minFractionVisible = 0f, viewportBounds = viewport) { previewVisible = it },
+            contentAlignment = Alignment.Center,
+        ) {
+            if (seasonalDetails && previewVisible) {
+                WinterParticles(stage == ConnectionButtonStage.Connected, Modifier.matchParentSize())
+            }
             ConnectionButton(
                 stage = stage,
                 roseButton = roseButton,
+                seasonalDetails = seasonalDetails,
+                compactHeight = compact,
                 onClick = {
                     stage = if (stage == ConnectionButtonStage.Idle) {
                         ConnectionButtonStage.Connecting

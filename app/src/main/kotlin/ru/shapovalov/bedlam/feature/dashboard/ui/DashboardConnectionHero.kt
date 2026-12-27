@@ -1,6 +1,7 @@
 package ru.shapovalov.bedlam.feature.dashboard.ui
 
 import android.os.SystemClock
+import androidx.annotation.StringRes
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.ContentTransform
 import androidx.compose.animation.SizeTransform
@@ -71,6 +72,7 @@ internal fun ConnectionHero(
     activeProfileName: String? = null,
     activeLatency: LatencyResult? = null,
     roseButton: Boolean = LocalAppearance.current.roseButton,
+    seasonalDetails: Boolean = LocalAppearance.current.seasonalDetails,
     pendingSwitchName: String?,
     onToggle: () -> Unit,
     onConfirmSwitch: () -> Unit,
@@ -83,6 +85,10 @@ internal fun ConnectionHero(
 ) {
     val spacing = MaterialTheme.spacing
     val colorScheme = MaterialTheme.colorScheme
+    val textBacking = if (seasonalDetails) {
+        val surface = colorScheme.surface
+        remember(surface) { Modifier.softenSnowBehindText(surface) }
+    } else Modifier
     val motionScheme = MaterialTheme.motionScheme
     val isConnected = connectionState is ConnectionState.Connected
     val isConnecting = connectionState is ConnectionState.Connecting ||
@@ -131,6 +137,7 @@ internal fun ConnectionHero(
         }
         AnimatedContent(
             targetState = targetHeadline,
+            modifier = textBacking,
             transitionSpec = {
                 heroTextTransition(
                     motionScheme = motionScheme,
@@ -180,6 +187,7 @@ internal fun ConnectionHero(
         }
         AnimatedContent(
             targetState = subtitle,
+            modifier = textBacking,
             transitionSpec = {
                 val enter = fadeIn(motionScheme.defaultEffectsSpec())
                 val exit = fadeOut(motionScheme.fastEffectsSpec())
@@ -217,6 +225,7 @@ internal fun ConnectionHero(
         ConnectionButton(
             stage = stage,
             roseButton = roseButton,
+            seasonalDetails = seasonalDetails,
             compactHeight = compactHeight,
             isBlueprint = isBlueprint,
             enabled = !isBlueprint || !isImporting,
@@ -249,12 +258,13 @@ internal fun ConnectionHero(
                 color = if (isConnected || isBlueprint) colorScheme.primary else colorScheme.onSurfaceVariant,
                 modifier = Modifier
                     .padding(top = spacing.small)
+                    .then(textBacking)
                     .clearAndSetSemantics {},
             )
         }
         if (isBlueprint) {
             TextButton(onClick = { showWhereToGetHelp = true }) {
-                Text(stringResource(R.string.dashboard_empty_help_link))
+                Text(stringResource(R.string.dashboard_empty_help_link), modifier = textBacking)
             }
         }
         Spacer(Modifier.height(if (compactHeight) spacing.small else spacing.medium))
@@ -304,6 +314,7 @@ internal fun ConnectionHero(
             Spacer(Modifier.height(spacing.small))
             Text(
                 text = stringResource(R.string.dashboard_select_profile_hint),
+                modifier = textBacking,
                 style = MaterialTheme.typography.bodySmall,
                 color = colorScheme.onSurfaceVariant,
             )
@@ -312,6 +323,7 @@ internal fun ConnectionHero(
             Spacer(Modifier.height(spacing.small))
             Text(
                 text = connectionState.message,
+                modifier = textBacking,
                 style = MaterialTheme.typography.bodySmall,
                 color = colorScheme.error,
                 textAlign = TextAlign.Center,
@@ -384,14 +396,7 @@ private fun ConnectedDurationHeadline(
     }
     val durationText = formatDuration(elapsedSeconds.longValue)
     val durationCd = stringResource(R.string.dashboard_connected_for, durationText)
-    // The test can fail independently of the authenticated tunnel.
-    val check = when (latency) {
-        LatencyResult.Measuring -> stringResource(R.string.dashboard_check_running)
-        LatencyResult.TimedOut -> stringResource(R.string.dashboard_check_timeout)
-        LatencyResult.Unreachable -> stringResource(R.string.dashboard_check_failed)
-        LatencyResult.NoNetwork, LatencyResult.ConnectionFailed -> stringResource(R.string.dashboard_check_unavailable)
-        null, LatencyResult.Idle, is LatencyResult.Success -> null
-    }
+    val check = latency.checkMessageRes()?.let { stringResource(it) }
     Text(
         text = if (check == null) durationText else "$durationText · $check",
         style = style,
@@ -406,6 +411,15 @@ private fun ConnectedDurationHeadline(
             if (check != null) stateDescription = check
         },
     )
+}
+
+@StringRes
+private fun LatencyResult?.checkMessageRes(): Int? = when (this) {
+    LatencyResult.Measuring -> R.string.dashboard_check_running
+    LatencyResult.TimedOut -> R.string.dashboard_check_timeout
+    LatencyResult.Unreachable -> R.string.dashboard_check_failed
+    LatencyResult.NoNetwork, LatencyResult.ConnectionFailed -> R.string.dashboard_check_unavailable
+    null, LatencyResult.Idle, is LatencyResult.Success -> null
 }
 
 @Composable

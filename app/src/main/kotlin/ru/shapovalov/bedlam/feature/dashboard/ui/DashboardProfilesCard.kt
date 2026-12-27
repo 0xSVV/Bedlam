@@ -68,6 +68,7 @@ import androidx.compose.ui.unit.dp
 import ru.shapovalov.bedlam.R
 import ru.shapovalov.bedlam.core.latency.LatencyResult
 import ru.shapovalov.bedlam.core.profile.domain.model.Profile
+import ru.shapovalov.bedlam.ui.theme.LocalAppearance
 import ru.shapovalov.bedlam.ui.theme.extendedColors
 import ru.shapovalov.bedlam.ui.theme.spacing
 import ru.shapovalov.hysteria.api.serverDisplayAddress
@@ -198,6 +199,10 @@ private fun ProfilesSectionHeader(
 ) {
     val spacing = MaterialTheme.spacing
     val colorScheme = MaterialTheme.colorScheme
+    val textBacking = if (LocalAppearance.current.seasonalDetails) {
+        val surface = colorScheme.surface
+        remember(surface) { Modifier.softenSnowBehindText(surface) }
+    } else Modifier
     val spinRotation = if (isMeasuring) {
         rememberInfiniteTransition(label = "ping-all-spin").animateFloat(
             initialValue = 0f,
@@ -228,7 +233,7 @@ private fun ProfilesSectionHeader(
             text = stringResource(R.string.dashboard_profiles_section_count, profileCount),
             style = MaterialTheme.typography.labelLargeEmphasized,
             color = colorScheme.onSurfaceVariant,
-            modifier = Modifier.semantics { heading() },
+            modifier = textBacking.semantics { heading() },
         )
         if (profileCount >= 2) {
             TextButton(
@@ -239,7 +244,7 @@ private fun ProfilesSectionHeader(
                     contentColor = actionColor,
                     disabledContentColor = actionColor,
                 ),
-                modifier = Modifier.semantics {
+                modifier = textBacking.semantics {
                     contentDescription = if (isMeasuring) actionLabel else pingAllCd
                 },
             ) {

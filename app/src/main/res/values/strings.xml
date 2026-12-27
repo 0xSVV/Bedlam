@@ -149,6 +149,8 @@
     <string name="settings_appearance_preview">Tap to preview</string>
     <string name="settings_appearance_preview_cd">Preview connection button</string>
     <string name="settings_appearance_rose">Rose</string>
+    <string name="settings_appearance_seasonal_details">Seasonal details</string>
+    <string name="settings_appearance_seasonal_summary">Snow, ice and lights</string>
     <string name="settings_appearance_system">System</string>
     <string name="settings_appearance_light">Light</string>
     <string name="settings_appearance_dark">Dark</string>

@@ -52,7 +52,9 @@ class BaselineProfileGenerator {
         scrollList()
         renderScenario("shimmer")
         Thread.sleep(2_000)
-        renderScenario("connecting")
-        Thread.sleep(2_000)
+        for (scenario in listOf("connecting", "winterConnecting", "winterConnected")) {
+            renderScenario(scenario)
+            Thread.sleep(3_000)
+        }
     }
 }

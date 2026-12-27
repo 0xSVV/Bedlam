@@ -35,17 +35,22 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.layout.boundsInWindow
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.toRect
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ColorProducer
 import androidx.compose.ui.graphics.Paint
+import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.compositeOver
+import androidx.compose.ui.graphics.drawscope.ContentDrawScope
+import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.clipPath
 import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
@@ -53,9 +58,11 @@ import androidx.compose.ui.graphics.drawscope.scale
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.withSaveLayer
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.IntOffset
@@ -70,6 +77,7 @@ import kotlin.math.roundToInt
 internal fun ConnectionButton(
     stage: ConnectionButtonStage,
     roseButton: Boolean,
+    seasonalDetails: Boolean,
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
     compactHeight: Boolean = false,
@@ -129,25 +137,40 @@ internal fun ConnectionButton(
         null
     }
 
+    // Keep the ice attached to the morph, independent of the ambient particle effect.
+    // The dashed import target and the failure palette retain their own styling.
+    val ice = if (seasonalDetails && !isBlueprint && (!isError || isConfirming || buttonMorph.isSplit)) {
+        val dark = colorScheme.surface.luminance() < 0.5f
+        val density = LocalDensity.current.density
+        remember(dark, density) { ButtonIce(dark, density) }
+    } else null
+    // The ice face is pale in the light theme and dark in the dark theme. Use
+    // container tones for the changing polygons so the action glyph stays legible.
+    val solidPrimary = (isConfirming || isConnecting) && ice == null
     val connectionButtonColorState = animateColorAsState(
         targetValue = when {
-            isBlueprint -> colorScheme.surfaceContainerLow.copy(alpha = BlueprintFillAlpha)
-            isConfirming || isConnecting -> colorScheme.primary
+            isBlueprint -> {
+                val fill = colorScheme.surfaceContainerLow.copy(alpha = BlueprintFillAlpha)
+                // Preserve the translucent appearance while hiding snow behind the import target.
+                if (seasonalDetails) fill.compositeOver(colorScheme.surface) else fill
+            }
+            solidPrimary -> colorScheme.primary
+            isConfirming || isConnecting || isConnected -> colorScheme.primaryContainer
             isError -> colorScheme.errorContainer
-            isConnected -> colorScheme.primaryContainer
             else -> colorScheme.surfaceContainerHigh
         },
         animationSpec = motionScheme.defaultEffectsSpec(),
         label = "connection-button-color",
     )
+    val contentColor = when {
+        isBlueprint -> colorScheme.primary
+        solidPrimary -> colorScheme.onPrimary
+        isConfirming || isConnecting || isConnected -> colorScheme.onPrimaryContainer
+        isError -> colorScheme.onErrorContainer
+        else -> colorScheme.onSurface
+    }
     val connectionButtonContentColorState = animateColorAsState(
-        targetValue = when {
-            isBlueprint -> colorScheme.primary
-            isConfirming || isConnecting -> colorScheme.onPrimary
-            isError -> colorScheme.onErrorContainer
-            isConnected -> colorScheme.onPrimaryContainer
-            else -> colorScheme.onSurface
-        },
+        targetValue = contentColor,
         animationSpec = motionScheme.defaultEffectsSpec(),
         label = "connection-button-content-color",
     )
@@ -190,16 +213,22 @@ internal fun ConnectionButton(
         if (buttonMorph.isSplit) {
             ConnectionFab(
                 shape = buttonMorph.cancelButton,
+                ice = ice,
                 containerColor = {
                     lerp(connectionButtonColorState.value, cancelButtonColor, buttonMorph.split.coerceIn(0f, 1f))
                 },
                 contentColor = colorScheme.onSurface,
                 alpha = { (buttonMorph.split * CancelButtonFadeSpeed).coerceIn(0f, 1f) },
                 onClick = onCancelSwitch,
+                enabled = enabled && isConfirming,
                 modifier = Modifier
                     .offset { IntOffset(-(ConnectionFabSplitOffset.toPx() * buttonMorph.split).roundToInt(), 0) }
                     .size(ConnectionFabContainerSize)
-                    .semantics { contentDescription = cancelCd },
+                    // Finish the visual merge without leaving a stale accessibility action.
+                    .then(
+                        if (isConfirming) Modifier.semantics { contentDescription = cancelCd }
+                        else Modifier.clearAndSetSemantics {}
+                    ),
             ) {
                 Icon(
                     painter = painterResource(R.drawable.ic_close),
@@ -216,6 +245,7 @@ internal fun ConnectionButton(
         if (useRose) {
             RoseButton(
                 stage = stage,
+                ice = ice,
                 isConfirming = isConfirming,
                 morph = buttonMorph,
                 iconRes = iconRes,
@@ -227,8 +257,9 @@ internal fun ConnectionButton(
         } else {
             ConnectionFab(
                 shape = buttonMorph.button,
+                ice = ice,
                 containerColor = { connectionButtonColorState.value },
-                contentColor = connectionButtonContentColorState.value,
+                contentColor = contentColor,
                 alpha = { 1f },
                 dashedBorderColor = if (isBlueprint) {
                     { colorScheme.outline.copy(alpha = blueprintPulseAlpha?.value ?: BlueprintDashMaxAlpha) }
@@ -294,73 +325,61 @@ private fun ConnectionFab(
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
     dashedBorderColor: (() -> Color)? = null,
+    ice: ButtonIce? = null,
     enabled: Boolean = true,
     content: @Composable () -> Unit,
 ) {
     val morph = remember(shape.fromShape, shape.toShape) { Morph(shape.fromShape, shape.toShape) }
     val geometry = remember { MorphGeometry() }
     val drawShadow = MaterialTheme.colorScheme.surface.luminance() >= 0.5f && dashedBorderColor == null
-    val contentPaint = remember { Paint() }
+    val fade = remember { ButtonFaceFade() }
     CompositionLocalProvider(LocalContentColor provides contentColor) {
         Box(
             modifier = modifier
-                .drawWithContent {
-                    val opacity = alpha()
-                    val path = geometry.path(morph, shape.progress, size)
-                    // Fast GPU radial shadow halo in light theme; avoids per-frame CPU/GPU BlurMaskFilter
-                    // rasterization and skips shadow entirely in dark theme where it is invisible.
-                    if (drawShadow && opacity > 0f) {
-                        val shadowRadius = size.minDimension * 0.62f
-                        val shadowCenter = Offset(
-                            x = size.width / 2f,
-                            y = size.height / 2f + ConnectionFabShadowOffset.toPx(),
-                        )
-                        drawCircle(
-                            brush = Brush.radialGradient(
-                                colorStops = arrayOf(
-                                    0.0f to ConnectionFabShadowColor.copy(alpha = ConnectionFabShadowColor.alpha * opacity),
-                                    0.65f to ConnectionFabShadowColor.copy(alpha = ConnectionFabShadowColor.alpha * 0.45f * opacity),
-                                    1.0f to Color.Transparent,
-                                ),
-                                center = shadowCenter,
-                                radius = shadowRadius,
-                            ),
-                            radius = shadowRadius,
+                .drawWithCache {
+                    // The brush and dash geometry stay fixed while the polygon morphs or pulses.
+                    val shadowRadius = size.minDimension * 0.62f
+                    val shadowCenter = Offset(size.width / 2f, size.height / 2f + ConnectionFabShadowOffset.toPx())
+                    val shadow = if (drawShadow && shadowRadius > 0f) {
+                        Brush.radialGradient(
+                            0f to ConnectionFabShadowColor,
+                            0.65f to ConnectionFabShadowColor.copy(alpha = ConnectionFabShadowColor.alpha * 0.45f),
+                            1f to Color.Transparent,
                             center = shadowCenter,
+                            radius = shadowRadius,
                         )
-                    }
-                    drawPath(path, color = containerColor(), alpha = opacity)
-                    if (dashedBorderColor != null) {
-                        val strokePx = BlueprintDashStrokeWidth.toPx()
-                        val insetScale = ((size.minDimension - strokePx) / size.minDimension).coerceIn(0f, 1f)
-                        val dashEffect = PathEffect.dashPathEffect(
-                            floatArrayOf(BlueprintDashLength.toPx(), BlueprintDashGap.toPx()),
-                            0f,
+                    } else null
+                    val strokePx = BlueprintDashStrokeWidth.toPx()
+                    val insetScale = (1f - strokePx / size.minDimension.coerceAtLeast(1f)).coerceAtLeast(0f)
+                    val dashes = if (dashedBorderColor != null) {
+                        Stroke(
+                            width = strokePx,
+                            cap = StrokeCap.Round,
+                            pathEffect = PathEffect.dashPathEffect(
+                                floatArrayOf(BlueprintDashLength.toPx(), BlueprintDashGap.toPx()),
+                            ),
                         )
-                        scale(scale = insetScale, pivot = center) {
-                            drawPath(
-                                path = path,
-                                color = dashedBorderColor(),
-                                alpha = opacity,
-                                style = Stroke(
-                                    width = strokePx,
-                                    cap = StrokeCap.Round,
-                                    pathEffect = dashEffect,
-                                ),
-                            )
+                    } else null
+
+                    fun ContentDrawScope.drawFace(path: Path) {
+                        drawPath(path, color = containerColor())
+                        if (dashes != null && dashedBorderColor != null) {
+                            scale(insetScale) { drawPath(path, dashedBorderColor(), style = dashes) }
+                        }
+                        clipPath(path) {
+                            if (ice != null) with(ice) { drawIce(path) }
+                            this@drawFace.drawContent()
                         }
                     }
-                    clipPath(path) {
-                        if (opacity < 1f) {
-                            contentPaint.alpha = opacity
-                            drawIntoCanvas { canvas ->
-                                canvas.withSaveLayer(size.toRect(), contentPaint) {
-                                    this@drawWithContent.drawContent()
-                                }
-                            }
-                        } else {
-                            this@drawWithContent.drawContent()
+
+                    onDrawWithContent {
+                        val opacity = alpha()
+                        if (opacity <= 0f || size.minDimension == 0f) return@onDrawWithContent
+                        val path = geometry.path(morph, shape.progress, size)
+                        if (shadow != null) {
+                            drawCircle(shadow, radius = shadowRadius, center = shadowCenter, alpha = opacity)
                         }
+                        with(fade) { drawFaceAtOpacity(opacity) { drawFace(path) } }
                     }
                 }
                 .clickable(
@@ -373,6 +392,23 @@ private fun ConnectionFab(
             contentAlignment = Alignment.Center,
         ) {
             content()
+        }
+    }
+}
+
+// Only the brief split/merge needs a layer. Fading the overlapping ice, fill and
+// crystals separately makes a nearly transparent button look almost opaque.
+internal class ButtonFaceFade {
+    private val paint by lazy(LazyThreadSafetyMode.NONE) { Paint() }
+    private var bounds = Rect.Zero
+
+    inline fun DrawScope.drawFaceAtOpacity(opacity: Float, draw: () -> Unit) {
+        if (opacity >= 1f) {
+            draw()
+        } else if (opacity > 0f) {
+            if (bounds.size != size) bounds = size.toRect()
+            paint.alpha = opacity
+            drawIntoCanvas { it.withSaveLayer(bounds, paint) { draw() } }
         }
     }
 }

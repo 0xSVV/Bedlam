@@ -76,7 +76,6 @@ fun RootContent(component: RootComponent, modifier: Modifier = Modifier) {
                             useRail = useRail,
                             activeTab = Tab.Dashboard,
                             onTabSelected = component::onTabSelected,
-                            contentMaxWidth = DashboardMaxWidth,
                             content = content,
                         )
                     },
@@ -244,7 +243,6 @@ private fun Tab.labelRes(): Int = when (this) {
 
 private val RailMinWindowWidth = 600.dp
 private val ContentMaxWidth = 840.dp
-private val DashboardMaxWidth = 1200.dp
 
 @Composable
 private fun TabIcon(tab: Tab) {

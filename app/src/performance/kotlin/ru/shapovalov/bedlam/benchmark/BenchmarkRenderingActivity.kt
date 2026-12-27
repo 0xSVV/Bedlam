@@ -10,21 +10,35 @@ import androidx.compose.material3.Surface
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import ru.shapovalov.bedlam.feature.dashboard.ui.ConnectionHero
+import ru.shapovalov.bedlam.feature.dashboard.ui.WinterParticles
 import ru.shapovalov.bedlam.feature.session.ui.SkeletonInfoCard
 import ru.shapovalov.bedlam.ui.theme.BedlamTheme
 import ru.shapovalov.hysteria.ConnectionState
+import ru.shapovalov.hysteria.api.ConnectionInfo
 
 class BenchmarkRenderingActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        val scenario = intent.getStringExtra("scenario")
+        val midnight = scenario == "winterConnected"
+        val winter = scenario == "winterConnecting" || scenario == "winterClassic" || midnight
+        val rose = scenario == "roseConnecting" || scenario == "winterConnecting" || midnight
+        val state = if (midnight) {
+            ConnectionState.Connected(ConnectionInfo("example.com:443", true, 0), 0L, 0L)
+        } else {
+            ConnectionState.Connecting
+        }
         setContent {
             BedlamTheme {
                 Surface(Modifier.fillMaxSize()) {
+                    if (winter) WinterParticles(fireworks = midnight, modifier = Modifier.fillMaxSize())
                     Column(Modifier.padding(horizontal = 16.dp, vertical = 72.dp)) {
-                        when (intent.getStringExtra("scenario")) {
+                        when (scenario) {
                             "shimmer" -> SkeletonInfoCard()
                             else -> ConnectionHero(
-                                connectionState = ConnectionState.Connecting,
+                                connectionState = state,
+                                roseButton = rose,
+                                seasonalDetails = winter,
                                 connectedSinceMillis = null,
                                 hasActiveProfile = true,
                                 activeProfileName = "Local performance lab",

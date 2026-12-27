@@ -357,15 +357,17 @@ private fun AboutHeader(
             ),
         ) {
             bitmap?.let { image ->
+                val artwork = Modifier
+                    .align(Alignment.CenterEnd)
+                    .fillMaxHeight()
+                    .aspectRatio(ABOUT_HEADER_ASPECT_RATIO, matchHeightConstraintsFirst = true)
                 Image(
                     bitmap = image,
                     contentDescription = null,
-                    modifier = Modifier
-                        .align(Alignment.CenterEnd)
-                        .fillMaxHeight()
-                        .aspectRatio(ABOUT_HEADER_ASPECT_RATIO, matchHeightConstraintsFirst = true),
+                    modifier = artwork,
                     contentScale = ContentScale.Crop,
                 )
+                AboutThornLights(modifier = artwork)
             }
             Box(
                 modifier = Modifier

@@ -39,6 +39,7 @@ class RoseConnectionTest {
             BedlamTheme {
                 ConnectionHero(
                     roseButton = true,
+                    seasonalDetails = true,
                     connectionState = state,
                     connectedSinceMillis = null,
                     hasActiveProfile = true,
@@ -141,6 +142,7 @@ class RoseConnectionTest {
             BedlamTheme(darkTheme = true) {
                 ConnectionHero(
                     roseButton = true,
+                    seasonalDetails = true,
                     connectionState = ConnectionState.Disconnected(),
                     connectedSinceMillis = null,
                     hasActiveProfile = hasProfiles,
@@ -160,7 +162,10 @@ class RoseConnectionTest {
         compose.runOnIdle { pending = "Work" }
         compose.onNodeWithContentDescription("Cancel profile switch").performClick()
         compose.onNodeWithContentDescription("Switch to Work").assertWidthIsEqualTo(96.dp).performClick()
+        compose.mainClock.autoAdvance = false
         compose.runOnIdle { pending = null }
+        // The two button faces are still merging, but cancellation is no longer an action.
+        compose.mainClock.advanceTimeBy(64)
         compose.onNodeWithContentDescription("Cancel profile switch").assertDoesNotExist()
         compose.onNodeWithContentDescription("Connect").assertIsDisplayed()
         assertEquals(listOf("import", "toggle", "cancel", "confirm"), actions)

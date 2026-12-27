@@ -14,14 +14,21 @@ import androidx.test.ext.junit.runners.AndroidJUnit4
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
+import ru.shapovalov.bedlam.feature.dashboard.ui.ButtonIce
 import ru.shapovalov.bedlam.feature.dashboard.ui.RosePalette
 import ru.shapovalov.bedlam.feature.dashboard.ui.RoseRenderer
 
 @RunWith(AndroidJUnit4::class)
 class RoseOutlineTest {
     @Test
-    fun rippleCoversThePaintedPetalsAndLeavesTheBackgroundClear() {
+    fun rippleCoversThePaintedPetalsAndLeavesTheBackgroundClear() = checkOutline(frosted = false)
+
+    @Test
+    fun snowAndIceStayInsideTheRoseOutline() = checkOutline(frosted = true)
+
+    private fun checkOutline(frosted: Boolean) {
         val renderer = RoseRenderer(RosePalette(lightColorScheme(), dynamicColor = true))
+        val ice = if (frosted) ButtonIce(dark = false, density = 1f) else null
         val side = 304
         val scope = CanvasDrawScope()
         val size = Size(side.toFloat(), side.toFloat())
@@ -29,7 +36,7 @@ class RoseOutlineTest {
             val flower = ImageBitmap(side, side)
             val ripple = ImageBitmap(side, side)
             scope.draw(Density(1f), LayoutDirection.Ltr, Canvas(flower), size) {
-                with(renderer) { drawRose(openness, phase, reveal = 1f, accent = Color.Red, icon = 1f) }
+                with(renderer) { drawRose(openness, phase, reveal = 1f, accent = Color.Red, icon = 1f, ice = ice) }
             }
             scope.draw(Density(1f), LayoutDirection.Ltr, Canvas(ripple), size) {
                 clipPath(renderer.outline) { drawRect(Color.White) }
