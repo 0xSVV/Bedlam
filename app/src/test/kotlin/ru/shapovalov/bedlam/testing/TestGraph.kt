@@ -5,7 +5,6 @@ import com.arkivanov.decompose.ComponentContext
 import com.arkivanov.mvikotlin.core.store.StoreFactory
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
-import kotlinx.serialization.json.Json
 import ru.shapovalov.bedlam.core.appfilter.data.AppIconLoader
 import ru.shapovalov.bedlam.core.appfilter.domain.usecase.GetInstalledAppsUseCase
 import ru.shapovalov.bedlam.core.appfilter.domain.usecase.ObserveAppFilterUseCase
@@ -125,6 +124,7 @@ class TestGraph(
             ObserveActiveProfileUseCase(profiles),
             ObserveAppFilterUseCase(appFilter),
             vpnCoordinator,
+            VpnRuntimeStateRepository(InMemoryPreferencesDataStore()),
         )
     )
 
@@ -172,11 +172,12 @@ class TestGraph(
                 runtimeState,
                 ReconcileConnectionStateUseCase(
                     client,
-                    VpnServiceLauncher(android, profiles, Json),
+                    VpnServiceLauncher(android, profiles),
                     runtimeState,
                 ),
                 idleReconnectProfile(client, profiles),
-            )
+            ),
+            client,
         )
     }
 

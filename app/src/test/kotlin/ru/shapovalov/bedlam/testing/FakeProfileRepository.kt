@@ -19,7 +19,9 @@ class FakeProfileRepository(
     val active = MutableStateFlow(activeId)
     var observeAllGate: CompletableDeferred<Unit>? = null
     var upsertGate: CompletableDeferred<Unit>? = null
+    var setActiveGate: CompletableDeferred<Unit>? = null
     var upsertFailure: Throwable? = null
+    var deleteGate: CompletableDeferred<Unit>? = null
     var deleteFailure: Throwable? = null
     var upsertCount = 0
         private set
@@ -48,7 +50,9 @@ class FakeProfileRepository(
     }
 
     override suspend fun delete(id: String) {
+        deleteGate?.await()
         deleteFailure?.let { throw it }
+        active.compareAndSet(id, null)
         profiles.update { list -> list.filterNot { it.id == id } }
     }
 
@@ -57,6 +61,7 @@ class FakeProfileRepository(
     override suspend fun getActiveId(): String? = active.value
 
     override suspend fun setActiveId(id: String?) {
+        setActiveGate?.await()
         active.value = id
     }
 }

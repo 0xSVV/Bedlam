@@ -189,4 +189,26 @@ class DirectDnsInputTest {
             )
         }
     }
+
+    @Test
+    fun invalidBootstrapLiteralsFailInlineAtEveryEdit() {
+        val host = "dns.example.com"
+        fun validate(value: String) = DirectDnsInput.validate(
+            DnsMode.Custom, DnsTransport.Tls, host, "$host=$value",
+        )
+
+        for (invalid in listOf(
+            "2001:db8::00001", "192.0.2.0001", "192.0.2.001", "1:2:3:4:5:6:7::8",
+            "::ffff:c0a8:101", "[::ffff:101:101]", "0:0:0:0:0:FFFF:0101:0101",
+            "2001:::1", "192.0.2.+1", "192.0.2.１", "[2001:db8::1", "2001:db8::1]",
+        )) {
+            for (length in 0..invalid.length) validate(invalid.take(length))
+            assertEquals(DirectDnsValidation.InvalidBootstrapIp(host, invalid), validate(invalid))
+        }
+        assertTrue(validate("[2001:db8::0001],192.0.2.1") is DirectDnsValidation.Valid)
+        assertEquals(
+            DirectDnsValidation.InvalidConfig,
+            DirectDnsInput.validate(DnsMode.System, DnsTransport.Https, "", ""),
+        )
+    }
 }

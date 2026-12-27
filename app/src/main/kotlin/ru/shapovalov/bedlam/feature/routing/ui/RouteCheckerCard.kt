@@ -25,6 +25,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.listSaver
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -52,9 +53,28 @@ import ru.shapovalov.bedlam.core.vpn.AppliedAppPolicy
 import ru.shapovalov.bedlam.ui.theme.extendedColors
 import ru.shapovalov.bedlam.ui.theme.spacing
 
+internal class RouteCheckerState(
+    expanded: Boolean = false,
+    destination: String = "",
+    appKind: RouteCheckAppKind = RouteCheckAppKind.OtherApp,
+) {
+    var expanded by mutableStateOf(expanded)
+    var destination by mutableStateOf(destination)
+    var appKind by mutableStateOf(appKind)
+}
+
+@Composable
+internal fun rememberRouteCheckerState(): RouteCheckerState = rememberSaveable(
+    saver = listSaver(
+        save = { listOf(it.expanded, it.destination, it.appKind.name) },
+        restore = { RouteCheckerState(it[0] as Boolean, it[1] as String, RouteCheckAppKind.valueOf(it[2] as String)) },
+    ),
+) { RouteCheckerState() }
+
 @OptIn(ExperimentalMaterial3ExpressiveApi::class, ExperimentalLayoutApi::class)
 @Composable
 internal fun RouteCheckerCard(
+    state: RouteCheckerState,
     config: RoutingConfig,
     appFilter: AppFilter,
     appliedAppPolicy: AppliedAppPolicy?,
@@ -66,9 +86,9 @@ internal fun RouteCheckerCard(
     val spacing = MaterialTheme.spacing
     val colorScheme = MaterialTheme.colorScheme
     val extendedColors = MaterialTheme.extendedColors
-    var expanded by rememberSaveable { mutableStateOf(false) }
-    var destination by rememberSaveable { mutableStateOf("") }
-    var appKind by rememberSaveable { mutableStateOf(RouteCheckAppKind.OtherApp) }
+    val expanded = state.expanded
+    val destination = state.destination
+    val appKind = state.appKind
 
     val availableApps = remember(appFilter, appliedAppPolicy) {
         RouteChecker.availableAppKinds(appFilter, appliedAppPolicy)
@@ -115,7 +135,7 @@ internal fun RouteCheckerCard(
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .clickable(role = Role.Button) { expanded = !expanded }
+                .clickable(role = Role.Button) { state.expanded = !expanded }
                 .semantics { stateDescription = stateDesc }
                 .padding(horizontal = spacing.large, vertical = spacing.small),
             verticalAlignment = Alignment.CenterVertically,
@@ -201,7 +221,7 @@ internal fun RouteCheckerCard(
                     availableApps.forEach { kind ->
                         FilterChip(
                             selected = effectiveAppKind == kind,
-                            onClick = { appKind = kind },
+                            onClick = { state.appKind = kind },
                             modifier = Modifier.semantics { role = Role.RadioButton },
                             label = { Text(kind.label()) },
                         )
@@ -211,13 +231,13 @@ internal fun RouteCheckerCard(
                 @Suppress("DEPRECATION")
                 OutlinedTextField(
                     value = destination,
-                    onValueChange = { destination = it },
+                    onValueChange = { state.destination = it },
                     shape = MaterialTheme.shapes.medium,
                     label = { Text(stringResource(R.string.routing_checker_input_label)) },
                     placeholder = { Text(stringResource(R.string.routing_checker_input_placeholder)) },
                     trailingIcon = if (destination.isNotEmpty()) {
                         {
-                            IconButton(onClick = { destination = "" }) {
+                            IconButton(onClick = { state.destination = "" }) {
                                 Icon(
                                     painter = painterResource(R.drawable.ic_close),
                                     contentDescription = stringResource(R.string.import_action_clear),

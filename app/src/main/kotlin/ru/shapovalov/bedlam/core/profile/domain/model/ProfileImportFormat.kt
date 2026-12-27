@@ -1,5 +1,6 @@
 package ru.shapovalov.bedlam.core.profile.domain.model
 
+import ru.shapovalov.hysteria.api.serverDisplayAddress
 import ru.shapovalov.hysteria.config.HysteriaConfig
 import ru.shapovalov.hysteria.parseHysteriaJson
 import ru.shapovalov.hysteria.parseHysteriaUri
@@ -62,10 +63,12 @@ fun filterImportPrefill(text: String): String {
     return if (hasHysteriaLink) trimmed else ""
 }
 
+/** Without a validator a batch is pending review. Never mark unvalidated entries ready. */
 fun previewProfileImport(
     text: String,
     format: ProfileImportFormat,
     existingProfiles: List<Profile> = emptyList(),
+    validateConfig: ((HysteriaConfig) -> Result<Unit>)? = null,
 ): ProfileImportPreview {
     val trimmed = text.trim()
     if (trimmed.isEmpty()) return ProfileImportPreview.None
@@ -75,14 +78,14 @@ fun previewProfileImport(
             if (entries.size > 1) {
                 ProfileImportPreview.Batch(
                     count = entries.size,
-                    entries = reviewBatchLinks(entries, existingProfiles),
+                    entries = validateConfig?.let { reviewBatchLinks(entries, existingProfiles, it) }.orEmpty(),
                 )
             } else {
                 val single = entries.singleOrNull() ?: return ProfileImportPreview.None
                 runCatching { parseHysteriaUri(single) }.getOrNull()?.let { parsed ->
                     ProfileImportPreview.Single(
-                        serverAddress = parsed.config.server.address,
-                        name = parsed.name.trim().takeIf { it.isNotEmpty() },
+                        serverAddress = serverDisplayAddress(parsed.config.server.address),
+                        name = profileDisplayName(parsed.name.trim()).takeIf { it.isNotEmpty() },
                     )
                 } ?: ProfileImportPreview.None
             }
@@ -90,8 +93,8 @@ fun previewProfileImport(
 
         ProfileImportFormat.Json -> runCatching { parseHysteriaJson(trimmed) }.getOrNull()?.let { parsed ->
             ProfileImportPreview.Single(
-                serverAddress = parsed.config.server.address,
-                name = parsed.name.trim().takeIf { it.isNotEmpty() },
+                serverAddress = serverDisplayAddress(parsed.config.server.address),
+                name = profileDisplayName(parsed.name.trim()).takeIf { it.isNotEmpty() },
             )
         } ?: ProfileImportPreview.None
     }
@@ -100,18 +103,23 @@ fun previewProfileImport(
 private fun reviewBatchLinks(
     entries: List<String>,
     existingProfiles: List<Profile>,
+    validateConfig: (HysteriaConfig) -> Result<Unit>,
 ): List<BatchImportEntry> {
     val seenConfigs = LinkedHashMap<HysteriaConfig, String>(existingProfiles.size + entries.size)
     existingProfiles.forEach { profile ->
-        seenConfigs.putIfAbsent(profile.config, profile.name)
+        seenConfigs.putIfAbsent(profile.config, profileDisplayName(profile.name))
     }
     return entries.mapIndexed { index, raw ->
         val position = index + 1
         val parsed = runCatching { parseHysteriaUri(raw) }
         parsed.fold(
             onSuccess = { profile ->
-                val destination = profile.config.server.address
-                val displayName = profile.name.trim().ifEmpty { destination }
+                val error = validateConfig(profile.config).exceptionOrNull()
+                if (error != null) {
+                    return@mapIndexed BatchImportEntry.Malformed(position, raw, sanitizeBatchImportReason(error.message))
+                }
+                val destination = serverDisplayAddress(profile.config.server.address)
+                val displayName = profileDisplayName(profile.name.trim()).ifEmpty { destination }
                 val existingName = seenConfigs[profile.config]
                 if (existingName != null) {
                     BatchImportEntry.Duplicate(

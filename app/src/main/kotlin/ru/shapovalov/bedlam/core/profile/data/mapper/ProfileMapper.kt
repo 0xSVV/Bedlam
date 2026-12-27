@@ -2,18 +2,11 @@ package ru.shapovalov.bedlam.core.profile.data.mapper
 
 import ru.shapovalov.bedlam.core.profile.data.local.ProfileEntity
 import ru.shapovalov.bedlam.core.profile.domain.model.Profile
-import ru.shapovalov.hysteria.api.serverDisplayAddress
+import ru.shapovalov.bedlam.core.profile.domain.model.profileDisplayName
 
 fun ProfileEntity.toDomain(): Profile = Profile(
     id = id,
-    name = if (
-        name.startsWith("realm://", ignoreCase = true) ||
-        name.startsWith("realm+http://", ignoreCase = true)
-    ) {
-        serverDisplayAddress(name)
-    } else {
-        name
-    },
+    name = profileDisplayName(name),
     config = config,
     createdAt = createdAt,
     updatedAt = updatedAt,

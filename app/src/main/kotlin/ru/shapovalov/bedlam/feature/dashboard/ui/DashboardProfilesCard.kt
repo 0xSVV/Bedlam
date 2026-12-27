@@ -70,6 +70,7 @@ import ru.shapovalov.bedlam.core.latency.LatencyResult
 import ru.shapovalov.bedlam.core.profile.domain.model.Profile
 import ru.shapovalov.bedlam.ui.theme.extendedColors
 import ru.shapovalov.bedlam.ui.theme.spacing
+import ru.shapovalov.hysteria.api.serverDisplayAddress
 import java.util.Date
 
 /**
@@ -89,6 +90,7 @@ internal fun LazyListScope.profilesCardItems(
     @Suppress("UNUSED_PARAMETER") isImporting: Boolean = false,
     latencyMeasuredAt: Map<String, Long> = emptyMap(),
     pendingSwitchProfileId: String? = null,
+    selectionEnabled: Boolean = true,
 ) {
     if (profiles.isEmpty()) return
 
@@ -118,6 +120,7 @@ internal fun LazyListScope.profilesCardItems(
             isFirst = isFirst,
             isLast = isLast,
             isActive = profile.id == activeProfileId,
+            selectionEnabled = selectionEnabled,
             isPendingSwitch = profile.id == pendingSwitchProfileId && profile.id != activeProfileId,
             latency = latencies[profile.id] ?: LatencyResult.Idle,
             measuredAtMillis = latencyMeasuredAt[profile.id],
@@ -147,6 +150,7 @@ internal fun ProfilesCard(
     @Suppress("UNUSED_PARAMETER") isImporting: Boolean = false,
     latencyMeasuredAt: Map<String, Long> = emptyMap(),
     pendingSwitchProfileId: String? = null,
+    selectionEnabled: Boolean = true,
 ) {
     if (profiles.isEmpty()) return
     val spacing = MaterialTheme.spacing
@@ -171,6 +175,7 @@ internal fun ProfilesCard(
                     isFirst = index == 0,
                     isLast = index == profiles.lastIndex,
                     isActive = profile.id == activeProfileId,
+                    selectionEnabled = selectionEnabled,
                     isPendingSwitch = profile.id == pendingSwitchProfileId && profile.id != activeProfileId,
                     latency = latencies[profile.id] ?: LatencyResult.Idle,
                     measuredAtMillis = latencyMeasuredAt[profile.id],
@@ -266,6 +271,7 @@ private fun ProfileSegmentedItem(
     isLast: Boolean,
     isActive: Boolean,
     isPendingSwitch: Boolean,
+    selectionEnabled: Boolean,
     latency: LatencyResult,
     measuredAtMillis: Long?,
     onClick: () -> Unit,
@@ -339,7 +345,12 @@ private fun ProfileSegmentedItem(
                     Column(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .selectable(selected = isActive, role = Role.RadioButton, onClick = onClick)
+                            .selectable(
+                                selected = isActive,
+                                enabled = selectionEnabled,
+                                role = Role.RadioButton,
+                                onClick = onClick,
+                            )
                             .padding(
                                 start = spacing.large,
                                 end = spacing.small,
@@ -374,7 +385,7 @@ private fun ProfileSegmentedItem(
                             )
                         }
                         Text(
-                            text = profile.config.server.address,
+                            text = serverDisplayAddress(profile.config.server.address),
                             style = MaterialTheme.typography.bodySmall,
                             color = subtitleColor,
                             maxLines = 1,
@@ -460,7 +471,7 @@ private fun LatencyButton(
         LatencyResult.Unreachable -> stringResource(R.string.dashboard_latency_unreachable)
     }
     val label = if (!isIdle && baseLabel != null && measuredTime != null) {
-        "$baseLabel · $measuredTime"
+        if (contentAlignment == Alignment.CenterStart) "$baseLabel\n$measuredTime" else "$baseLabel · $measuredTime"
     } else {
         baseLabel
     }
@@ -469,6 +480,8 @@ private fun LatencyButton(
         LatencyResult.Unreachable -> stringResource(R.string.dashboard_latency_unreachable_cd)
         LatencyResult.ConnectionFailed -> stringResource(R.string.dashboard_latency_connection_failed_cd)
         else -> null
+    }?.let { status ->
+        if (!isMeasuring && measuredTime != null) "$status · $measuredTime" else status
     }
     val pingActionLabel = stringResource(R.string.dashboard_ping_profile_cd, profileName)
 
@@ -533,8 +546,6 @@ private fun LatencyButton(
                             )
                         },
                         color = if (isIdle) colorScheme.primary else textColor,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
                     )
                 }
             }

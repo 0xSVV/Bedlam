@@ -11,19 +11,15 @@ class AddPresetUseCase(
 ) {
     suspend operator fun invoke(presetId: String): Int {
         val preset = RoutePresets.byId(presetId) ?: return 0
-        var added = 0
-        preset.asns.forEachIndexed { index, entry ->
-            val created = addSource(
-                DirectRouteSource.Asn(
-                    id = UUID.randomUUID().toString(),
-                    asn = entry.asn,
-                    comment = entry.comment,
-                    enabled = true,
-                    orderIndex = index,
-                )
+        val sources = preset.asns.mapIndexed { index, entry ->
+            DirectRouteSource.Asn(
+                id = UUID.randomUUID().toString(),
+                asn = entry.asn,
+                comment = entry.comment,
+                enabled = true,
+                orderIndex = index,
             )
-            if (created) added++
         }
-        return added
+        return addSource.addAll(sources)
     }
 }

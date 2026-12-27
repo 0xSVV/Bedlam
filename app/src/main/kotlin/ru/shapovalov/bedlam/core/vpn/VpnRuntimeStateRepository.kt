@@ -34,6 +34,7 @@ class VpnRuntimeStateRepository internal constructor(
         serviceEpoch: Long,
         profileId: String?,
         profileName: String,
+        expectedStopId: String? = null,
     ) {
         val now = System.currentTimeMillis()
         dataStore.edit { prefs ->
@@ -43,6 +44,11 @@ class VpnRuntimeStateRepository internal constructor(
             prefs[KEY_PROFILE_NAME] = profileName
             prefs[KEY_STARTED_AT] = now
             prefs[KEY_HEARTBEAT_AT] = now
+            if (expectedStopId == null) {
+                prefs.remove(KEY_STOP_REQUEST_ID)
+            } else {
+                prefs[KEY_STOP_REQUEST_ID] = expectedStopId
+            }
             prefs.remove(KEY_STOPPED_AT)
             prefs.remove(KEY_CONNECTED_SINCE)
             prefs.remove(KEY_LAST_STOP_REASON)
@@ -191,6 +197,9 @@ data class VpnRuntimeState(
 ) {
     val expectsActiveTunnel: Boolean
         get() = desiredRunning && status in RECOVERABLE_STATUSES
+
+    internal fun canRestartAfter(requestId: String): Boolean =
+        status == VpnRuntimeStatus.Stopped && stopRequestId == requestId
 
     fun isHeartbeatFresh(nowMillis: Long): Boolean =
         heartbeatAtMillis > 0L && nowMillis - heartbeatAtMillis <= HEARTBEAT_STALE_AFTER_MS

@@ -145,10 +145,8 @@ class RoutingRepositoryImpl(
         dao.setSourceEnabled(id, enabled)
     }
 
-    override suspend fun hasEquivalent(source: DirectRouteSource): Boolean {
-        val key = source.dedupeKey()
-        return dao.getSources().any { it.toDomainOrNull()?.dedupeKey() == key }
-    }
+    override suspend fun insertMissingSources(sources: List<DirectRouteSource>): List<DirectRouteSource> =
+        dao.insertMissingSources(sources)
 
     override suspend fun recordResolution(source: DirectRouteSource, cidrs: List<Cidr>, error: String?) {
         dao.commitResolution(source.toEntity(), cidrs.map { it.asString() }, System.currentTimeMillis(), error)
@@ -200,7 +198,7 @@ class RoutingRepositoryImpl(
     }
 }
 
-private fun RouteSourceEntity.toDomainOrNull(): DirectRouteSource? = when (kind) {
+internal fun RouteSourceEntity.toDomainOrNull(): DirectRouteSource? = when (kind) {
     RouteSourceEntity.KIND_CIDR -> Cidr.parseOrNull(rawValue)?.let {
         DirectRouteSource.Cidr(id, it, comment, enabled, orderIndex)
     }
@@ -220,7 +218,7 @@ private fun RouteSourceEntity.toDomainOrNull(): DirectRouteSource? = when (kind)
     else -> null
 }
 
-private fun DirectRouteSource.toEntity(): RouteSourceEntity = when (this) {
+internal fun DirectRouteSource.toEntity(): RouteSourceEntity = when (this) {
     is DirectRouteSource.Cidr -> RouteSourceEntity(
         id = id,
         kind = RouteSourceEntity.KIND_CIDR,

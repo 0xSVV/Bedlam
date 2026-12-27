@@ -63,11 +63,16 @@ class RoutePlanner(
         }
 
         val transport = DnsPresets.effectiveTransport(config.dnsMode, config.dnsTransport)
-        // A resolver on the user's own network is unreachable from the Hysteria
-        // server, so it stays a direct resolver: advertised to Android as-is
-        // and left to the LAN bypass, exactly as before the tunnel took over.
-        val lanDns = lanDnsServers(config, transport)
-        val upstream = resolveDnsUpstream(config, transport, lanDns)
+        val custom = if (config.dnsMode == DnsMode.Custom) config.customDnsEndpoints else emptyList()
+        val (local, remote) = custom.partition { it.isLanResolver }
+        // Preserve previously saved plain LAN resolvers on port 53. Android's DNS list
+        // takes bare IPs, so never downgrade an encrypted or nonstandard-port endpoint.
+        val lanDns = if (transport == DnsTransport.Udp || transport == DnsTransport.Tcp) {
+            local.filter { it.normalized.endsWith(":53") }.map { it.host }.distinct()
+        } else {
+            emptyList()
+        }
+        val upstream = resolveDnsUpstream(config, transport, remote.map { it.normalized })
 
         val dnsServers = listOf(resolverV4) +
                 (if (ipv6Enabled) listOf(resolverV6) else emptyList()) +
@@ -106,12 +111,15 @@ class RoutePlanner(
             var excludedV6 = CidrMath.PrefixSet.EMPTY_V6
                 .addAll(systemExclusionsV6)
                 .addAll(lanExclusionsV6)
+            // Android applies exclusions last. Never submit the exact same host prefix
+            // twice. Broader exclusions can stay because the host route wins.
+            val protectedHosts = (resolverRoutesV4 + resolverRoutesV6).toSet()
             for (resolved in enabledSources) {
-                val sourceV4 = resolved.cidrs.filterIsInstance<Cidr.V4>()
+                val sourceV4 = resolved.cidrs.filterIsInstance<Cidr.V4>().filterNot { it in protectedHosts }
                 val sourceV6 = if (config.ipv6Mode == Ipv6Mode.Disabled) {
                     emptyList()
                 } else {
-                    resolved.cidrs.filterIsInstance<Cidr.V6>()
+                    resolved.cidrs.filterIsInstance<Cidr.V6>().filterNot { it in protectedHosts }
                 }
                 val candidateV4 = excludedV4.addAll(sourceV4)
                 val candidateV6 = excludedV6.addAll(sourceV6)
@@ -209,7 +217,7 @@ class RoutePlanner(
     private fun resolveDnsUpstream(
         config: RoutingConfig,
         transport: DnsTransport,
-        lanDns: List<String>,
+        remoteServers: List<String>,
     ): ResolvedUpstream = when (config.dnsMode) {
         DnsMode.System -> serverListUpstream(
             transport,
@@ -240,14 +248,7 @@ class RoutePlanner(
             dnsUpstream = DnsUpstream(transport, DnsPresets.quad9(transport)),
             routeAddresses = DnsPresets.quad9Addresses(),
         )
-        DnsMode.Custom -> serverListUpstream(
-            transport,
-            config.customDns
-                .mapNotNull { DnsServer.normalizeOrNull(it, transport) }
-                .filterNot { normalized ->
-                    DnsServer.literalHostOf(normalized)?.let { it in lanDns } == true
-                },
-        )
+        DnsMode.Custom -> serverListUpstream(transport, remoteServers)
     }
 
     private fun serverListUpstream(transport: DnsTransport, servers: List<String>): ResolvedUpstream {
@@ -271,27 +272,13 @@ class RoutePlanner(
         routeAddresses = DnsPresets.googleAddresses(),
     )
 
-    private fun lanDnsServers(config: RoutingConfig, transport: DnsTransport): List<String> {
-        if (config.dnsMode != DnsMode.Custom) return emptyList()
-        return config.customDns
-            .mapNotNull { DnsServer.normalizeOrNull(it, transport) }
-            .mapNotNull { DnsServer.literalHostOf(it) }
-            .filter { host -> Cidr.parseOrNull(hostRoute(host))?.let(::isLanAddress) == true }
-            .distinct()
-    }
-
     private fun upstreamHostRoutes(addresses: List<String>): List<Cidr> =
         addresses
             .distinct()
             .mapNotNull { Cidr.parseOrNull(hostRoute(it)) }
-            .filterNot(::isLanAddress)
+            .filterNot(LanRanges::contains)
 
     private fun hostRoute(host: String): String = "$host/${if (':' in host) 128 else 32}"
-
-    private fun isLanAddress(c: Cidr): Boolean = when (c) {
-        is Cidr.V4 -> LanRanges.IPV4.any { CidrMath.contains(it, c) }
-        is Cidr.V6 -> LanRanges.IPV6.any { CidrMath.contains(it, c) }
-    }
 
     private class ResolvedUpstream(
         val dnsUpstream: DnsUpstream,

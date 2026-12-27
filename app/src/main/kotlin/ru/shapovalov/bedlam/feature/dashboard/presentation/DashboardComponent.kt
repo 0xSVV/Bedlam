@@ -12,6 +12,7 @@ import kotlinx.coroutines.launch
 import ru.shapovalov.bedlam.core.profile.domain.model.Profile
 import ru.shapovalov.bedlam.core.profile.domain.model.ProfileImportFormat
 import ru.shapovalov.bedlam.core.util.componentScope
+import ru.shapovalov.hysteria.config.HysteriaConfig
 
 class DashboardComponent(
     componentContext: ComponentContext,
@@ -20,6 +21,7 @@ class DashboardComponent(
     private val onStopVpn: OnStopVpn,
     private val onOpenSession: OnOpenSession,
     private val onOpenProfileConfig: OnOpenProfileConfig,
+    internal val validateImportConfig: (HysteriaConfig) -> Result<Unit>,
 ) : ComponentContext by componentContext {
 
     private val store = instanceKeeper.getStore { storeFactory.create() }
@@ -50,7 +52,8 @@ class DashboardComponent(
     fun onConfirmSwitch() = store.accept(DashboardStore.Intent.ConfirmSwitch)
     fun onCancelSwitch() = store.accept(DashboardStore.Intent.CancelSwitch)
     fun onRetrySwitch(id: String) = store.accept(DashboardStore.Intent.RetrySwitch(id))
-    fun onOpenImport(prefill: String) = store.accept(DashboardStore.Intent.OpenImport(prefill))
+    fun onOpenImport(prefill: String, overEditor: Boolean = false) =
+        store.accept(DashboardStore.Intent.OpenImport(prefill, overEditor))
     fun onCloseImport() = store.accept(DashboardStore.Intent.CloseImport)
     fun onImportProfile(format: ProfileImportFormat, text: String, name: String) =
         store.accept(DashboardStore.Intent.ImportProfile(format, text, name))

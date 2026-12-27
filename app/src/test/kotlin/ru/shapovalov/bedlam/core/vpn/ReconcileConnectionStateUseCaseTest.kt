@@ -74,6 +74,15 @@ class ReconcileConnectionStateUseCaseTest {
     }
 
     @Test
+    fun `a live service waiting for network does not receive a duplicate start`() = runTest {
+        runtime.markStarting(serviceEpoch = 3L, profileId = "p1", profileName = "Home")
+        serviceRunning = true
+
+        assertEquals(ReconcileResult.Unchanged, reconcile())
+        assertEquals(0, starts)
+    }
+
+    @Test
     fun `a live tunnel is left alone`() = runTest {
         tunnelWasRunning()
         client.connectionState.value = testConnected()

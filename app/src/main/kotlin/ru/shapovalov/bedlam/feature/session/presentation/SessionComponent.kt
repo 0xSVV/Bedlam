@@ -1,6 +1,8 @@
 package ru.shapovalov.bedlam.feature.session.presentation
 
 import com.arkivanov.decompose.ComponentContext
+import com.arkivanov.essenty.lifecycle.doOnPause
+import com.arkivanov.essenty.lifecycle.doOnResume
 import com.arkivanov.mvikotlin.core.instancekeeper.getStore
 import com.arkivanov.mvikotlin.extensions.coroutines.stateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -19,6 +21,11 @@ class SessionComponent(
     private val scope = componentScope()
 
     val state: StateFlow<SessionStore.State> = store.stateFlow(scope)
+
+    init {
+        lifecycle.doOnResume { store.accept(SessionStore.Intent.SetForeground(true)) }
+        lifecycle.doOnPause { store.accept(SessionStore.Intent.SetForeground(false)) }
+    }
 
     fun onRefresh() = store.accept(SessionStore.Intent.Refresh)
     fun onBackPressed() = onBack.invoke()

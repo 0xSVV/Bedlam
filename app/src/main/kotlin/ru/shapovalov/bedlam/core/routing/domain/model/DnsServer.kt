@@ -1,13 +1,18 @@
 package ru.shapovalov.bedlam.core.routing.domain.model
 
+import ru.shapovalov.bedlam.core.routing.engine.LanRanges
 import ru.shapovalov.hysteria.api.DnsTransport
+import ru.shapovalov.hysteria.api.isDnsIpLiteral
 import java.net.URI
 
 data class ParsedDnsServer(
     val normalized: String,
     val host: String,
     val isIpLiteral: Boolean,
-)
+) {
+    val isLanResolver: Boolean
+        get() = isIpLiteral && LanRanges.contains(Cidr.parse("$host/" + if (':' in host) 128 else 32))
+}
 
 sealed interface DnsServerEndpointParse {
     data class Valid(val endpoint: ParsedDnsServer) : DnsServerEndpointParse
@@ -165,10 +170,10 @@ object DnsServer {
 
     private fun classifyHost(host: String, bracketed: Boolean): HostKind? = when {
         host.isEmpty() -> null
-        ':' in host -> runCatching { parseIpv6ToBytes(host) }.map { HostKind.V6 }.getOrNull()
+        ':' in host -> HostKind.V6.takeIf { isDnsIpLiteral(host) }
         bracketed -> null
         host.all { it.isDigit() || it == '.' } ->
-            runCatching { parseIpv4ToBytes(host) }.map { HostKind.V4 }.getOrNull()
+            HostKind.V4.takeIf { isDnsIpLiteral(host) }
 
         isHostName(host) -> HostKind.Name
         else -> null

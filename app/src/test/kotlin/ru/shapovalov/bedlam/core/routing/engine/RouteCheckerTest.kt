@@ -277,4 +277,36 @@ class RouteCheckerTest {
         val uncertain = eval("203.0.113.8", config = brokenDirectDnsConfig)
         assertEquals(RouteOutcome.Unknown, uncertain.outcome)
     }
+
+    @Test
+    fun invalidIpLiteralsAreNotReportedAsRouted() {
+        listOf("2001:db8::00001", "192.0.2.001", "1:2:3:4:5:6:7::8", "[2001:db8::1").forEach {
+            assertEquals(RouteOutcome.Unknown, eval(it).outcome, it)
+            val outsideVpn = AppFilter(AppFilterMode.Allowlist, emptySet())
+            assertEquals(RouteOutcome.Unknown, eval(it, appFilter = outsideVpn).outcome, it)
+        }
+    }
+
+    @Test
+    fun protectedResolverHostWinsOverExactDirectRulesOnBothPlatforms() {
+        val cidrs = listOf(
+            "1.1.1.1/32", "1.1.1.2/32",
+            "2606:4700:4700::1111/128", "2606:4700:4700::1112/128",
+        ).map(Cidr::parse)
+        val source = ResolvedSource(
+            DirectRouteSource.Asn("test", 64500, "", true, 0), cidrs, 1L, null,
+        )
+        val config = RoutingConfig(sources = listOf(source))
+        for (supportsExclude in listOf(true, false)) {
+            val routePlanner = planner(supportsExclude)
+            val plan = routePlanner.plan(config, AppFilter())
+            assertTrue(plan.claimedV4.intersect(plan.excludedV4.toSet()).isEmpty())
+            assertTrue(plan.claimedV6.intersect(plan.excludedV6.toSet()).isEmpty())
+            fun outcome(ip: String) = eval(ip, config = config, routePlanner = routePlanner).outcome
+            assertEquals(RouteOutcome.Vpn, outcome("1.1.1.1"))
+            assertEquals(RouteOutcome.Vpn, outcome("2606:4700:4700::1111"))
+            assertEquals(RouteOutcome.Direct, outcome("1.1.1.2"))
+            assertEquals(RouteOutcome.Direct, outcome("2606:4700:4700::1112"))
+        }
+    }
 }

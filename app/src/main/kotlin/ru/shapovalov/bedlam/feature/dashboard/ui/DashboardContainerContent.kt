@@ -4,6 +4,10 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
@@ -25,6 +29,7 @@ fun DashboardContainerContent(
     modifier: Modifier = Modifier,
     rootChrome: @Composable (@Composable () -> Unit) -> Unit = { it() },
 ) {
+    var sessionMasked by rememberSaveable { mutableStateOf(false) }
     Children(
         stack = component.childStack,
         modifier = modifier.fillMaxSize(),
@@ -36,11 +41,18 @@ fun DashboardContainerContent(
     ) { created ->
         when (val child = created.instance) {
             is Child.Root -> rootChrome { DashboardContent(child.component) }
-            is Child.Session -> SubScreenMaxWidth { SessionContent(child.component) }
+            is Child.Session -> SubScreenMaxWidth {
+                SessionContent(
+                    component = child.component,
+                    masked = sessionMasked,
+                    onMaskedChange = { sessionMasked = it },
+                )
+            }
             is Child.SpeedTest -> SpeedTestScreen(onBack = child.onBack)
             is Child.ProfileConfig -> SubScreenMaxWidth { ProfileConfigContent(child.component) }
         }
     }
+    DashboardImportSheet(component.dashboard)
 }
 
 @Composable

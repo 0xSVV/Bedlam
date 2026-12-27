@@ -7,10 +7,10 @@ import ru.shapovalov.bedlam.core.profile.domain.model.Profile
 import ru.shapovalov.bedlam.core.profile.domain.model.ProfileImportBatch
 import ru.shapovalov.bedlam.core.profile.domain.model.ProfileImportFailure
 import ru.shapovalov.bedlam.core.profile.domain.model.ProfileImportFormat
+import ru.shapovalov.bedlam.core.profile.domain.model.profileDisplayName
 import ru.shapovalov.bedlam.core.profile.domain.repository.ProfileRepository
 import ru.shapovalov.bedlam.core.util.suspendRunCatching
 import ru.shapovalov.hysteria.api.HysteriaClient
-import ru.shapovalov.hysteria.api.sanitizeEndpointLabels
 import ru.shapovalov.hysteria.api.serverDisplayAddress
 import ru.shapovalov.hysteria.parseHysteriaJson
 import ru.shapovalov.hysteria.parseHysteriaUri
@@ -33,11 +33,11 @@ class ImportProfileUseCase(
         hysteriaClient.validateConfig(parsed.config).getOrThrow()
         repository.observeAll().first()
             .firstOrNull { it.config == parsed.config }
-            ?.let { throw DuplicateProfileException(sanitizeEndpointLabels(it.name)) }
+            ?.let { throw DuplicateProfileException(profileDisplayName(it.name)) }
         val profileName = name?.takeIf { it.isNotBlank() }
-            ?: parsed.name.takeIf { it.isNotBlank() }
+            ?: parsed.name.trim().takeIf { it.isNotEmpty() }
             ?: serverDisplayAddress(parsed.config.server.address)
-        val profile = Profile.new(profileName, parsed.config, System.currentTimeMillis())
+        val profile = Profile.new(profileDisplayName(profileName), parsed.config, System.currentTimeMillis())
         repository.upsert(profile)
         profile
     }

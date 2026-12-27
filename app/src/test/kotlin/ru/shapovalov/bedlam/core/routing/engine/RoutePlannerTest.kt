@@ -896,4 +896,28 @@ class RoutePlannerTest {
             assertTrue(Cidr.parse(expectedV4) in plan.claimedV4, "$mode")
         }
     }
+
+    @Test
+    fun legacyLanEndpointsReportActualFallbackWithoutLosingTheirTransport() {
+        for ((transport, local) in listOf(
+            DnsTransport.Https to "https://192.168.1.1/dns-query",
+            DnsTransport.Tls to "[fd00::1]:853",
+            DnsTransport.Tcp to "10.0.0.1:5353",
+            DnsTransport.Tcp to "[::ffff:c0a8:101]:53",
+            DnsTransport.Tcp to "[::ffff:101:101]:53",
+        )) {
+            val config = RoutingConfig(dnsMode = DnsMode.Custom, dnsTransport = transport, customDns = listOf(local))
+            val fallback = planner().plan(config, AppFilter())
+            assertEquals(DnsMode.Cloudflare, config.effectiveRemoteDnsMode)
+            assertEquals(DnsPresets.cloudflare(transport), fallback.dnsUpstream.servers)
+            assertEquals(listOf(resolverV4, resolverV6), fallback.dnsServers)
+
+            val mixed = config.copy(customDns = listOf(local, "9.9.9.9"))
+            val plan = planner().plan(mixed, AppFilter())
+            assertEquals(DnsMode.Custom, mixed.effectiveRemoteDnsMode)
+            assertEquals(listOf(resolverV4, resolverV6), plan.dnsServers)
+            assertEquals(1, plan.dnsUpstream.servers.size)
+            assertTrue(plan.dnsUpstream.servers.single().contains("9.9.9.9"))
+        }
+    }
 }

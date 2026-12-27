@@ -20,6 +20,9 @@ type domainAddressRegistry struct {
 	count  int
 	direct map[netip.Addr]map[string]time.Time
 	remote map[netip.Addr]time.Time
+	// A full registry must not allow an untracked shared address to bypass the
+	// tunnel. Suppress direct domain routes until all such answers expire.
+	overflowUntil time.Time
 }
 
 func newDomainAddressRegistry(limit int) *domainAddressRegistry {
@@ -76,7 +79,7 @@ func (r *domainAddressRegistry) hasAnyOwner(address netip.Addr, now time.Time) b
 	address = address.Unmap()
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	if now.Before(r.remote[address]) {
+	if now.Before(r.overflowUntil) || now.Before(r.remote[address]) {
 		return false
 	}
 	delete(r.remote, address)
@@ -125,6 +128,8 @@ func (r *domainAddressRegistry) observeRemote(addresses []netip.Addr, ttl time.D
 			if expiry.After(old) {
 				r.remote[address] = expiry
 			}
+		} else if expiry.After(r.overflowUntil) {
+			r.overflowUntil = expiry
 		}
 	}
 }

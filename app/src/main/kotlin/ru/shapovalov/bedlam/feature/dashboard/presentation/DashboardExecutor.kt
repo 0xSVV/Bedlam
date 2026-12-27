@@ -61,7 +61,8 @@ internal class DashboardExecutor(
                 dispatch(
                     Msg.ConnectionChanged(
                         action.state,
-                        action.connectedSinceMillis
+                        action.connectedSinceMillis,
+                        action.tunnelProfileId,
                     )
                 )
                 if (pendingConnectedPing) pingActiveProfile()
@@ -77,6 +78,7 @@ internal class DashboardExecutor(
             DashboardStore.Intent.ConfirmSwitch -> confirmSwitch()
             DashboardStore.Intent.CancelSwitch -> dispatch(Msg.SwitchCleared)
             is DashboardStore.Intent.RetrySwitch -> {
+                if (state().isSwitching) return
                 val target = state().profiles.firstOrNull { it.id == intent.id } ?: return
                 if (state().connectionState.isActiveTunnel) {
                     performSwitch(target)
@@ -84,7 +86,7 @@ internal class DashboardExecutor(
                     retryStartDisconnected(target)
                 }
             }
-            is DashboardStore.Intent.OpenImport -> openImport(intent.prefill)
+            is DashboardStore.Intent.OpenImport -> openImport(intent)
             DashboardStore.Intent.CloseImport -> dispatch(Msg.ImportSheetClosed)
             is DashboardStore.Intent.ImportProfile ->
                 handleImport(intent.format, intent.text, intent.name)
@@ -104,6 +106,7 @@ internal class DashboardExecutor(
                 switchGeneration++
                 intentionalDisconnectRequested = true
                 dispatch(Msg.SwitchCleared)
+                if (s.isSwitching) dispatch(Msg.SwitchFinished)
                 publish(DashboardStore.Label.RequestStopVpn)
             }
 
@@ -121,14 +124,16 @@ internal class DashboardExecutor(
 
     private fun selectProfile(id: String) {
         val s = state()
+        if (s.isSwitching) return
         when {
-            id == s.activeProfileId -> dispatch(Msg.SwitchCleared)
+            id == s.displayedProfileId -> dispatch(Msg.SwitchCleared)
             s.connectionState.isActiveTunnel -> dispatch(Msg.SwitchRequested(id))
             else -> scope.launch { setActiveProfile(id) }
         }
     }
 
     private fun confirmSwitch() {
+        if (state().isSwitching) return
         val target = state().pendingSwitchProfile ?: return
         performSwitch(target)
     }
@@ -159,6 +164,7 @@ internal class DashboardExecutor(
                 return@launch
             }
 
+            if (generation != switchGeneration || intentionalDisconnectRequested) return@launch
             val switchResult = suspendRunCatching { switchProfile(target.id) }.getOrElse { error ->
                 android.util.Log.w("DashboardExecutor", "Profile switch threw", error)
                 ProfileSwitchResult.Failed(
@@ -168,9 +174,7 @@ internal class DashboardExecutor(
             }
 
             if (generation != switchGeneration || intentionalDisconnectRequested || switchResult is ProfileSwitchResult.Superseded) {
-                if (generation == switchGeneration || !state().connectionState.isActiveTunnel) {
-                    dispatch(Msg.SwitchFinished)
-                }
+                if (generation == switchGeneration) dispatch(Msg.SwitchFinished)
                 return@launch
             }
 
@@ -220,13 +224,10 @@ internal class DashboardExecutor(
         scope.launch { setActiveProfile(id) }
     }
 
-    private fun openImport(prefill: String) {
-        val text = filterImportPrefill(prefill)
-        dispatch(
-            Msg.ImportSheetOpened(
-                DashboardStore.ImportSheetSeed(text, detectProfileImportFormat(text))
-            )
-        )
+    private fun openImport(intent: DashboardStore.Intent.OpenImport) {
+        val text = filterImportPrefill(intent.prefill)
+        val seed = DashboardStore.ImportSheetSeed(text, detectProfileImportFormat(text), intent.overEditor)
+        dispatch(Msg.ImportSheetOpened(seed))
     }
 
     private fun handleImport(format: ProfileImportFormat, text: String, name: String) {

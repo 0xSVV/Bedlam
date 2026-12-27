@@ -1,6 +1,7 @@
 package ru.shapovalov.bedlam.feature.routing.presentation
 
 import com.arkivanov.mvikotlin.main.store.DefaultStoreFactory
+import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.test.runTest
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertNull
@@ -38,6 +39,7 @@ class RoutingExecutorTest {
         repository: FakeRoutingRepository,
         appFilterRepository: FakeAppFilterRepository = FakeAppFilterRepository(),
         vpnCoordinator: VpnSessionCoordinator = VpnSessionCoordinator(),
+        resolver: DirectRouteResolver = this.resolver,
     ): RoutingStore {
         val add = AddRouteSourceUseCase(repository, resolver)
         return RoutingStoreFactory(
@@ -130,6 +132,39 @@ class RoutingExecutorTest {
                 )
             )
             assertEquals(prevRemoteRev + 1L, store.state.remoteDnsSaveRevision)
+        }
+    }
+
+    @Test
+    fun interruptedPresetIsFullySavedAndResumesOnlyPendingLookupsOnReturn() = runTest {
+        val repository = FakeRoutingRepository()
+        val calls = mutableListOf<Int>()
+        var interrupt = true
+        val resolver = object : DirectRouteResolver {
+            override suspend fun resolve(source: DirectRouteSource): Result<List<Cidr>> {
+                calls += (source as DirectRouteSource.Asn).asn
+                if (interrupt) awaitCancellation()
+                return Result.success(listOf(Cidr.parse("192.0.2.0/24")))
+            }
+        }
+        val google = listOf(15169, 396982, 36492)
+        store(repository, resolver = resolver).disposeAfter { store ->
+            store.accept(RoutingStore.Intent.AddPreset("google"))
+            assertEquals(listOf(15169), calls)
+            assertEquals(google, repository.config.value.sources.map { (it.source as DirectRouteSource.Asn).asn })
+        }
+
+        calls.clear()
+        interrupt = false
+        store(repository, resolver = resolver).disposeAfter { store ->
+            assertEquals(google.sorted(), calls.sorted())
+            assertTrue(repository.config.value.sources.none { it.needsInitialResolve })
+            store.accept(RoutingStore.Intent.AddPreset("google"))
+            assertEquals(google.size, repository.config.value.sources.size)
+            assertEquals(google.size, calls.size)
+        }
+        store(repository).disposeAfter { store ->
+            assertEquals(google.size, store.state.config.sources.size)
         }
     }
 }

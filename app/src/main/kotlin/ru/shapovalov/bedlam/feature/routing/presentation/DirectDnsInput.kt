@@ -1,6 +1,5 @@
 package ru.shapovalov.bedlam.feature.routing.presentation
 
-import ru.shapovalov.bedlam.core.routing.domain.model.Cidr
 import ru.shapovalov.bedlam.core.routing.domain.model.DnsMode
 import ru.shapovalov.bedlam.core.routing.domain.model.DnsServer
 import ru.shapovalov.bedlam.core.routing.domain.model.DnsServerEndpointParse
@@ -9,9 +8,11 @@ import ru.shapovalov.bedlam.core.routing.domain.model.RoutingConfig
 import ru.shapovalov.bedlam.core.routing.engine.DirectDnsPlanner
 import ru.shapovalov.hysteria.api.DirectDnsConfig
 import ru.shapovalov.hysteria.api.DnsTransport
+import ru.shapovalov.hysteria.api.isDnsIpLiteral
 
 internal sealed interface DirectDnsValidation {
     data class Valid(val config: DirectDnsConfig) : DirectDnsValidation
+    data object InvalidConfig : DirectDnsValidation
     data object EmptyServers : DirectDnsValidation
     data class InvalidServer(val raw: String) : DirectDnsValidation
     data object InvalidBootstrapFormat : DirectDnsValidation
@@ -72,8 +73,14 @@ internal object DirectDnsInput {
         servers: String,
         bootstrap: String,
     ): DirectDnsValidation {
+        fun validatedConfig(addresses: String): DirectDnsValidation = try {
+            DirectDnsValidation.Valid(parse(mode, transport, servers, addresses))
+        } catch (_: IllegalArgumentException) {
+            // A draft is evaluated on each keystroke. Keep planner failures in the editor.
+            DirectDnsValidation.InvalidConfig
+        }
         if (mode != DnsMode.Custom) {
-            return DirectDnsValidation.Valid(parse(mode, transport, servers, bootstrap))
+            return validatedConfig(bootstrap)
         }
         val rawServers = servers.split(',', '\n').map(String::trim).filter(String::isNotEmpty)
         if (rawServers.isEmpty()) return DirectDnsValidation.EmptyServers
@@ -97,7 +104,7 @@ internal object DirectDnsInput {
         }
 
         if (requiredHosts.isEmpty()) {
-            return DirectDnsValidation.Valid(parse(mode, transport, servers, ""))
+            return validatedConfig("")
         }
 
         val parsedBootstrap = linkedMapOf<String, List<String>>()
@@ -114,17 +121,11 @@ internal object DirectDnsInput {
             val ips = parsedBootstrap[host].orEmpty()
             if (ips.isEmpty()) return DirectDnsValidation.MissingBootstrap(host)
             for (rawIp in ips) {
-                val ip = rawIp.trim().removePrefix("[").removeSuffix("]")
-                if (!isValidIpLiteral(ip)) return DirectDnsValidation.InvalidBootstrapIp(host, rawIp)
+                val ip = rawIp.trim().removeSurrounding("[", "]")
+                if (!isDnsIpLiteral(ip)) return DirectDnsValidation.InvalidBootstrapIp(host, rawIp)
             }
         }
 
-        return DirectDnsValidation.Valid(parse(mode, transport, servers, bootstrap))
-    }
-
-    private fun isValidIpLiteral(ip: String): Boolean {
-        if (ip.isEmpty()) return false
-        val suffix = if (':' in ip) "/128" else "/32"
-        return Cidr.parseOrNull("$ip$suffix") != null
+        return validatedConfig(bootstrap)
     }
 }

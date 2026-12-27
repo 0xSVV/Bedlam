@@ -1,5 +1,6 @@
 package ru.shapovalov.bedlam.core.vpn
 
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.async
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -12,6 +13,7 @@ import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
+import ru.shapovalov.bedlam.core.profile.domain.model.Profile
 import ru.shapovalov.bedlam.testing.FakeProfileRepository
 import ru.shapovalov.bedlam.testing.testConnected
 import ru.shapovalov.bedlam.testing.testProfile
@@ -27,10 +29,13 @@ class ReconnectProfileUseCaseTest {
         VpnRuntimeState(desiredRunning = true, status = VpnRuntimeStatus.Running, profileId = "p1"),
     )
     private val events = mutableListOf<String>()
+    private val coordinator = VpnSessionCoordinator()
     private var consentRequired = false
     private var requestedStopId: String? = null
 
-    private fun useCase(): ReconnectProfileUseCase = ReconnectProfileUseCase(
+    private fun useCase(
+        load: suspend (String) -> Profile? = FakeProfileRepository(listOf(saved, other))::get,
+    ): ReconnectProfileUseCase = ReconnectProfileUseCase(
         clientState = clientState,
         runtimeState = runtimeState,
         consentRequired = { consentRequired },
@@ -38,8 +43,12 @@ class ReconnectProfileUseCaseTest {
             events += "stop"
             requestedStopId = it
         },
-        startTunnel = { events += "start ${it.config.server.address}" },
-        loadProfile = FakeProfileRepository(listOf(saved, other))::get,
+        startTunnel = { profile, stopId ->
+            assertEquals(requestedStopId, stopId)
+            events += "start ${profile.config.server.address}"
+        },
+        loadProfile = load,
+        coordinator = coordinator,
     )
 
     private fun clientStopped() {
@@ -60,6 +69,101 @@ class ReconnectProfileUseCaseTest {
         runtimeState.update { it.copy(desiredRunning = false, status = VpnRuntimeStatus.Stopped) }
     }
 
+    private fun markStarting(profileId: String) {
+        runtimeState.update {
+            it.copy(
+                desiredRunning = true,
+                status = VpnRuntimeStatus.Starting,
+                profileId = profileId,
+                heartbeatAtMillis = System.currentTimeMillis(),
+            )
+        }
+    }
+
+    @Test
+    fun `switch cancels an offline startup and waits for the replacement owner`() = runTest {
+        clientStopped()
+        markStarting("p1")
+        val switch = async { useCase().switchTo("p2") }
+        runCurrent()
+        assertEquals(listOf("stop"), events)
+
+        markStopping()
+        markStopped()
+        runCurrent()
+        assertEquals(listOf("stop", "start other.example:443"), events)
+        assertFalse(switch.isCompleted)
+
+        markStarting("p2")
+        assertEquals(ProfileSwitchResult.Switched, switch.await())
+    }
+
+    @Test
+    fun `an offline startup belongs only to its runtime profile`() = runTest {
+        clientStopped()
+        markStarting("p1")
+        val reconnect = useCase()
+        assertTrue(reconnect.isTunnelUsing("p1"))
+        assertFalse(reconnect.isTunnelUsing("p2"))
+    }
+
+    @Test
+    fun `manual disconnect while loading the target prevents a later restart`() = runTest {
+        val read = CompletableDeferred<Profile>()
+        val switch = async { useCase { read.await() }.switchTo("p2") }
+        runCurrent()
+        clientStopped()
+        markStopping()
+        markStopped()
+        runCurrent()
+        assertFalse(switch.isCompleted)
+
+        markStopping(stopRequestId = null)
+        markStopped()
+        read.complete(other)
+        assertEquals(ProfileSwitchResult.Superseded, switch.await())
+        assertEquals(listOf("stop"), events)
+    }
+
+    @Test
+    fun `manual disconnect after submitting a start supersedes the switch immediately`() = runTest {
+        val switch = async { useCase().switchTo("p2") }
+        runCurrent()
+        clientStopped()
+        markStopping()
+        markStopped()
+        runCurrent()
+        assertEquals(listOf("stop", "start other.example:443"), events)
+
+        markStopping(stopRequestId = null)
+        runCurrent()
+        assertTrue(switch.isCompleted)
+        assertEquals(ProfileSwitchResult.Superseded, switch.await())
+    }
+
+    @Test
+    fun `another profile starting cannot complete a switch to the target`() = runTest {
+        val switch = async { useCase().switchTo("p2") }
+        runCurrent()
+        clientStopped()
+        markStopping()
+        markStopped()
+        runCurrent()
+        markStarting("p1")
+        assertEquals(ProfileSwitchResult.Superseded, switch.await())
+    }
+
+    @Test
+    fun `service revalidates the stored profile before dialing after a network wait`() = runTest {
+        val profiles = FakeProfileRepository(listOf(saved, other), activeId = "p1")
+        assertEquals(saved, profiles.profileForStart("p1"))
+        profiles.setActiveId("p2")
+        assertEquals(null, profiles.profileForStart("p1"))
+        assertEquals(other, profiles.profileForStart(null))
+        profiles.delete("p2")
+        assertEquals(null, profiles.profileForStart("p2"))
+    }
+
     @Test
     fun `reconnect starts the saved profile only after the tunnel has stopped`() = runTest {
         val reconnect = launch { useCase()("p1") }
@@ -75,7 +179,11 @@ class ReconnectProfileUseCaseTest {
         markStopped()
         runCurrent()
         assertEquals(listOf("stop", "start saved.example:443"), events)
+        assertEquals(requestedStopId, coordinator.appliedState.value.pendingSwitchId)
+        markStarting("p1")
+        runCurrent()
         assertTrue(reconnect.isCompleted)
+        assertEquals(null, coordinator.appliedState.value.pendingSwitchId)
     }
 
     @Test
@@ -185,7 +293,7 @@ class ReconnectProfileUseCaseTest {
 
     @Test
     fun `switching starts the other profile once the tunnel has stopped`() = runTest {
-        val switch = launch { useCase().switchTo("p2") }
+        val switch = async { useCase().switchTo("p2") }
         runCurrent()
         assertEquals(listOf("stop"), events)
 
@@ -197,10 +305,11 @@ class ReconnectProfileUseCaseTest {
         assertEquals(listOf("stop", "start other.example:443"), events)
         assertFalse(switch.isCompleted)
 
+        markStarting("p2")
         clientState.value = ConnectionState.Connecting
         runCurrent()
 
-        assertTrue(switch.isCompleted)
+        assertEquals(ProfileSwitchResult.Switched, switch.await())
     }
 
     @Test
@@ -248,7 +357,7 @@ class ReconnectProfileUseCaseTest {
                 events += "stop"
                 requestedStopId = it
             },
-            startTunnel = { throw IllegalStateException("start failed") },
+            startTunnel = { _, _ -> throw IllegalStateException("start failed") },
             loadProfile = FakeProfileRepository(listOf(saved, other))::get,
         )
         val switch = async { failingUseCase.switchTo("p2") }

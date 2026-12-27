@@ -4,6 +4,11 @@ import ru.shapovalov.bedlam.core.routing.domain.model.Cidr
 
 object LanRanges {
 
+    fun contains(address: Cidr): Boolean = when (address) {
+        is Cidr.V4 -> IPV4.any { CidrMath.contains(it, address) }
+        is Cidr.V6 -> IPV6.any { CidrMath.contains(it, address) }
+    }
+
     val IPV4: List<Cidr.V4> = listOf(
         "10.0.0.0/8",
         "172.16.0.0/12",

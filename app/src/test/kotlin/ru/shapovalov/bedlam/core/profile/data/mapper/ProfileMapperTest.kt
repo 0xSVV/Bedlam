@@ -33,6 +33,14 @@ class ProfileMapperTest {
     }
 
     @Test
+    fun `legacy names redact embedded URLs and treat a malformed Realm auto-name as one endpoint`() {
+        val embedded = entity("Office realm://demo-token@relay.example/room").toDomain()
+        assertEquals("Office realm://relay.example", embedded.name)
+        assertEquals("realm://secret@relay.example:443/room", embedded.config.server.address)
+        assertEquals("[endpoint]", entity("realm://demo-token@relay.example/private room").toDomain().name)
+    }
+
+    @Test
     fun `preserves custom profile names untouched`() {
         assertEquals("Home Relay", entity("Home Relay").toDomain().name)
     }

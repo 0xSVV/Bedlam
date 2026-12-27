@@ -6,6 +6,7 @@ import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.CancellationException
 import me.tatarka.inject.annotations.Inject
 import ru.shapovalov.bedlam.core.routing.domain.model.DirectRouteSource
+import ru.shapovalov.bedlam.core.routing.domain.model.ResolvedSource
 import ru.shapovalov.bedlam.core.routing.domain.repository.DirectRouteResolver
 import ru.shapovalov.bedlam.core.routing.domain.repository.RoutingRepository
 
@@ -26,6 +27,17 @@ class RefreshRouteSourcesUseCase(
                         it.lastResolvedMillis == null ||
                         (now - it.lastResolvedMillis) > staleAfterMillis
             }
+        return refresh(sources)
+    }
+
+    suspend fun resumePending(sources: List<ResolvedSource>) {
+        refresh(sources.filter {
+            it.source.enabled && it.source is DirectRouteSource.Asn &&
+                it.needsInitialResolve && it.lastError == null
+        })
+    }
+
+    private suspend fun refresh(sources: List<ResolvedSource>): Outcome {
         val outcomes = coroutineScope {
             sources.map { resolved ->
                 async {

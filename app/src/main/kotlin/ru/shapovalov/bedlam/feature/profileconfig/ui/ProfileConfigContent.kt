@@ -32,10 +32,12 @@ import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.isImeVisible
 import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.rememberLazyListState
@@ -98,6 +100,8 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
 import kotlinx.coroutines.launch
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
@@ -108,6 +112,7 @@ import ru.shapovalov.bedlam.R
 import ru.shapovalov.bedlam.core.util.isRealmAddress
 import ru.shapovalov.bedlam.feature.profileconfig.presentation.ProfileConfigComponent
 import ru.shapovalov.bedlam.feature.profileconfig.presentation.ProfileConfigStore
+import ru.shapovalov.bedlam.ui.layout.windowHeight
 import ru.shapovalov.bedlam.ui.theme.spacing
 import ru.shapovalov.hysteria.config.HysteriaConfig
 
@@ -124,6 +129,7 @@ private val ClipboardJson = Json {
     encodeDefaults = true
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun ProfileConfigContent(component: ProfileConfigComponent, modifier: Modifier = Modifier) {
     val state by component.state.collectAsStateWithLifecycle()
@@ -214,13 +220,14 @@ fun ProfileConfigContent(component: ProfileConfigComponent, modifier: Modifier =
     val scrollBehavior = TopAppBarDefaults.pinnedScrollBehavior()
     val layoutDirection = LocalLayoutDirection.current
     val toolbarReserve = if (state.toolbarVisible) FloatingToolbarReserveHeight else 0.dp
+    val compactEditor = state.editMode && windowHeight() < 480.dp && WindowInsets.isImeVisible
     Scaffold(
         modifier = modifier
             .fillMaxSize()
             .nestedScroll(scrollBehavior.nestedScrollConnection),
         contentWindowInsets = WindowInsets.safeDrawing,
         topBar = {
-            TopAppBar(
+            if (!compactEditor) TopAppBar(
                 title = {
                     Text(
                         text = state.original?.name?.takeIf { it.isNotBlank() }
@@ -290,6 +297,7 @@ fun ProfileConfigContent(component: ProfileConfigComponent, modifier: Modifier =
                     hasNumericErrors = state.invalidNumericFields.isNotEmpty(),
                     hasAdvancedNumericErrors = hasAdvancedNumericErrors,
                     resetGeneration = state.resetGeneration,
+                    inlineLabels = compactEditor,
                     extraBottomPadding = padding.calculateBottomPadding() + toolbarReserve,
                 )
             }
@@ -372,16 +380,27 @@ internal fun ProfileExportDialog(
     val activePayload = if (format == ExportFormat.Link) linkUri else jsonText
     val canDeliver = activePayload != null
 
-    AlertDialog(
+    // Keep the title, warning and actions in one viewport, even with large text in landscape.
+    Dialog(
         onDismissRequest = onDismiss,
-        title = { Text(stringResource(R.string.profile_config_export_title)) },
-        text = {
+        properties = DialogProperties(usePlatformDefaultWidth = false),
+    ) {
+        Surface(
+            modifier = Modifier.padding(spacing.medium).widthIn(max = 560.dp).fillMaxWidth(),
+            shape = MaterialTheme.shapes.extraLarge,
+            color = MaterialTheme.colorScheme.surfaceContainerHigh,
+        ) {
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .verticalScroll(rememberScrollState()),
+                    .verticalScroll(rememberScrollState())
+                    .padding(spacing.large),
                 verticalArrangement = Arrangement.spacedBy(spacing.small),
             ) {
+                Text(
+                    text = stringResource(R.string.profile_config_export_title),
+                    style = MaterialTheme.typography.headlineSmall,
+                )
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -465,37 +484,34 @@ internal fun ProfileExportDialog(
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                 }
-            }
-        },
-        confirmButton = {
-            FlowRow(
-                horizontalArrangement = Arrangement.spacedBy(spacing.xSmall),
-                verticalArrangement = Arrangement.spacedBy(spacing.xSmall),
-            ) {
-                TextButton(
-                    enabled = canDeliver,
-                    onClick = {
-                        activePayload?.let { onDeliver(it, format == ExportFormat.Link, false) }
-                    },
+                FlowRow(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(spacing.xSmall, Alignment.End),
+                    verticalArrangement = Arrangement.spacedBy(spacing.xSmall),
                 ) {
-                    Text(stringResource(R.string.profile_config_action_copy_menu))
-                }
-                TextButton(
-                    enabled = canDeliver,
-                    onClick = {
-                        activePayload?.let { onDeliver(it, format == ExportFormat.Link, true) }
-                    },
-                ) {
-                    Text(stringResource(R.string.session_action_share))
+                    TextButton(onClick = onDismiss) {
+                        Text(stringResource(R.string.action_cancel))
+                    }
+                    TextButton(
+                        enabled = canDeliver,
+                        onClick = {
+                            activePayload?.let { onDeliver(it, format == ExportFormat.Link, false) }
+                        },
+                    ) {
+                        Text(stringResource(R.string.profile_config_action_copy_menu))
+                    }
+                    TextButton(
+                        enabled = canDeliver,
+                        onClick = {
+                            activePayload?.let { onDeliver(it, format == ExportFormat.Link, true) }
+                        },
+                    ) {
+                        Text(stringResource(R.string.session_action_share))
+                    }
                 }
             }
-        },
-        dismissButton = {
-            TextButton(onClick = onDismiss) {
-                Text(stringResource(R.string.action_cancel))
-            }
-        },
-    )
+        }
+    }
 }
 
 @Composable
@@ -695,6 +711,7 @@ internal fun ConfigBody(
     hasAdvancedNumericErrors: Boolean = hasNumericErrors,
     resetGeneration: Long = 0L,
     extraBottomPadding: Dp = 0.dp,
+    inlineLabels: Boolean = false,
 ) {
     var advancedExpanded by rememberSaveable { mutableStateOf(value = false) }
     val listState = rememberLazyListState()
@@ -771,7 +788,10 @@ internal fun ConfigBody(
     val tlsIndex = serverIndex + if (hasRealm) 2 else 1
     val advancedIndex = tlsIndex + 1
 
-    CompositionLocalProvider(LocalProfileEditorResetGeneration provides resetGeneration) {
+    CompositionLocalProvider(
+        LocalProfileEditorResetGeneration provides resetGeneration,
+        LocalInlineProfileLabels provides inlineLabels,
+    ) {
         LazyColumn(
             state = listState,
             modifier = Modifier.fillMaxSize(),

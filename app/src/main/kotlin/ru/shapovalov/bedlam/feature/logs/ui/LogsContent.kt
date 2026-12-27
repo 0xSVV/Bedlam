@@ -48,7 +48,6 @@ import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
-import androidx.compose.material3.ButtonGroupDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
@@ -72,7 +71,6 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
-import androidx.compose.material3.ToggleButton
 import androidx.compose.material3.ToggleFloatingActionButton
 import androidx.compose.material3.ToggleFloatingActionButtonDefaults.animateIcon
 import androidx.compose.material3.rememberBottomSheetState
@@ -133,6 +131,7 @@ import ru.shapovalov.bedlam.feature.logs.data.FrozenLogExportSnapshot
 import ru.shapovalov.bedlam.feature.logs.data.LogExportScope
 import ru.shapovalov.bedlam.feature.logs.presentation.LogsComponent
 import ru.shapovalov.bedlam.feature.logs.presentation.filterBy
+import ru.shapovalov.bedlam.ui.layout.AdaptiveRadioGroup
 import ru.shapovalov.bedlam.ui.theme.spacing
 import ru.shapovalov.hysteria.api.HysteriaClient.LogEntry
 import ru.shapovalov.hysteria.api.HysteriaClient.LogLevel
@@ -770,7 +769,7 @@ private fun ShareLogErrorDialog(
     )
 }
 
-@OptIn(ExperimentalMaterial3Api::class, ExperimentalMaterial3ExpressiveApi::class)
+@OptIn(ExperimentalLayoutApi::class, ExperimentalMaterial3Api::class, ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 internal fun ShareLogDialog(
     snapshot: FrozenLogExportSnapshot,
@@ -785,13 +784,9 @@ internal fun ShareLogDialog(
         initialValue = SheetValue.Hidden,
         enabledValues = setOf(SheetValue.Hidden, SheetValue.Expanded),
     )
-    val defaultScope = if (snapshot.visibleEntries.isEmpty() && snapshot.fullEntries.isNotEmpty()) {
-        LogExportScope.Full
-    } else {
-        LogExportScope.Visible
-    }
-    var selectedScope by rememberSaveable { mutableStateOf(defaultScope) }
-    var hideAddresses by rememberSaveable { mutableStateOf(true) }
+    // A previous sheet's broader scope or raw addresses must never carry into a new snapshot.
+    var selectedScope by remember(snapshot) { mutableStateOf(LogExportScope.Visible) }
+    var hideAddresses by remember(snapshot) { mutableStateOf(true) }
 
     val activeEntries = snapshot.entriesFor(selectedScope)
     val previewText = snapshot.textFor(selectedScope, hideAddresses)
@@ -816,17 +811,14 @@ internal fun ShareLogDialog(
                 .navigationBarsPadding(),
             verticalArrangement = Arrangement.spacedBy(spacing.small),
         ) {
-            Row(
+            FlowRow(
                 modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(spacing.small),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                itemVerticalAlignment = Alignment.CenterVertically,
             ) {
                 Text(
                     text = stringResource(R.string.logs_action_share_cd),
                     style = MaterialTheme.typography.titleLargeEmphasized,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.weight(1f),
                 )
                 TextButton(
                     onClick = onRefreshSnapshot,
@@ -840,41 +832,15 @@ internal fun ShareLogDialog(
                 }
             }
 
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .selectableGroup(),
-                horizontalArrangement = Arrangement.spacedBy(ButtonGroupDefaults.ConnectedSpaceBetween),
-            ) {
-                val visibleLabel = stringResource(
-                    R.string.logs_share_scope_visible,
-                    snapshot.visibleEntries.size,
-                )
-                val fullLabel = stringResource(
-                    R.string.logs_share_scope_full,
-                    snapshot.fullEntries.size,
-                )
-                ToggleButton(
-                    checked = selectedScope == LogExportScope.Visible,
-                    onCheckedChange = { if (it) selectedScope = LogExportScope.Visible },
-                    shapes = ButtonGroupDefaults.connectedLeadingButtonShapes(),
-                    modifier = Modifier
-                        .weight(1f)
-                        .semantics { role = Role.RadioButton },
-                ) {
-                    Text(visibleLabel, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                }
-                ToggleButton(
-                    checked = selectedScope == LogExportScope.Full,
-                    onCheckedChange = { if (it) selectedScope = LogExportScope.Full },
-                    shapes = ButtonGroupDefaults.connectedTrailingButtonShapes(),
-                    modifier = Modifier
-                        .weight(1f)
-                        .semantics { role = Role.RadioButton },
-                ) {
-                    Text(fullLabel, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                }
-            }
+            AdaptiveRadioGroup(
+                selected = selectedScope,
+                options = listOf(LogExportScope.Visible, LogExportScope.Full),
+                labels = listOf(
+                    stringResource(R.string.logs_share_scope_visible, snapshot.visibleEntries.size),
+                    stringResource(R.string.logs_share_scope_full, snapshot.fullEntries.size),
+                ),
+                onPick = { selectedScope = it },
+            )
 
             if (timeRange != null) {
                 Text(
@@ -914,9 +880,9 @@ internal fun ShareLogDialog(
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
 
-            Row(
+            FlowRow(
                 modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
+                itemVerticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.SpaceBetween,
             ) {
                 Text(
@@ -979,17 +945,16 @@ internal fun ShareLogDialog(
                 }
             }
 
-            Row(
+            FlowRow(
                 modifier = Modifier
                     .fillMaxWidth()
                     .padding(top = spacing.xSmall),
-                horizontalArrangement = Arrangement.End,
-                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(spacing.small, Alignment.End),
+                itemVerticalAlignment = Alignment.CenterVertically,
             ) {
                 TextButton(onClick = onDismiss) {
                     Text(stringResource(R.string.action_cancel))
                 }
-                Spacer(Modifier.width(spacing.small))
                 Button(
                     onClick = { onShare(previewText) },
                     enabled = !isRefreshing && activeEntries.isNotEmpty(),

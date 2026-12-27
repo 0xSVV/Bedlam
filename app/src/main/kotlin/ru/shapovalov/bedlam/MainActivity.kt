@@ -12,7 +12,6 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.isSystemInDarkTheme
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.core.splashscreen.SplashScreen.Companion.installSplashScreen
 import androidx.core.view.WindowCompat
@@ -32,6 +31,7 @@ import ru.shapovalov.bedlam.di.injected
 import ru.shapovalov.bedlam.navigation.RootComponent
 import ru.shapovalov.bedlam.ui.NativeLoadErrorContent
 import ru.shapovalov.bedlam.ui.theme.BedlamTheme
+import ru.shapovalov.bedlam.ui.theme.ProvideSystemBarIcons
 
 class MainActivity : ComponentActivity() {
 
@@ -121,14 +121,10 @@ class MainActivity : ComponentActivity() {
                 ThemeMode.Light -> false
                 ThemeMode.Dark -> true
             }
-            LaunchedEffect(darkTheme) {
-                WindowCompat.getInsetsController(window, window.decorView).apply {
-                    isAppearanceLightStatusBars = !darkTheme
-                    isAppearanceLightNavigationBars = !darkTheme
+            ProvideSystemBarIcons(window, darkIcons = !darkTheme) {
+                BedlamTheme(darkTheme = darkTheme) {
+                    RootContent(root)
                 }
-            }
-            BedlamTheme(darkTheme = darkTheme) {
-                RootContent(root)
             }
         }
     }

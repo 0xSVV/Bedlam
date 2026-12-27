@@ -1,16 +1,13 @@
 package ru.shapovalov.bedlam.feature.session.ui
 
 import android.annotation.SuppressLint
-import android.app.Activity
 import android.content.Context
-import android.content.ContextWrapper
 import android.graphics.Color as AndroidColor
 import android.net.http.SslError
 import android.view.MotionEvent
 import android.view.View
 import android.view.ViewConfiguration
 import android.view.ViewGroup
-import android.view.Window
 import android.webkit.CookieManager
 import android.webkit.SslErrorHandler
 import android.webkit.WebChromeClient
@@ -45,7 +42,6 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -58,16 +54,15 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.input.pointer.pointerInput
-import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
-import androidx.core.view.WindowCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
 import kotlinx.coroutines.delay
 import ru.shapovalov.bedlam.R
+import ru.shapovalov.bedlam.ui.theme.SystemBarIcons
 import ru.shapovalov.bedlam.ui.theme.spacing
 import kotlin.math.hypot
 import kotlin.math.roundToInt
@@ -186,12 +181,6 @@ private fun applySpeedTestPolish(
     }
 }
 
-private tailrec fun Context.findActivityWindow(): Window? = when (this) {
-    is Activity -> window
-    is ContextWrapper -> baseContext.findActivityWindow()
-    else -> null
-}
-
 private class InteractiveSpeedTestWebView(context: Context) : WebView(context) {
 
     var onTouchFinished: ((WebView) -> Unit)? = null
@@ -295,9 +284,7 @@ fun SpeedTestScreen(
     modifier: Modifier = Modifier,
 ) {
     val colorScheme = MaterialTheme.colorScheme
-    val view = LocalView.current
     val defaultLightSystemBars = colorScheme.surface.luminance() > 0.5f
-    val currentDefaultLightSystemBars by rememberUpdatedState(defaultLightSystemBars)
     var failed by remember { mutableStateOf(false) }
     var pageReady by remember { mutableStateOf(false) }
     var headerColor by remember { mutableStateOf<Color?>(null) }
@@ -326,23 +313,7 @@ fun SpeedTestScreen(
         defaultLightSystemBars
     }
 
-    LaunchedEffect(view, lightSystemBars) {
-        val window = view.context.findActivityWindow() ?: return@LaunchedEffect
-        WindowCompat.getInsetsController(window, view).apply {
-            isAppearanceLightStatusBars = lightSystemBars
-            isAppearanceLightNavigationBars = lightSystemBars
-        }
-    }
-
-    DisposableEffect(view) {
-        onDispose {
-            val window = view.context.findActivityWindow() ?: return@onDispose
-            WindowCompat.getInsetsController(window, view).apply {
-                isAppearanceLightStatusBars = currentDefaultLightSystemBars
-                isAppearanceLightNavigationBars = currentDefaultLightSystemBars
-            }
-        }
-    }
+    SystemBarIcons(darkStatus = lightSystemBars, darkNavigation = lightSystemBars)
 
     LaunchedEffect(pageReady, bottomClearanceDp) {
         if (!pageReady || failed) return@LaunchedEffect

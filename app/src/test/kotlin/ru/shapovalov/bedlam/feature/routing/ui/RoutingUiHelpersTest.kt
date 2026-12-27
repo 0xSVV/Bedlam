@@ -98,4 +98,22 @@ class RoutingUiHelpersTest {
             ),
         )
     }
+
+    @Test
+    fun `opening Custom MTU is clean until its value changes`() {
+        val draft = MtuDraftState(false, "1280", 1280)
+        draft.customSelected = true
+        assertFalse(draft.isDirty)
+        draft.text = " 01280 "
+        assertFalse(draft.isDirty)
+        draft.text = "1281"
+        assertTrue(draft.isDirty)
+        draft.text = ""
+        assertTrue(draft.isDirty)
+
+        val auto = MtuDraftState(true, "", RoutingConfig.AUTO_MTU)
+        assertFalse(auto.isDirty)
+        auto.text = "0"
+        assertTrue(auto.isDirty)
+    }
 }

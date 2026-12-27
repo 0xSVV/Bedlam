@@ -518,12 +518,11 @@ private fun resolutionSummary(resolved: ResolvedSource, isRefreshing: Boolean): 
         return stringResource(R.string.routing_source_pending)
     }
     val updated = resolved.lastResolvedMillis?.let { formatRelative(it) }
-    return if (updated != null) stringResource(
-        R.string.routing_source_count_with_time,
-        count,
-        updated
-    )
-    else stringResource(R.string.routing_source_count, count)
+    return if (updated != null) {
+        pluralStringResource(R.plurals.routing_source_count_with_time, count, count, updated)
+    } else {
+        pluralStringResource(R.plurals.routing_source_count, count, count)
+    }
 }
 
 @Composable

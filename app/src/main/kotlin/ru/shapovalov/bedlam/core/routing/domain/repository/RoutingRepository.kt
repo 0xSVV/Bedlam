@@ -40,7 +40,9 @@ interface RoutingRepository {
     suspend fun restoreSource(source: ResolvedSource)
     suspend fun setSourceEnabled(id: String, enabled: Boolean)
 
-    suspend fun hasEquivalent(source: DirectRouteSource): Boolean
+    /** Atomically add all non-duplicate sources and return only newly inserted entries. */
+    suspend fun insertMissingSources(sources: List<DirectRouteSource>): List<DirectRouteSource>
+
     suspend fun recordResolution(source: DirectRouteSource, cidrs: List<Cidr>, error: String?)
     suspend fun recordResolutionError(source: DirectRouteSource, error: String?)
 }

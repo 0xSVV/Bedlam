@@ -36,9 +36,11 @@ import kotlin.time.Duration.Companion.seconds
 @RunWith(AndroidJUnit4::class)
 class DirectDnsVpnTest {
     @Test
-    fun tcpBootstrapConnectsAndRemoteDnsStaysInsideTunnel() = runBlocking {
+    fun tcpBootstrapConnectsAndRemoteDnsStaysInsideTunnel() = runBlocking<Unit> {
         val context = InstrumentationRegistry.getInstrumentation().targetContext
         val component = context.appComponent
+        val profiles = component.profileRepository
+        val previousId = profiles.getActiveId()
         val repository = component.routingRepository
         val before = repository.get()
         val device = UiDevice.getInstance(InstrumentationRegistry.getInstrumentation())
@@ -57,7 +59,7 @@ class DirectDnsVpnTest {
         context.startActivity(Intent(context, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
         assertTrue(http("10.0.2.2", "/").contains("bedlam-fixture-ok"))
         val profile = Profile(
-            id = "direct-dns-integration",
+            id = "direct-dns-integration-${System.nanoTime()}",
             name = "Direct DNS integration",
             config = HysteriaConfig(
                 server = ServerCredentials("fixture-server.test:18443", "bedlam-1.7.0-fixture"),
@@ -69,6 +71,8 @@ class DirectDnsVpnTest {
         val directName = "direct-${System.nanoTime()}.test"
         val directSourceId = "fixture-$directName"
         try {
+            profiles.upsert(profile)
+            profiles.setActiveId(profile.id)
             repository.setBypassLan(enabled = true)
             repository.setIpv6Mode(Ipv6Mode.Disabled)
             repository.setDnsCacheEnabled(enabled = false)
@@ -123,12 +127,22 @@ class DirectDnsVpnTest {
             assertEquals(0, query(cachedName)[3].toInt() and 15)
             assertEquals(0, query(cachedName)[3].toInt() and 15)
             assertEquals("The replacement TUN must honor the new cache setting", 1, count("remote-tcp", cachedName))
+
+            // The editor may already be gone when Room commits the deletion.
+            // The service must observe it and disconnect without an explicit Stop.
+            profiles.delete(profile.id)
+            assertNull(profiles.getActiveId())
+            withTimeout(10.seconds) {
+                component.hysteriaClient.state.first { it is ConnectionState.Disconnected }
+            }
         } finally {
             component.vpnServiceLauncher.stop()
             withTimeout(10.seconds) {
                 component.hysteriaClient.state.first { it is ConnectionState.Disconnected }
             }
             delay(300.milliseconds)
+            profiles.setActiveId(previousId)
+            profiles.delete(profile.id)
             repository.removeSource(directSourceId)
             with(before) {
                 repository.setBypassLan(bypassLan)

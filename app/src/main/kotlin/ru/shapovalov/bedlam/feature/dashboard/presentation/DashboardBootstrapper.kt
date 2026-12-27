@@ -13,11 +13,15 @@ import ru.shapovalov.bedlam.core.vpn.VpnRuntimeStateRepository
 import ru.shapovalov.bedlam.core.vpn.effectiveWith
 import ru.shapovalov.hysteria.ConnectionState
 import ru.shapovalov.hysteria.api.HysteriaClient
+import ru.shapovalov.hysteria.isActiveTunnel
 
 internal sealed interface Action {
     data class ProfilesLoaded(val profiles: List<Profile>, val activeId: String?) : Action
-    data class ConnectionStateChanged(val state: ConnectionState, val connectedSinceMillis: Long?) :
-        Action
+    data class ConnectionStateChanged(
+        val state: ConnectionState,
+        val connectedSinceMillis: Long?,
+        val tunnelProfileId: String? = null,
+    ) : Action
 }
 
 internal class DashboardBootstrapper(
@@ -43,15 +47,13 @@ internal class DashboardBootstrapper(
                 Log.w(TAG, "Connection reconciliation failed", it)
             }
             combine(client.state, runtimeStateRepository.state) { state, runtimeState ->
-                state.effectiveWith(runtimeState)
-            }.collect { state ->
-                dispatch(
-                    Action.ConnectionStateChanged(
-                        state,
-                        (state as? ConnectionState.Connected)?.connectedSinceElapsedRealtime
-                    )
+                val effective = state.effectiveWith(runtimeState)
+                Action.ConnectionStateChanged(
+                    state = effective,
+                    connectedSinceMillis = (effective as? ConnectionState.Connected)?.connectedSinceElapsedRealtime,
+                    tunnelProfileId = runtimeState.profileId.takeIf { effective.isActiveTunnel },
                 )
-            }
+            }.collect(::dispatch)
         }
     }
 

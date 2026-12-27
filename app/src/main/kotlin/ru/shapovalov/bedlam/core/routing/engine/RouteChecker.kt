@@ -7,8 +7,8 @@ import ru.shapovalov.bedlam.core.routing.domain.model.DirectRouteSource
 import ru.shapovalov.bedlam.core.routing.domain.model.Ipv6Mode
 import ru.shapovalov.bedlam.core.routing.domain.model.RoutingConfig
 import ru.shapovalov.bedlam.core.routing.domain.model.normalize
-import ru.shapovalov.bedlam.core.routing.domain.model.parseIpToBytes
 import ru.shapovalov.bedlam.core.vpn.AppliedAppPolicy
+import ru.shapovalov.hysteria.api.parseNumericIpOrNull
 
 enum class RouteCheckAppKind {
     /** Any typical app on the device (not Bedlam). */
@@ -131,7 +131,18 @@ object RouteChecker {
             )
         }
 
-        // 1. Evaluate app filter policy first (matching RoutePlanApplier semantics, including
+        // A malformed draft has no route, even for an app outside the VPN.
+        val ipBytes = parseNumericIpOrNull(destination.removeSurrounding("[", "]"))
+        val normalizedHost = if (ipBytes == null) DirectRouteSource.Domain.normalizeOrNull(destination) else null
+        if (ipBytes == null && normalizedHost == null) {
+            return RouteCheckResult(
+                outcome = RouteOutcome.Unknown,
+                ruleTarget = RouteRuleTarget.DefaultTunnel,
+                detail = "Not a recognized IP address or domain",
+            )
+        }
+
+        // Evaluate app filter policy before individual routes (matching RoutePlanApplier semantics, including
         // applied missing-package Bedlam-only fallback).
         val appDecision = evaluateAppPolicy(appKind, appFilter, appliedAppPolicy)
         if (!appDecision.usesVpn) {
@@ -150,22 +161,11 @@ object RouteChecker {
             }
         }
 
-        // 2. Try parsing as literal IPv4 / IPv6 and evaluate against the real RoutePlanner plan.
-        val strippedIp = destination.removePrefix("[").removeSuffix("]")
-        val ipBytes = runCatching { parseIpToBytes(strippedIp) }.getOrNull()
         if (ipBytes != null) {
             return evaluateIp(ipBytes, config, appFilter, routePlanner)
         }
 
-        // 3. Otherwise treat as a hostname and check enabled domain rules with exact normalized
-        // matching (matching Go dns_policy.go: no parent-to-subdomain suffix matching).
-        val normalizedHost = DirectRouteSource.Domain.normalizeOrNull(destination)
-            ?: return RouteCheckResult(
-                outcome = RouteOutcome.Unknown,
-                ruleTarget = RouteRuleTarget.DefaultTunnel,
-                detail = "Not a recognized IP address or domain",
-            )
-
+        // Match DNS questions exactly, as in Go dns_policy.go.
         val matchedDomain = config.sources
             .asSequence()
             .filter { it.source.enabled }

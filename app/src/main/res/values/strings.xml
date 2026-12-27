@@ -389,7 +389,6 @@
     <string name="routing_dns_custom_hint_tls">Host or IP, optional :port (default 853); tried in order</string>
     <string name="routing_dns_custom_hint_doq">Host or IP with an optional quic:// prefix and :port (default 853); tried in order</string>
     <string name="routing_dns_custom_hint_https">https:// URL, or a host that expands to /dns-query; use a full URL for a port. Tried in order</string>
-    <string name="routing_dns_custom_none_usable">No server usable with this transport — falling back to Cloudflare</string>
     <string name="routing_dns_discard_title">Discard unsaved changes?</string>
     <string name="routing_dns_discard_message">Your unsaved routing changes will be lost</string>
     <string name="routing_dns_transport_title">Transport</string>
@@ -430,7 +429,6 @@
     <string name="routing_refresh_cd">Refresh all sources</string>
     <string name="routing_presets_chip">Presets</string>
     <string name="routing_presets_title">Curated presets</string>
-    <string name="routing_preset_asn_count">%1$d ASNs</string>
     <string name="routing_preset_partial" tools:ignore="PluralsCandidate">%1$d of %2$d already added — tap to add the rest</string>
     <string name="routing_preset_added">All added</string>
     <string name="routing_sources_add_duplicate">Already in the list</string>
@@ -444,8 +442,6 @@
     <string name="routing_source_resolving">Resolving…</string>
     <string name="routing_source_pending">Awaiting first resolution</string>
     <string name="routing_source_domain_policy">DNS answers create temporary routes for shared IP addresses</string>
-    <string name="routing_source_count">%1$d CIDRs</string>
-    <string name="routing_source_count_with_time">%1$d CIDRs · %2$s</string>
     <string name="routing_source_error">Resolution failed: %1$s</string>
 
     <string name="routing_source_details_expand_cd">Show details</string>
@@ -494,6 +490,9 @@
     <string name="dashboard_open_session_cd">Open session details</string>
 
     <string name="session_title">Session</string>
+    <string name="session_hide_details">Hide session details</string>
+    <string name="session_show_details">Show session details</string>
+    <string name="session_details_hidden">IP addresses, network and location hidden</string>
     <string name="session_action_refresh_cd">Refresh</string>
     <string name="session_action_retry">Retry</string>
     <string name="session_speed_test_error">The speed test could not load. Check your connection and try again</string>

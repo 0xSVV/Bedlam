@@ -52,4 +52,30 @@ class RemoteDnsInputTest {
         assertFalse(validCustom.isUsingRemoteDnsFallback)
         assertEquals(DnsMode.Custom, validCustom.effectiveRemoteDnsMode)
     }
+
+    @Test
+    fun tunnelDnsRejectsLocalResolversEvenInMixedLists() {
+        for ((transport, servers) in listOf(
+            DnsTransport.Https to "https://192.168.1.1/dns-query",
+            DnsTransport.Tls to "dns.example.org,[fd00::1]:853",
+            DnsTransport.Tcp to "9.9.9.9,192.168.1.1:5353",
+            DnsTransport.Udp to "10.0.0.1",
+        )) {
+            assertEquals(RemoteDnsValidation.LanServer, RemoteDnsInput.validate(DnsMode.Custom, transport, servers))
+        }
+    }
+
+    @Test
+    fun mappedResolverAddressesFailInlineForTunnelAndDirectDns() {
+        for (server in listOf("[::ffff:c0a8:101]:53", "[::ffff:101:101]:53")) {
+            assertEquals(
+                RemoteDnsValidation.InvalidServer(server),
+                RemoteDnsInput.validate(DnsMode.Custom, DnsTransport.Tcp, "9.9.9.9,$server"),
+            )
+            assertEquals(
+                DirectDnsValidation.InvalidServer(server),
+                DirectDnsInput.validate(DnsMode.Custom, DnsTransport.Tcp, server, ""),
+            )
+        }
+    }
 }

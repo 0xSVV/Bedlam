@@ -1,9 +1,9 @@
 package ru.shapovalov.bedlam.feature.session.presentation
 
 import com.arkivanov.mvikotlin.extensions.coroutines.CoroutineBootstrapper
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
-import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
@@ -11,9 +11,12 @@ import ru.shapovalov.bedlam.core.appfilter.domain.model.AppFilterMode
 import ru.shapovalov.bedlam.core.appfilter.domain.usecase.ObserveAppFilterUseCase
 import ru.shapovalov.bedlam.core.profile.domain.usecase.ObserveActiveProfileUseCase
 import ru.shapovalov.bedlam.core.vpn.VpnAppliedState
+import ru.shapovalov.bedlam.core.vpn.VpnRuntimeState
 import ru.shapovalov.bedlam.core.vpn.VpnSessionCoordinator
+import ru.shapovalov.bedlam.core.vpn.effectiveWith
 import ru.shapovalov.hysteria.ConnectionState
 import ru.shapovalov.hysteria.api.HysteriaClient
+import ru.shapovalov.hysteria.isActiveTunnel
 
 internal sealed interface Action {
     data object Load : Action
@@ -30,50 +33,44 @@ internal class SessionBootstrapper(
     private val observeActiveProfile: ObserveActiveProfileUseCase? = null,
     private val observeAppFilter: ObserveAppFilterUseCase? = null,
     private val vpnSessionCoordinator: VpnSessionCoordinator? = null,
+    private val runtimeState: Flow<VpnRuntimeState> = flowOf(VpnRuntimeState()),
 ) : CoroutineBootstrapper<Action>() {
 
     override fun invoke() {
-        val initialState = client.state.value
-        dispatch(Action.ConnectionStateChanged(initialState))
-        if (initialState.isInFlux()) {
-            dispatch(Action.RouteInFlux)
-        } else {
-            dispatch(Action.Load)
-        }
-
-        scope.launch {
-            client.state.collect { state ->
-                dispatch(Action.ConnectionStateChanged(state))
-            }
-        }
-
+        // Wait for the service snapshot before the first lookup. The native client is
+        // still Disconnected while the service waits for an underlying network.
         val appliedFlow = vpnSessionCoordinator?.appliedState ?: flowOf(VpnAppliedState())
+        val profileFlow = observeActiveProfile?.invoke() ?: flowOf(null)
         scope.launch {
-            combine(client.state, appliedFlow) { state, applied ->
-                RouteTrigger(
+            var previous: RouteTrigger? = null
+            combine(client.state, runtimeState, appliedFlow, profileFlow) { raw, runtime, applied, selected ->
+                // Native shutdown emits Disconnected before the replacement can start.
+                // Keep the lookup paused across this gap, including when opening Session.
+                val effective = raw.effectiveWith(runtime)
+                val state = if (applied.pendingSwitchId != null) ConnectionState.Connecting else effective
+                val profileName = if (effective.isActiveTunnel && runtime.profileId != null && runtime.profileId != selected?.id) {
+                    runtime.profileName
+                } else {
+                    selected?.name
+                }
+                SessionSnapshot(state, profileName, applied)
+            }.distinctUntilChanged().collect { (state, profileName, applied) ->
+                dispatch(Action.ConnectionStateChanged(state))
+                dispatch(Action.ActiveProfileChanged(profileName))
+                val trigger = RouteTrigger(
                     inFlux = state.isInFlux(),
                     connectionSequence = (state as? ConnectionState.Connected)?.info?.connectionSequence,
                     policyRevision = applied.policyRevision,
                     networkRevision = applied.networkRevision,
                 )
-            }
-                .distinctUntilChanged()
-                .drop(1)
-                .collect { trigger ->
-                    if (trigger.inFlux) {
-                        dispatch(Action.RouteInFlux)
-                    } else {
-                        dispatch(Action.RouteChanged)
+                if (trigger != previous) {
+                    when {
+                        trigger.inFlux -> dispatch(Action.RouteInFlux)
+                        previous == null -> dispatch(Action.Load)
+                        else -> dispatch(Action.RouteChanged)
                     }
+                    previous = trigger
                 }
-        }
-
-        if (observeActiveProfile != null) {
-            scope.launch {
-                observeActiveProfile()
-                    .map { it?.name }
-                    .distinctUntilChanged()
-                    .collect { dispatch(Action.ActiveProfileChanged(it)) }
             }
         }
 
@@ -96,6 +93,12 @@ internal class SessionBootstrapper(
             }
         }
     }
+
+    private data class SessionSnapshot(
+        val state: ConnectionState,
+        val profileName: String?,
+        val applied: VpnAppliedState,
+    )
 
     private data class RouteTrigger(
         val inFlux: Boolean,

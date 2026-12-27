@@ -97,7 +97,12 @@ private const val RefreshSpinDurationMs = 1000
 private const val SharedRoseCycleDurationMs = 14_000
 
 @Composable
-fun SessionContent(component: SessionComponent, modifier: Modifier = Modifier) {
+fun SessionContent(
+    component: SessionComponent,
+    masked: Boolean,
+    onMaskedChange: (Boolean) -> Unit,
+    modifier: Modifier = Modifier,
+) {
     val state by component.state.collectAsStateWithLifecycle()
     val context = LocalContext.current
     val worldMapData by produceState<WorldMapData?>(initialValue = null, context) {
@@ -105,6 +110,8 @@ fun SessionContent(component: SessionComponent, modifier: Modifier = Modifier) {
     }
     SessionScreen(
         state = state,
+        masked = masked,
+        onMaskedChange = onMaskedChange,
         worldMapData = worldMapData,
         onRefresh = component::onRefresh,
         onBack = component::onBackPressed,
@@ -119,6 +126,8 @@ fun SessionContent(component: SessionComponent, modifier: Modifier = Modifier) {
 @Composable
 internal fun SessionScreen(
     state: SessionStore.State,
+    masked: Boolean,
+    onMaskedChange: (Boolean) -> Unit,
     worldMapData: WorldMapData?,
     onRefresh: () -> Unit,
     onBack: () -> Unit,
@@ -162,7 +171,7 @@ internal fun SessionScreen(
 
     val infoLat = state.info?.latitude
     val infoLon = state.info?.longitude
-    val hasVisibleMarker = infoLat != null && infoLon != null && infoLat.isFinite() && infoLon.isFinite()
+    val hasVisibleMarker = !masked && infoLat != null && infoLon != null && infoLat.isFinite() && infoLon.isFinite()
     // Single shared rose phase active only when a marker is visible (stopped on empty/error).
     val sharedRosePhase = if (motionEnabled && !isPreview && hasVisibleMarker) {
         rememberInfiniteTransition(label = "session-shared-rose").animateFloat(
@@ -276,6 +285,21 @@ internal fun SessionScreen(
                     },
                     actions = {
                         IconButton(
+                            onClick = {
+                                isMapMounted = false
+                                restoreFocusAfterMapClose = false
+                                onMaskedChange(!masked)
+                            },
+                            enabled = !isMapOpen,
+                        ) {
+                            Icon(
+                                painterResource(if (masked) R.drawable.ic_visibility else R.drawable.ic_visibility_off),
+                                contentDescription = stringResource(
+                                    if (masked) R.string.session_show_details else R.string.session_hide_details,
+                                ),
+                            )
+                        }
+                        IconButton(
                             onClick = onRefresh,
                             enabled = !isMapOpen && !state.isLoading && !state.isRouteInFlux,
                         ) {
@@ -312,59 +336,65 @@ internal fun SessionScreen(
                     ),
                 verticalArrangement = Arrangement.spacedBy(spacing.medium),
             ) {
-                val errorMessage = state.errorMessage
-                val info = state.info
-                val unknownErrorText = stringResource(R.string.session_error_unknown)
-                val resolvedError = errorMessage?.let { it.takeIf(String::isNotBlank) ?: unknownErrorText }
-                val isInFlux = state.isRouteInFlux
-                val cardState: CardState = when {
-                    isInFlux && info == null -> CardState.InFlux(state.connectionState)
-                    state.isLoading && info == null -> CardState.Loading
-                    resolvedError != null && info == null -> CardState.Error(resolvedError)
-                    info != null -> CardState.Success(info)
-                    else -> CardState.Loading
-                }
+                // Remove the previous card and its semantics immediately, including during a crossfade.
+                if (masked) {
+                    MaskedSessionCard()
+                } else {
+                    val errorMessage = state.errorMessage
+                    val info = state.info
+                    val unknownErrorText = stringResource(R.string.session_error_unknown)
+                    val resolvedError = errorMessage?.let { it.takeIf(String::isNotBlank) ?: unknownErrorText }
+                    val isInFlux = state.isRouteInFlux
+                    val cardState: CardState = when {
+                        isInFlux && info == null -> CardState.InFlux(state.connectionState)
+                        state.isLoading && info == null -> CardState.Loading
+                        resolvedError != null && info == null -> CardState.Error(resolvedError)
+                        info != null -> CardState.Success(info)
+                        else -> CardState.Loading
+                    }
 
-                AnimatedContent(
-                    targetState = cardState,
-                    modifier = Modifier.fillMaxWidth(),
-                    transitionSpec = {
-                        if (initialState is CardState.Loading || targetState is CardState.Loading) {
-                            fadeIn(tween(durationMillis = 220)) togetherWith fadeOut(tween(durationMillis = 120))
-                        } else {
-                            (fadeIn(tween(durationMillis = 220, delayMillis = 90)) +
-                                    scaleIn(
-                                        tween(durationMillis = 220, delayMillis = 90),
-                                        initialScale = 0.96f,
-                                    ))
-                                .togetherWith(
-                                    fadeOut(tween(durationMillis = 90)) +
-                                            scaleOut(tween(durationMillis = 90), targetScale = 0.96f),
-                                )
-                        }
-                    },
-                    contentKey = { it::class },
-                    label = "session-card",
-                ) { target ->
-                    SessionCardContent(
-                        target = target,
-                        worldMapData = worldMapData,
-                        sharedRosePhase = sharedRosePhase,
-                        onMapBoundsInRootChanged = { bounds ->
-                            if (mapBoundsInRoot != bounds) mapBoundsInRoot = bounds
+                    AnimatedContent(
+                        targetState = cardState,
+                        modifier = Modifier.fillMaxWidth(),
+                        transitionSpec = {
+                            if (initialState is CardState.Loading || targetState is CardState.Loading) {
+                                fadeIn(tween(durationMillis = 220)) togetherWith fadeOut(tween(durationMillis = 120))
+                            } else {
+                                (fadeIn(tween(durationMillis = 220, delayMillis = 90)) +
+                                        scaleIn(
+                                            tween(durationMillis = 220, delayMillis = 90),
+                                            initialScale = 0.96f,
+                                        ))
+                                    .togetherWith(
+                                        fadeOut(tween(durationMillis = 90)) +
+                                                scaleOut(tween(durationMillis = 90), targetScale = 0.96f),
+                                    )
+                            }
                         },
-                        onCopy = onCopy,
-                        onOpenMap = onOpenMap,
-                        mapLauncherFocusRequester = mapLauncherFocusRequester,
-                        refreshErrorMessage = resolvedError,
-                        lastCheckedText = lastCheckedText,
-                        onRetry = onRefresh,
-                    )
+                        contentKey = { it::class },
+                        label = "session-card",
+                    ) { target ->
+                        SessionCardContent(
+                            target = target,
+                            worldMapData = worldMapData,
+                            sharedRosePhase = sharedRosePhase,
+                            onMapBoundsInRootChanged = { bounds ->
+                                if (mapBoundsInRoot != bounds) mapBoundsInRoot = bounds
+                            },
+                            onCopy = onCopy,
+                            onOpenMap = onOpenMap,
+                            mapLauncherFocusRequester = mapLauncherFocusRequester,
+                            refreshErrorMessage = resolvedError,
+                            lastCheckedText = lastCheckedText,
+                            onRetry = onRefresh,
+                        )
+                    }
                 }
 
                 ConnectionDetailsCard(
                     connectionState = state.connectionState,
-                    activeProfileName = state.activeProfileName,
+                    activeProfileName = state.activeProfileName.takeUnless { masked },
+                    hideErrorDetails = masked,
                     appFilterMode = state.appFilterMode,
                     appFilterSelectedCount = state.appFilterSelectedCount,
                     appliedPolicy = state.appliedPolicy,
@@ -411,7 +441,7 @@ internal fun SessionScreen(
             }
         }
 
-        if (isMapMounted) {
+        if (isMapMounted && !masked) {
             val currentInfo = state.info
             val sourceBoundsInParent = if (hasVisibleMarker) {
                 mapBoundsInRoot?.translate(-rootPosInRoot.x, -rootPosInRoot.y)

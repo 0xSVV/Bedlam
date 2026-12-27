@@ -7,6 +7,7 @@ import ru.shapovalov.hysteria.api.DnsTransport
 
 internal sealed interface RemoteDnsValidation {
     data class Valid(val servers: List<String>) : RemoteDnsValidation
+    data object LanServer : RemoteDnsValidation
     data object EmptyServers : RemoteDnsValidation
     data class InvalidServer(val raw: String) : RemoteDnsValidation
 }
@@ -32,6 +33,7 @@ internal object RemoteDnsInput {
             if (parsed.endpoint.host.isEmpty()) {
                 return RemoteDnsValidation.InvalidServer(raw)
             }
+            if (parsed.endpoint.isLanResolver) return RemoteDnsValidation.LanServer
             normalized += parsed.endpoint.normalized
         }
         return RemoteDnsValidation.Valid(normalized)

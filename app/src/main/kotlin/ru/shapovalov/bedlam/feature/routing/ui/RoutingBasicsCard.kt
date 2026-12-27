@@ -4,7 +4,6 @@ import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
@@ -16,14 +15,11 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.selection.selectable
-import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.Button
-import androidx.compose.material3.ButtonGroupDefaults
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
@@ -31,13 +27,10 @@ import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
-import androidx.compose.material3.ToggleButton
-import androidx.compose.material3.ToggleButtonDefaults
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.SideEffect
@@ -49,17 +42,14 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.role
-import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
-import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import ru.shapovalov.bedlam.R
@@ -69,6 +59,7 @@ import ru.shapovalov.bedlam.core.routing.domain.model.Ipv6Mode
 import ru.shapovalov.bedlam.core.routing.domain.model.RoutingConfig
 import ru.shapovalov.bedlam.feature.routing.presentation.RemoteDnsInput
 import ru.shapovalov.bedlam.feature.routing.presentation.RemoteDnsValidation
+import ru.shapovalov.bedlam.ui.layout.AdaptiveRadioGroup
 import ru.shapovalov.bedlam.ui.theme.extendedColors
 import ru.shapovalov.bedlam.ui.theme.spacing
 import ru.shapovalov.hysteria.api.DnsTransport
@@ -149,6 +140,7 @@ internal fun BypassLanCard(
     }
 }
 
+@OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 internal fun Ipv6Card(
     ipv6Mode: Ipv6Mode,
@@ -169,8 +161,11 @@ internal fun Ipv6Card(
                 .padding(spacing.large),
             verticalArrangement = Arrangement.spacedBy(spacing.medium),
         ) {
+            Text(
+                text = stringResource(R.string.routing_ipv6_title),
+                style = MaterialTheme.typography.titleMediumEmphasized,
+            )
             AdaptiveRadioGroup(
-                title = stringResource(R.string.routing_ipv6_title),
                 selected = ipv6Mode,
                 options = options,
                 labels = labels,
@@ -218,7 +213,11 @@ internal class MtuDraftState(
         get() = if (persistedMtu == RoutingConfig.AUTO_MTU) "" else persistedMtu.toString()
 
     val isDirty: Boolean
-        get() = customSelected && (!isCustomPersisted || text.trim() != persistedText)
+        get() = customSelected && if (persistedMtu == RoutingConfig.AUTO_MTU) {
+            text.isNotBlank()
+        } else {
+            text.trim().toIntOrNull() != persistedMtu
+        }
 
     fun syncPersisted(mtu: Int) {
         if (mtu == persistedMtu) return
@@ -368,6 +367,8 @@ internal fun RemoteDnsCard(
                     RemoteDnsValidation.EmptyServers ->
                         if (serversTouched) stringResource(R.string.routing_direct_dns_error_empty) else null
 
+                    RemoteDnsValidation.LanServer -> stringResource(R.string.routing_dns_error_lan)
+
                     is RemoteDnsValidation.InvalidServer ->
                         stringResource(R.string.routing_direct_dns_error_server, validation.raw)
 
@@ -457,130 +458,6 @@ internal fun DnsCacheCard(
             checked = enabled,
             onCheckedChange = onSetEnabled,
         )
-    }
-}
-
-@OptIn(ExperimentalMaterial3ExpressiveApi::class)
-@Composable
-private fun <T> AdaptiveRadioGroup(
-    title: String,
-    selected: T,
-    options: List<T>,
-    labels: List<String>,
-    onPick: (T) -> Unit,
-    modifier: Modifier = Modifier,
-) {
-    val spacing = MaterialTheme.spacing
-    val colorScheme = MaterialTheme.colorScheme
-    val labelStyle = MaterialTheme.typography.labelLarge
-    val textMeasurer = rememberTextMeasurer()
-    val density = LocalDensity.current
-
-    Column(
-        modifier = modifier.fillMaxWidth(),
-        verticalArrangement = Arrangement.spacedBy(spacing.medium),
-    ) {
-        Text(
-            text = title,
-            style = MaterialTheme.typography.titleMediumEmphasized,
-            color = colorScheme.onSurface,
-        )
-        BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
-            val totalGapsPx = with(density) {
-                (ButtonGroupDefaults.ConnectedSpaceBetween * (options.size - 1)).roundToPx()
-            }
-            val buttonHorizontalPaddingPx = with(density) { (ToggleButtonHorizontalPadding * 2).roundToPx() }
-            val slotWidthPx = ((constraints.maxWidth - totalGapsPx) / options.size.coerceAtLeast(1))
-                .coerceAtLeast(0)
-            val fitsHorizontally = labels.all { label ->
-                val measured = textMeasurer.measure(text = label, style = labelStyle, maxLines = 1)
-                measured.size.width + buttonHorizontalPaddingPx <= slotWidthPx && !measured.didOverflowWidth
-            }
-
-            if (fitsHorizontally) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .selectableGroup(),
-                    horizontalArrangement = Arrangement.spacedBy(ButtonGroupDefaults.ConnectedSpaceBetween),
-                ) {
-                    options.forEachIndexed { index, option ->
-                        ToggleButton(
-                            checked = selected == option,
-                            onCheckedChange = { if (it) onPick(option) },
-                            colors = ToggleButtonDefaults.colors(
-                                containerColor = colorScheme.surfaceContainerHighest,
-                                contentColor = colorScheme.onSurface,
-                            ),
-                            modifier = Modifier
-                                .weight(1f)
-                                .semantics { role = Role.RadioButton },
-                            shapes = when (index) {
-                                0 -> ButtonGroupDefaults.connectedLeadingButtonShapes()
-                                options.lastIndex -> ButtonGroupDefaults.connectedTrailingButtonShapes()
-                                else -> ButtonGroupDefaults.connectedMiddleButtonShapes()
-                            },
-                        ) {
-                            Text(
-                                text = labels[index],
-                                style = labelStyle,
-                                maxLines = 1,
-                                softWrap = false,
-                            )
-                        }
-                    }
-                }
-            } else {
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .selectableGroup(),
-                    verticalArrangement = Arrangement.spacedBy(spacing.xSmall),
-                ) {
-                    options.forEachIndexed { index, option ->
-                        val isSelected = selected == option
-                        Surface(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clip(MaterialTheme.shapes.medium)
-                                .selectable(
-                                    selected = isSelected,
-                                    role = Role.RadioButton,
-                                    onClick = { onPick(option) },
-                                ),
-                            shape = MaterialTheme.shapes.medium,
-                            color = if (isSelected) {
-                                colorScheme.secondaryContainer
-                            } else {
-                                colorScheme.surfaceContainerHighest
-                            },
-                        ) {
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(horizontal = spacing.medium, vertical = spacing.small),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(spacing.small),
-                            ) {
-                                RadioButton(
-                                    selected = isSelected,
-                                    onClick = null,
-                                )
-                                Text(
-                                    text = labels[index],
-                                    style = MaterialTheme.typography.bodyLarge,
-                                    color = if (isSelected) {
-                                        colorScheme.onSecondaryContainer
-                                    } else {
-                                        colorScheme.onSurface
-                                    },
-                                )
-                            }
-                        }
-                    }
-                }
-            }
-        }
     }
 }
 
@@ -1053,6 +930,5 @@ private val DropdownTriggerHorizontalPadding = 8.dp
 private val DropdownTriggerVerticalPadding = 6.dp
 private val DropdownChevronSize = 18.dp
 private val DropdownCheckSize = 18.dp
-private val ToggleButtonHorizontalPadding = 16.dp
 private const val DropdownStackFontScale = 1.4f
 private val MtuPresets = listOf(1400, RoutingConfig.MIN_TUN_MTU)

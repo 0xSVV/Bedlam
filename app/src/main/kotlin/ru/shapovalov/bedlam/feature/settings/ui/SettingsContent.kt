@@ -25,7 +25,6 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
-import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
@@ -45,11 +44,9 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.ButtonGroupDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.Icon
@@ -57,7 +54,6 @@ import androidx.compose.material3.MaterialShapes
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.ToggleButton
 import androidx.compose.material3.toShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -103,6 +99,7 @@ import ru.shapovalov.bedlam.feature.settings.presentation.SettingsComponent.Chil
 import ru.shapovalov.bedlam.feature.settings.presentation.SettingsStore.State.AppFilterSummary
 import ru.shapovalov.bedlam.feature.settings.presentation.SettingsStore.State.RoutingSummary
 import ru.shapovalov.bedlam.feature.settings.presentation.SettingsStore.State.UpdateCheck
+import ru.shapovalov.bedlam.ui.layout.AdaptiveRadioGroup
 import ru.shapovalov.bedlam.ui.shimmer.shimmer
 import ru.shapovalov.bedlam.ui.theme.extendedColors
 import ru.shapovalov.bedlam.ui.theme.spacing
@@ -723,40 +720,20 @@ private fun AppearanceCard(
                 }
             }
 
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .selectableGroup(),
-                horizontalArrangement = Arrangement.spacedBy(ButtonGroupDefaults.ConnectedSpaceBetween),
-            ) {
-                modes.forEachIndexed { index, mode ->
-                    ToggleButton(
-                        checked = appearance.themeMode == mode,
-                        onCheckedChange = { if (it) onSetThemeMode(mode) },
-                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 10.dp),
-                        modifier = Modifier
-                            .weight(1f)
-                            .semantics { role = Role.RadioButton },
-                        shapes = when (index) {
-                            0 -> ButtonGroupDefaults.connectedLeadingButtonShapes()
-                            modes.lastIndex -> ButtonGroupDefaults.connectedTrailingButtonShapes()
-                            else -> ButtonGroupDefaults.connectedMiddleButtonShapes()
-                        },
-                    ) {
-                        Text(
-                            text = stringResource(
-                                when (mode) {
-                                    ThemeMode.System -> R.string.settings_appearance_system
-                                    ThemeMode.Light -> R.string.settings_appearance_light
-                                    ThemeMode.Dark -> R.string.settings_appearance_dark
-                                }
-                            ),
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                        )
-                    }
-                }
-            }
+            AdaptiveRadioGroup(
+                selected = appearance.themeMode,
+                options = modes,
+                labels = modes.map { mode ->
+                    stringResource(
+                        when (mode) {
+                            ThemeMode.System -> R.string.settings_appearance_system
+                            ThemeMode.Light -> R.string.settings_appearance_light
+                            ThemeMode.Dark -> R.string.settings_appearance_dark
+                        }
+                    )
+                },
+                onPick = onSetThemeMode,
+            )
         }
     }
 }

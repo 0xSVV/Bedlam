@@ -1,9 +1,7 @@
 package ru.shapovalov.bedlam.feature.settings.ui
 
-import android.app.Activity
 import android.content.ClipData
 import android.content.Context
-import android.content.ContextWrapper
 import android.os.Build
 import android.widget.Toast
 import androidx.annotation.DrawableRes
@@ -46,13 +44,11 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
-import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -71,7 +67,6 @@ import androidx.compose.ui.platform.LocalClipboard
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalResources
-import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
@@ -79,7 +74,6 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
-import androidx.core.view.WindowCompat
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -89,6 +83,7 @@ import ru.shapovalov.bedlam.ui.markdown.MarkdownBlock
 import ru.shapovalov.bedlam.ui.markdown.MarkdownBlockContent
 import ru.shapovalov.bedlam.ui.markdown.MarkdownParser
 import ru.shapovalov.bedlam.ui.markdown.markdownBlockSpacing
+import ru.shapovalov.bedlam.ui.theme.SystemBarIcons
 import ru.shapovalov.bedlam.ui.theme.spacing
 import ru.shapovalov.hysteria.api.HysteriaCore
 
@@ -96,13 +91,14 @@ import ru.shapovalov.hysteria.api.HysteriaCore
 fun AboutContent(onBack: () -> Unit, modifier: Modifier = Modifier) {
     val context = LocalContext.current
     val appVersion = remember(context) { context.appVersionName() }
-    val readme by produceState(initialValue = emptyList<MarkdownBlock>(), context) {
+    val readme by produceState<List<MarkdownBlock>?>(initialValue = null, context) {
         value = withContext(Dispatchers.IO) { context.readReadme() }
     }
     AboutPage(
         appVersion = appVersion,
         hysteriaVersion = HysteriaCore.VERSION,
-        readme = readme,
+        // Composing a short, empty list first would clamp the restored scroll position.
+        readme = readme ?: return,
         onBack = onBack,
         onOpenUrl = remember(context) { { url: String -> context.openUrl(url) } },
         modifier = modifier,
@@ -151,7 +147,7 @@ internal fun AboutPage(
     val resources = LocalResources.current
     val scope = rememberCoroutineScope()
 
-    StatusBarIconsEffect(darkIcons = darkStatusBarIcons)
+    SystemBarIcons(darkStatus = darkStatusBarIcons)
 
     Box(modifier = modifier.fillMaxSize()) {
         LazyColumn(
@@ -423,21 +419,6 @@ private fun Modifier.headerSize(maxHeight: Dp): Modifier = layout { measurable, 
     layout(width, height) { placeable.place(0, 0) }
 }
 
-@Composable
-private fun StatusBarIconsEffect(darkIcons: Boolean) {
-    val view = LocalView.current
-    val defaultLightIcons = MaterialTheme.colorScheme.background.luminance() > 0.5f
-    val currentDefaultLightIcons by rememberUpdatedState(defaultLightIcons)
-    if (!view.isInEditMode) {
-        DisposableEffect(view, darkIcons) {
-            val window = view.context.findActivity()?.window ?: return@DisposableEffect onDispose {}
-            val controller = WindowCompat.getInsetsController(window, view)
-            controller.isAppearanceLightStatusBars = darkIcons
-            onDispose { controller.isAppearanceLightStatusBars = currentDefaultLightIcons }
-        }
-    }
-}
-
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 private fun AboutTopBar(
@@ -494,12 +475,6 @@ private fun AboutBackIcon(
         contentDescription = stringResource(R.string.action_back),
         tint = ColorProducer { lerp(AboutHeaderContentColor, collapsedColor, collapseProgress()) },
     )
-}
-
-private tailrec fun Context.findActivity(): Activity? = when (this) {
-    is Activity -> this
-    is ContextWrapper -> baseContext.findActivity()
-    else -> null
 }
 
 internal fun Context.appVersionName(): String = runCatching {

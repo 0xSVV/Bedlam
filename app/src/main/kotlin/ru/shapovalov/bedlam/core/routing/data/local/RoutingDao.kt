@@ -6,6 +6,9 @@ import androidx.room.OnConflictStrategy
 import androidx.room.Query
 import androidx.room.Transaction
 import kotlinx.coroutines.flow.Flow
+import ru.shapovalov.bedlam.core.routing.data.toDomainOrNull
+import ru.shapovalov.bedlam.core.routing.data.toEntity
+import ru.shapovalov.bedlam.core.routing.domain.model.DirectRouteSource
 
 @Dao
 interface RoutingDao {
@@ -30,6 +33,17 @@ interface RoutingDao {
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun upsertSource(source: RouteSourceEntity)
+
+    @Insert
+    suspend fun insertSources(sources: List<RouteSourceEntity>)
+
+    @Transaction
+    suspend fun insertMissingSources(sources: List<DirectRouteSource>): List<DirectRouteSource> {
+        val keys = getSources().mapNotNullTo(mutableSetOf()) { it.toDomainOrNull()?.dedupeKey() }
+        val added = sources.filter { keys.add(it.dedupeKey()) }
+        if (added.isNotEmpty()) insertSources(added.map { it.toEntity() })
+        return added
+    }
 
     @Query("DELETE FROM route_source WHERE id = :id")
     suspend fun deleteSource(id: String)

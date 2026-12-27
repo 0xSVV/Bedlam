@@ -7,10 +7,12 @@ import kotlinx.coroutines.test.runTest
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertInstanceOf
+import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Assertions.assertSame
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.extension.ExtendWith
+import ru.shapovalov.bedlam.core.profile.domain.model.ProfileImportFailure
 import ru.shapovalov.bedlam.core.profile.domain.model.ProfileImportFormat
 import ru.shapovalov.bedlam.feature.dashboard.presentation.DashboardContainerComponent.Child
 import ru.shapovalov.bedlam.feature.dashboard.presentation.DashboardContainerComponent.OnStartVpn
@@ -21,6 +23,7 @@ import ru.shapovalov.bedlam.testing.TestGraph
 import ru.shapovalov.bedlam.testing.testConnected
 import ru.shapovalov.bedlam.testing.testProfile
 import ru.shapovalov.bedlam.testing.withComponentContext
+import ru.shapovalov.hysteria.parseHysteriaUri
 
 @ExtendWith(MainDispatcherExtension::class)
 class DashboardContainerComponentTest {
@@ -127,6 +130,39 @@ class DashboardContainerComponentTest {
             assertEquals(1, container.childStack.value.items.size)
             assertInstanceOf(Child.Root::class.java, container.activeChild())
             assertEquals(importSeed, container.home().state.value.importSheet)
+        }
+    }
+
+    @Test
+    fun `links received in foreground and background preserve an open editor and its draft`() = runTest {
+        val graph = TestGraph()
+        val profile = testProfile("p1", name = "Home").copy(config = parseHysteriaUri(TEST_LINK).config)
+        graph.profiles.profiles.value = listOf(profile)
+        withComponentContext { lifecycle, context ->
+            val container = graph.container(context)
+            lifecycle.resume()
+            container.home().onOpenProfileConfig("p1")
+            val editor = assertInstanceOf(Child.ProfileConfig::class.java, container.activeChild()).component
+            editor.onEnterEditMode()
+            editor.onDraftNameChanged("Unsaved")
+
+            for (background in listOf(false, true)) {
+                if (background) lifecycle.pause()
+                container.onImportLink(TEST_LINK)
+                if (background) lifecycle.resume()
+                val home = container.home()
+                val seed = importSeed.copy(overEditor = true)
+                assertEquals(seed, home.state.value.importSheet)
+                home.onImportProfile(seed.format, seed.text, "")
+                assertEquals(listOf(ProfileImportFailure.Duplicate(1, "Home")), home.state.value.importFailures)
+                assertEquals(seed, home.state.value.importSheet)
+                assertFalse(home.state.value.importSheetClosing)
+                assertNull(home.state.value.error)
+                home.onCloseImport()
+                assertSame(editor, assertInstanceOf(Child.ProfileConfig::class.java, container.activeChild()).component)
+                assertTrue(editor.state.value.editMode)
+                assertEquals("Unsaved", editor.state.value.draftName)
+            }
         }
     }
 

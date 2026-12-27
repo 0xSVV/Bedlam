@@ -111,6 +111,11 @@ class ProfileLandscapeTest {
         )
         val field = checkNotNull(device.findObject(By.clazz("android.widget.EditText").focused(true)))
         assertTrue("Focused input is behind the keyboard", field.visibleBounds.bottom <= keyboardTop)
+        val density = instrumentation.targetContext.resources.displayMetrics.density
+        assertTrue(
+            "Focused input is clipped to ${field.visibleBounds}",
+            field.visibleBounds.height() >= 32 * density,
+        )
     }
 
     private fun assertContentAboveToolbar(device: UiDevice) {

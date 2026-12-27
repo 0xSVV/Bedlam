@@ -38,6 +38,7 @@ data class VpnAppliedState(
     val policyRevision: Long = 0L,
     val networkRevision: Long = 0L,
     val lastStopActor: StopActor? = null,
+    val pendingSwitchId: String? = null,
 )
 
 enum class StopActor {
@@ -92,6 +93,14 @@ class VpnSessionCoordinator() {
 
     private val _appliedState = MutableStateFlow(VpnAppliedState())
     val appliedState: StateFlow<VpnAppliedState> = _appliedState.asStateFlow()
+
+    internal fun beginProfileSwitch(id: String) {
+        _appliedState.update { it.copy(pendingSwitchId = id) }
+    }
+
+    internal fun finishProfileSwitch(id: String) {
+        _appliedState.update { if (it.pendingSwitchId == id) it.copy(pendingSwitchId = null) else it }
+    }
 
     fun recordPolicyApplied(policy: AppliedAppPolicy) {
         _appliedState.update { current ->

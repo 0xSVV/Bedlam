@@ -75,6 +75,46 @@ class DashboardExecutorTest {
         )
 
     @Test
+    fun `selection and retry cannot replace a switch during native shutdown`() = runTest {
+        val repository = FakeProfileRepository(listOf(home, work, cafe), activeId = "b")
+        val switching = pendingSwitchState(ConnectionState.Disconnected()).copy(
+            activeProfileId = "b",
+            pendingSwitchProfileId = null,
+            isSwitching = true,
+        )
+        store(switching, repository).disposeAfter { store ->
+            val labels = store.recordLabels()
+            store.accept(DashboardStore.Intent.SelectProfile("c"))
+            store.accept(DashboardStore.Intent.RetrySwitch("a"))
+            assertEquals("b", repository.getActiveId())
+            assertTrue(labels.isEmpty())
+            store.accept(DashboardStore.Intent.ToggleConnection)
+            assertEquals(listOf(DashboardStore.Label.RequestStopVpn), labels)
+        }
+    }
+
+    @Test
+    fun `manual stop during profile persistence cancels the deferred switch`() = runTest {
+        val repository = FakeProfileRepository(listOf(home, work), activeId = "a")
+        val saved = CompletableDeferred<Unit>()
+        repository.setActiveGate = saved
+        var switches = 0
+        store(pendingSwitchState(), repository, switchProfile = {
+            switches++
+            ProfileSwitchResult.Switched
+        }).disposeAfter { store ->
+            val labels = store.recordLabels()
+            store.accept(DashboardStore.Intent.ConfirmSwitch)
+            assertTrue(store.state.isSwitching)
+            store.accept(DashboardStore.Intent.ToggleConnection)
+            saved.complete(Unit)
+            assertEquals(0, switches)
+            assertFalse(store.state.isSwitching)
+            assertEquals(listOf(DashboardStore.Label.RequestStopVpn), labels)
+        }
+    }
+
+    @Test
     fun `toggle while disconnected with an active profile requests a start`() = runTest {
         val state = DashboardStore.State(profiles = listOf(home), activeProfileId = "a")
         store(state).disposeAfter { store ->
@@ -522,11 +562,32 @@ class DashboardExecutorTest {
             assertEquals(2, store.state.importAttemptedTotal)
             assertEquals(
                 listOf(
-                    ProfileImportFailure.Invalid(2, "Port 0 in the link is not between 1 and 65535"),
+                    ProfileImportFailure.Invalid(1, "Port 0 in the link is not between 1 and 65535"),
                 ),
                 store.state.importFailures,
             )
             assertNull(store.state.error)
+        }
+    }
+
+    @Test
+    fun `retained duplicate and malformed rows use the same positions as the compacted sheet`() = runTest {
+        val badLink = "hysteria2://x@bad.example:0/#Bad"
+        val text = "$ONE_LINK\n$ONE_LINK\n$badLink\n$TWO_LINK"
+        val state = DashboardStore.State(importSheet = DashboardStore.ImportSheetSeed(text, ProfileImportFormat.Link))
+        store(state, FakeProfileRepository()).disposeAfter { store ->
+            store.accept(DashboardStore.Intent.ImportProfile(ProfileImportFormat.Link, text, ""))
+
+            assertEquals("$ONE_LINK\n$badLink", store.state.importSheet?.text)
+            assertEquals(2, store.state.importImportedCount)
+            assertEquals(4, store.state.importAttemptedTotal)
+            assertEquals(
+                listOf(
+                    ProfileImportFailure.Duplicate(1, "One"),
+                    ProfileImportFailure.Invalid(2, "Port 0 in the link is not between 1 and 65535"),
+                ),
+                store.state.importFailures,
+            )
         }
     }
 

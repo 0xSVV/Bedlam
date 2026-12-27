@@ -110,6 +110,14 @@ internal fun DirectDnsCard(
                 draft.transport = pickedTransport
             },
         )
+        if (validation == DirectDnsValidation.InvalidConfig) {
+            Text(
+                text = stringResource(R.string.routing_direct_dns_error_config),
+                color = MaterialTheme.colorScheme.error,
+                style = MaterialTheme.typography.bodySmall,
+                modifier = Modifier.padding(horizontal = spacing.large, vertical = spacing.small),
+            )
+        }
         AnimatedVisibility(visible = mode == DnsMode.Custom) {
             Column(
                 modifier = Modifier.padding(horizontal = spacing.large, vertical = spacing.small),
@@ -210,7 +218,7 @@ internal fun DirectDnsCard(
 
         AnimatedVisibility(visible = changed) {
             val validConfig = (validation as? DirectDnsValidation.Valid)?.config
-            val canSave = mode != DnsMode.Custom || validConfig != null
+            val canSave = validConfig != null
             Row(
                 modifier = Modifier
                     .fillMaxWidth()

@@ -39,7 +39,10 @@ class ReconcileConnectionStateUseCase internal constructor(
         }
 
         val runtimeState = runtimeStateRepository.snapshot()
-        if (!runtimeState.expectsActiveTunnel) {
+        if (!runtimeState.expectsActiveTunnel ||
+            (running && runtimeState.status == VpnRuntimeStatus.Starting &&
+                runtimeState.isHeartbeatFresh(System.currentTimeMillis()))
+        ) {
             return ReconcileResult.Unchanged
         }
 

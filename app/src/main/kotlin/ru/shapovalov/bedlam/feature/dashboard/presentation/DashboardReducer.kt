@@ -9,7 +9,11 @@ import ru.shapovalov.hysteria.isActiveTunnel
 
 internal sealed interface Msg {
     data class ProfilesLoaded(val profiles: List<Profile>, val activeId: String?) : Msg
-    data class ConnectionChanged(val state: ConnectionState, val connectedSinceMillis: Long?) : Msg
+    data class ConnectionChanged(
+        val state: ConnectionState,
+        val connectedSinceMillis: Long?,
+        val tunnelProfileId: String? = null,
+    ) : Msg
     data class SwitchRequested(val id: String) : Msg
     data object SwitchCleared : Msg
     data object SwitchConfirmed : Msg
@@ -61,6 +65,7 @@ internal object DashboardReducer : Reducer<DashboardStore.State, Msg> {
         is Msg.ConnectionChanged -> copy(
             connectionState = msg.state,
             connectedSinceMillis = msg.connectedSinceMillis,
+            tunnelProfileId = msg.tunnelProfileId,
             error = errorAfterConnectionChange(msg.state),
         )
 
@@ -110,12 +115,21 @@ internal object DashboardReducer : Reducer<DashboardStore.State, Msg> {
                 copy(isImporting = false, error = DashboardStore.ErrorReason.ImportFailed(msg.message))
             }
 
-        is Msg.ImportRejectedAsDuplicate -> copy(
-            isImporting = false,
-            importSheetClosing = importSheet != null,
-            importError = null,
-            error = DashboardStore.ErrorReason.DuplicateProfile(msg.name),
-        )
+        is Msg.ImportRejectedAsDuplicate ->
+            if (importSheet?.overEditor == true) {
+                // Home's snackbar is not visible while the editor owns the screen.
+                copy(
+                    isImporting = false,
+                    importFailures = listOf(ProfileImportFailure.Duplicate(1, msg.name)),
+                )
+            } else {
+                copy(
+                    isImporting = false,
+                    importSheetClosing = importSheet != null,
+                    importError = null,
+                    error = DashboardStore.ErrorReason.DuplicateProfile(msg.name),
+                )
+            }
 
         is Msg.LinksImported ->
             if (importSheet != null && msg.failures.isNotEmpty() && msg.failedEntries.isNotEmpty()) {
@@ -124,7 +138,13 @@ internal object DashboardReducer : Reducer<DashboardStore.State, Msg> {
                     importSheet = importSheet.copy(text = msg.failedEntries.joinToString("\n")),
                     importSheetClosing = false,
                     importError = null,
-                    importFailures = msg.failures,
+                    // The sheet now contains only failed entries, in failure order.
+                    importFailures = msg.failures.mapIndexed { index, failure ->
+                        when (failure) {
+                            is ProfileImportFailure.Duplicate -> failure.copy(position = index + 1)
+                            is ProfileImportFailure.Invalid -> failure.copy(position = index + 1)
+                        }
+                    },
                     importImportedCount = msg.imported,
                     importAttemptedTotal = msg.total,
                 )

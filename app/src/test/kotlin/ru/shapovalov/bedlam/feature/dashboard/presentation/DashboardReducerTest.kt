@@ -20,6 +20,29 @@ class DashboardReducerTest {
     private val seed = DashboardStore.ImportSheetSeed(TEST_LINK, ProfileImportFormat.Link)
 
     @Test
+    fun `runtime profile owns the connecting and active labels until disconnection`() {
+        val switching = DashboardReducer.reduceAll(
+            DashboardStore.State(),
+            Msg.ConnectionChanged(ConnectionState.Connecting, null, tunnelProfileId = "a"),
+            Msg.ProfilesLoaded(listOf(home, work), activeId = "b"),
+        )
+        assertEquals("b", switching.activeProfileId)
+        assertEquals("a", switching.displayedProfileId)
+        assertEquals(home, switching.activeProfile)
+
+        val connected = DashboardReducer.reduceAll(
+            switching,
+            Msg.ConnectionChanged(testConnected(), 1L, tunnelProfileId = "a"),
+        )
+        assertEquals(home, connected.activeProfile)
+        val stopped = DashboardReducer.reduceAll(
+            connected,
+            Msg.ConnectionChanged(ConnectionState.Disconnected(), null),
+        )
+        assertEquals(work, stopped.activeProfile)
+    }
+
+    @Test
     fun `loaded profiles replace the list and the active id`() {
         val state = DashboardReducer.reduceAll(
             DashboardStore.State(profiles = listOf(home), activeProfileId = "a"),

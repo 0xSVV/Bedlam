@@ -54,6 +54,32 @@ class SessionPolicyAndSummaryTest {
     }
 
     @Test
+    fun `session opened between tunnels waits for the replacement instead of looking up a direct address`() = runTest {
+        val client = FakeHysteriaClient(ConnectionState.Disconnected())
+        val repo = FakeSessionInfoRepository()
+        val coordinator = VpnSessionCoordinator()
+        coordinator.beginProfileSwitch("first")
+        val store = DefaultStoreFactory().create(
+            initialState = SessionStore.State(),
+            bootstrapper = SessionBootstrapper(client = client, vpnSessionCoordinator = coordinator),
+            executorFactory = { SessionExecutor(repo) },
+            reducer = SessionReducer,
+        )
+        store.disposeAfter { s ->
+            s.accept(SessionStore.Intent.SetForeground(true))
+            assertEquals(ConnectionState.Connecting, s.state.connectionState)
+            coordinator.beginProfileSwitch("replacement")
+            coordinator.finishProfileSwitch("first")
+            s.accept(SessionStore.Intent.Refresh)
+            assertEquals(0, repo.fetchCount)
+            client.connectionState.value = testConnected()
+            coordinator.finishProfileSwitch("replacement")
+            assertEquals(1, repo.fetchCount)
+            assertTrue(s.state.connectionState is ConnectionState.Connected)
+        }
+    }
+
+    @Test
     fun `policy reapply and network changes invalidate previous session result and guard refresh during reconnect`() = runTest {
         val client = FakeHysteriaClient(testConnected())
         val repo = FakeSessionInfoRepository()
@@ -73,6 +99,8 @@ class SessionPolicyAndSummaryTest {
             reducer = SessionReducer,
         )
         store.disposeAfter { s ->
+            assertEquals(0, repo.fetchCount)
+            s.accept(SessionStore.Intent.SetForeground(true))
             assertEquals(1, repo.fetchCount)
             assertEquals("203.0.113.7", s.state.info?.ipv4)
 
@@ -82,7 +110,12 @@ class SessionPolicyAndSummaryTest {
             assertEquals("198.51.100.2", s.state.info?.ipv4)
 
             repo.result = Result.success(sessionInfo(ipv4 = "198.51.100.3"))
+            s.accept(SessionStore.Intent.SetForeground(false))
             coordinator.recordNetworkChanged()
+            coordinator.recordNetworkChanged()
+            assertEquals(2, repo.fetchCount)
+            assertNull(s.state.info)
+            s.accept(SessionStore.Intent.SetForeground(true))
             assertEquals(3, repo.fetchCount)
             assertEquals("198.51.100.3", s.state.info?.ipv4)
 

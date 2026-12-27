@@ -49,10 +49,8 @@ import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
-import androidx.compose.foundation.text.input.TextFieldLineLimits
-import androidx.compose.foundation.text.input.rememberTextFieldState
-import androidx.compose.foundation.text.input.setTextAndPlaceCursorAtEnd
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.AssistChip
@@ -82,10 +80,8 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
-import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -582,40 +578,30 @@ internal fun AppSelectionTopBar(
                 label = "search-toggle",
             ) { isSearching ->
                 if (isSearching) {
-                    val searchState = rememberTextFieldState(initialText = query)
-                    val latestQuery by rememberUpdatedState(query)
-                    val latestOnQueryChange by rememberUpdatedState(onQueryChange)
-                    LaunchedEffect(searchState) {
-                        snapshotFlow { searchState.text.toString() }
-                            .collect { text ->
-                                if (text != latestQuery) latestOnQueryChange(text)
-                            }
-                    }
-                    LaunchedEffect(query) {
-                        if (searchState.text.toString() != query) {
-                            searchState.setTextAndPlaceCursorAtEnd(query)
-                        }
-                    }
+                    @Suppress("DEPRECATION")
                     BasicTextField(
-                        state = searchState,
+                        value = query,
+                        onValueChange = onQueryChange,
                         textStyle = MaterialTheme.typography.bodyLarge.copy(
                             color = MaterialTheme.colorScheme.onSurface,
                         ),
-                        lineLimits = TextFieldLineLimits.SingleLine,
+                        singleLine = true,
                         keyboardOptions = KeyboardOptions(
                             imeAction = ImeAction.Search,
                             autoCorrectEnabled = false,
                         ),
-                        onKeyboardAction = {
-                            focusManager.clearFocus()
-                            keyboardController?.hide()
-                        },
+                        keyboardActions = KeyboardActions(
+                            onSearch = {
+                                focusManager.clearFocus()
+                                keyboardController?.hide()
+                            },
+                        ),
                         cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
                         modifier = Modifier
                             .fillMaxWidth()
                             .focusRequester(focusRequester),
-                        decorator = { innerTextField ->
-                            if (searchState.text.isEmpty()) {
+                        decorationBox = { innerTextField ->
+                            if (query.isEmpty()) {
                                 Text(
                                     text = stringResource(R.string.app_selection_search_hint),
                                     style = MaterialTheme.typography.bodyLarge,

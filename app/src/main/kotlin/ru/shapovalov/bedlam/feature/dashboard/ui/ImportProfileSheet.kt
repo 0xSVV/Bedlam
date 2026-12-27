@@ -62,8 +62,11 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Velocity
 import androidx.compose.ui.unit.dp
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import ru.shapovalov.bedlam.R
 import ru.shapovalov.bedlam.core.profile.domain.model.BatchImportEntry
 import ru.shapovalov.bedlam.core.profile.domain.model.Profile
@@ -76,6 +79,7 @@ import ru.shapovalov.bedlam.core.profile.domain.model.previewProfileImport
 import ru.shapovalov.bedlam.feature.dashboard.presentation.DashboardStore
 import ru.shapovalov.bedlam.ui.theme.extendedColors
 import ru.shapovalov.bedlam.ui.theme.spacing
+import ru.shapovalov.hysteria.config.HysteriaConfig
 
 private val ImportProgressSize = 18.dp
 private val ImportButtonMinHeight = 48.dp
@@ -90,6 +94,7 @@ internal fun ImportProfileSheet(
     failures: List<ProfileImportFailure>,
     closing: Boolean,
     onDismiss: () -> Unit,
+    validateConfig: (HysteriaConfig) -> Result<Unit>,
     existingProfiles: List<Profile> = emptyList(),
     importedCount: Int = 0,
     attemptedTotal: Int = 0,
@@ -135,9 +140,23 @@ internal fun ImportProfileSheet(
         if (format == ProfileImportFormat.Link) linkText = "" else jsonText = ""
         syncAutofilledName(format, "")
     }
-    val preview = remember(text, format, existingProfiles) {
-        previewProfileImport(text, format, existingProfiles)
+    // Reset immediately when the source changes, before a new validation job starts.
+    // The disabled pending state must never show readiness from the previous draft.
+    val initialPreview = remember(text, format) { previewProfileImport(text, format) }
+    var reviewed by remember(text, format, existingProfiles, validateConfig) {
+        mutableStateOf(initialPreview)
     }
+    if (initialPreview is ProfileImportPreview.Batch) {
+        LaunchedEffect(text, existingProfiles, validateConfig) {
+            reviewed = withContext(Dispatchers.Default) {
+                previewProfileImport(text, ProfileImportFormat.Link, existingProfiles) { config ->
+                    coroutineContext.ensureActive()
+                    validateConfig(config)
+                }
+            }
+        }
+    }
+    val preview = reviewed
     val batchPreview = preview as? ProfileImportPreview.Batch
     val isBatch = batchPreview != null
     val validBatchCount = batchPreview?.validEntries?.size ?: 0
@@ -154,12 +173,15 @@ internal fun ImportProfileSheet(
         failures.isNotEmpty() &&
         format == seed.format &&
         text == seed.text
+    val singleDuplicate = failures.singleOrNull() as? ProfileImportFailure.Duplicate
     val failuresText = when {
         failures.isEmpty() -> null
         retainedPartialImport ->
             stringResource(R.string.import_links_partial_retained, importedCount, attemptedTotal) +
                 "\n" + importFailuresText(failures)
 
+        singleDuplicate != null ->
+            stringResource(R.string.dashboard_error_duplicate_profile, singleDuplicate.existingName)
         else -> stringResource(R.string.import_links_none) + "\n" + importFailuresText(failures)
     }
     val shownError = (failuresText ?: error?.ifEmpty { stringResource(R.string.import_error_failed) })
@@ -340,7 +362,7 @@ internal fun ImportProfileSheet(
                                         if (pasted.isNotEmpty()) {
                                             val target = if (formatPinned) format else detectProfileImportFormat(pasted)
                                             updateText(pasted)
-                                            val pastedPreview = previewProfileImport(pasted, target, existingProfiles)
+                                            val pastedPreview = previewProfileImport(pasted, target)
                                             sourceExpandedForSingle = !(target == ProfileImportFormat.Link &&
                                                 pastedPreview is ProfileImportPreview.Single)
                                         }
@@ -424,6 +446,7 @@ internal fun ImportProfileSheet(
                     Text(
                         text = when {
                             batchPreview == null -> stringResource(R.string.import_action_import)
+                            batchPreview.entries.isEmpty() -> stringResource(R.string.import_batch_checking)
                             validBatchCount == 0 -> stringResource(R.string.import_action_import)
                             validBatchCount < batchPreview.count -> pluralStringResource(
                                 R.plurals.import_action_import_valid_many,

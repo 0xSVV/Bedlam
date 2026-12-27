@@ -10,12 +10,16 @@ class AddRouteSourceUseCase(
     private val repo: RoutingRepository,
     private val resolver: DirectRouteResolver,
 ) {
-    suspend operator fun invoke(source: DirectRouteSource): Boolean {
-        if (repo.hasEquivalent(source)) return false
-        repo.upsertSource(source)
-        val result = resolver.resolve(source)
-        result.onSuccess { repo.recordResolution(source, it, error = null) }
-        result.onFailure { repo.recordResolutionError(source, it.message) }
-        return true
+    suspend operator fun invoke(source: DirectRouteSource): Boolean = addAll(listOf(source)) > 0
+
+    internal suspend fun addAll(sources: List<DirectRouteSource>): Int {
+        // Persist the whole preset before a cancellable DNS or ASN lookup starts.
+        val added = repo.insertMissingSources(sources)
+        for (source in added) {
+            val result = resolver.resolve(source)
+            result.onSuccess { repo.recordResolution(source, it, error = null) }
+            result.onFailure { repo.recordResolutionError(source, it.message) }
+        }
+        return added.size
     }
 }

@@ -28,7 +28,7 @@ class SessionExecutorTest {
         bootstrapper = bootstrapper,
         executorFactory = { SessionExecutor(repository, clock) },
         reducer = SessionReducer,
-    )
+    ).also { it.accept(SessionStore.Intent.SetForeground(true)) }
 
     @Test
     fun `initial load fetches session info even without a tunnel`() = runTest {

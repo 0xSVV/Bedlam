@@ -1,5 +1,7 @@
 package ru.shapovalov.bedlam.core.routing.domain.model
 
+import ru.shapovalov.hysteria.api.parseNumericIpOrNull
+
 sealed interface Cidr {
     val prefixLength: Int
     val networkBytes: ByteArray
@@ -57,7 +59,7 @@ sealed interface Cidr {
             val addr = s.substring(0, slash)
             val prefix = s.substring(slash + 1).toIntOrNull()
                 ?: throw IllegalArgumentException("Invalid prefix: $s")
-            val bytes = parseIpToBytes(addr)
+            val bytes = requireNotNull(parseNumericIpOrNull(addr)) { "Invalid IP address: $addr" }
             return when (bytes.size) {
                 4 -> V4(normalize(bytes, prefix), prefix)
                 16 -> V6(normalize(bytes, prefix), prefix)
@@ -104,53 +106,6 @@ internal fun normalize(bytes: ByteArray, prefixLength: Int): ByteArray {
     val firstZeroByte = if (remainingBits == 0) fullBytes else fullBytes + 1
     for (i in firstZeroByte until result.size) result[i] = 0
     return result
-}
-
-internal fun parseIpToBytes(addr: String): ByteArray {
-    if (':' in addr) return parseIpv6ToBytes(addr)
-    return parseIpv4ToBytes(addr)
-}
-
-internal fun parseIpv4ToBytes(addr: String): ByteArray {
-    val parts = addr.split('.')
-    require(parts.size == 4) { "Invalid IPv4: $addr" }
-    val bytes = ByteArray(4)
-    for (i in 0 until 4) {
-        val n = parts[i].toIntOrNull()
-            ?: throw IllegalArgumentException("Invalid IPv4 octet: $addr")
-        require(n in 0..255) { "IPv4 octet out of range: $addr" }
-        bytes[i] = n.toByte()
-    }
-    return bytes
-}
-
-internal fun parseIpv6ToBytes(addr: String): ByteArray {
-    val doubleColon = addr.indexOf("::")
-    val left: List<String>
-    val right: List<String>
-    if (doubleColon >= 0) {
-        require(addr.indexOf("::", doubleColon + 1) < 0) { "Multiple '::' in IPv6: $addr" }
-        left = if (doubleColon == 0) emptyList() else addr.substring(0, doubleColon).split(':')
-        right = if (doubleColon + 2 >= addr.length) emptyList() else addr.substring(doubleColon + 2)
-            .split(':')
-    } else {
-        left = addr.split(':')
-        right = emptyList()
-    }
-    val totalGroups = left.size + right.size
-    require(totalGroups <= 8) { "Too many IPv6 groups: $addr" }
-    val missing = 8 - totalGroups
-    require(doubleColon >= 0 || missing == 0) { "IPv6 needs 8 groups or '::': $addr" }
-    val groups = left + List(missing) { "0" } + right
-    val bytes = ByteArray(16)
-    for (i in 0 until 8) {
-        val v = groups[i].toIntOrNull(radix = 16)
-            ?: throw IllegalArgumentException("Invalid IPv6 group: $addr")
-        require(v in 0..0xFFFF) { "IPv6 group out of range: $addr" }
-        bytes[i * 2] = (v ushr 8).toByte()
-        bytes[i * 2 + 1] = v.toByte()
-    }
-    return bytes
 }
 
 internal fun bytesToIpv4(bytes: ByteArray): String =

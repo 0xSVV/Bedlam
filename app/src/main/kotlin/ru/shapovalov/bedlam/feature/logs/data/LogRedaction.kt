@@ -4,13 +4,12 @@ import ru.shapovalov.bedlam.core.profile.domain.model.Profile
 import ru.shapovalov.bedlam.core.routing.domain.model.Cidr
 import ru.shapovalov.bedlam.core.routing.domain.model.DnsPresets
 import ru.shapovalov.bedlam.core.routing.domain.model.DnsServer
-import ru.shapovalov.bedlam.core.routing.domain.model.parseIpv4ToBytes
-import ru.shapovalov.bedlam.core.routing.domain.model.parseIpv6ToBytes
 import ru.shapovalov.bedlam.core.routing.engine.CidrMath
 import ru.shapovalov.bedlam.core.util.isRealmAddress
 import ru.shapovalov.bedlam.core.util.parseHost
 import ru.shapovalov.hysteria.api.DnsTransport
 import ru.shapovalov.hysteria.api.TunConfig
+import ru.shapovalov.hysteria.api.parseNumericIpOrNull
 import ru.shapovalov.hysteria.api.serverDisplayAddress
 import java.net.URI
 
@@ -118,15 +117,17 @@ private fun longestAddressEnd(candidate: String): Int? {
     return null
 }
 
-private fun addressBytes(literal: String): ByteArray? = runCatching {
-    if (':' !in literal) return@runCatching parseIpv4ToBytes(literal)
+private fun addressBytes(literal: String): ByteArray? {
+    // Older builds accepted padded decimal octets. Still redact them in exported logs.
     val tail = literal.substringAfterLast(':')
-    if ('.' !in tail) return@runCatching parseIpv6ToBytes(literal)
-    val v4 = parseIpv4ToBytes(tail)
+    if ('.' !in tail) return parseNumericIpOrNull(literal)
+    val decimal = tail.split('.').joinToString(".") { it.trimStart('0').ifEmpty { "0" } }
+    val v4 = parseNumericIpOrNull(decimal) ?: return null
+    if (':' !in literal) return v4
     val high = ((v4[0].toInt() and 0xFF) shl 8) or (v4[1].toInt() and 0xFF)
     val low = ((v4[2].toInt() and 0xFF) shl 8) or (v4[3].toInt() and 0xFF)
-    parseIpv6ToBytes(literal.substringBeforeLast(':') + ":" + high.toString(16) + ":" + low.toString(16))
-}.getOrNull()
+    return parseNumericIpOrNull(literal.substringBeforeLast(':') + ":" + high.toString(16) + ":" + low.toString(16))
+}
 
 private fun addressKey(bytes: ByteArray): String {
     val mapped = bytes.size == 16 && CidrMath.contains(IPV4_MAPPED, Cidr.V6(bytes, 128))

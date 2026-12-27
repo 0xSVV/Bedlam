@@ -96,8 +96,15 @@ class FakeRoutingRepository(
         it.copy(source = it.source.withEnabled(enabled))
     }
 
-    override suspend fun hasEquivalent(source: DirectRouteSource): Boolean =
-        config.value.sources.any { it.source.dedupeKey() == source.dedupeKey() }
+    override suspend fun insertMissingSources(sources: List<DirectRouteSource>): List<DirectRouteSource> {
+        var inserted = emptyList<DirectRouteSource>()
+        updateSources { current ->
+            val keys = current.mapTo(mutableSetOf()) { it.source.dedupeKey() }
+            inserted = sources.filter { keys.add(it.dedupeKey()) }
+            current + inserted.map { ResolvedSource(it, emptyList(), null, null) }
+        }
+        return inserted
+    }
 
     override suspend fun recordResolution(source: DirectRouteSource, cidrs: List<Cidr>, error: String?) =
         updateSource(source.id) {

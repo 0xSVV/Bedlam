@@ -14,9 +14,18 @@ internal class RoutingExecutor(
     private val refreshAll: RefreshRouteSourcesUseCase,
 ) : CoroutineExecutor<RoutingStore.Intent, Action, RoutingStore.State, Msg, Nothing>() {
 
+    private var receivedInitialConfig = false
+
     override fun executeAction(action: Action) {
         when (action) {
-            is Action.ConfigChanged -> dispatch(Msg.ConfigChanged(action.config))
+            is Action.ConfigChanged -> {
+                dispatch(Msg.ConfigChanged(action.config))
+                // Only resume work left by an earlier screen. New inserts have their own lookup.
+                if (!receivedInitialConfig) {
+                    receivedInitialConfig = true
+                    scope.launch { refreshAll.resumePending(action.config.sources) }
+                }
+            }
             is Action.AppFilterChanged -> dispatch(Msg.AppFilterChanged(action.appFilter))
             is Action.AppliedStateChanged -> dispatch(Msg.AppliedStateChanged(action.appliedState))
         }

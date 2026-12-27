@@ -55,7 +55,12 @@ class RefreshRouteSourcesUseCaseTest {
             current = current.copy(sources = current.sources + source)
         }
         override suspend fun setSourceEnabled(id: String, enabled: Boolean) = Unit
-        override suspend fun hasEquivalent(source: DirectRouteSource): Boolean = false
+        override suspend fun insertMissingSources(sources: List<DirectRouteSource>): List<DirectRouteSource> {
+            val keys = current.sources.mapTo(mutableSetOf()) { it.source.dedupeKey() }
+            val inserted = sources.filter { keys.add(it.dedupeKey()) }
+            current = current.copy(sources = current.sources + inserted.map { ResolvedSource(it, emptyList(), null, null) })
+            return inserted
+        }
 
         override suspend fun recordResolution(
             source: DirectRouteSource,

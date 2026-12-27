@@ -18,15 +18,16 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.text.input.TextObfuscationMode
-import androidx.compose.foundation.text.input.rememberTextFieldState
-import androidx.compose.foundation.text.input.setTextAndPlaceCursorAtEnd
+import androidx.compose.foundation.text.input.TextFieldState
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.ElevatedCard
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.LocalTextStyle
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedSecureTextField
 import androidx.compose.material3.OutlinedTextField
@@ -62,6 +63,7 @@ import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import ru.shapovalov.bedlam.R
+import ru.shapovalov.bedlam.ui.layout.windowWidth
 import ru.shapovalov.bedlam.ui.theme.spacing
 
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)
@@ -111,7 +113,7 @@ internal fun TextFieldRow(
     errorMessage: String? = null,
     autoCorrectEnabled: Boolean = false,
 ) {
-    var revealed by rememberSaveable { mutableStateOf(false) }
+    var revealed by remember(editMode, LocalProfileEditorResetGeneration.current) { mutableStateOf(false) }
     val masked = secret && !revealed
     val canReveal = secret && value.isNotBlank()
     FieldRowFrame(
@@ -259,6 +261,7 @@ internal fun LongFieldRow(
 }
 
 internal val LocalProfileEditorResetGeneration = compositionLocalOf { 0L }
+internal val LocalInlineProfileLabels = compositionLocalOf { false }
 
 @Composable
 private fun <T> NumericFieldRow(
@@ -429,6 +432,23 @@ internal fun SwitchRow(
 }
 
 @Composable
+private fun ConfigFieldLabel(label: String, inlineLabel: Boolean = false) {
+    Text(
+        text = label,
+        fontFamily = FontFamily.Monospace,
+        maxLines = 1,
+        overflow = TextOverflow.Ellipsis,
+        style = if (inlineLabel) MaterialTheme.typography.labelSmall else LocalTextStyle.current,
+        modifier = if (inlineLabel) {
+            // Reserve room for the caret and value even for long advanced field names.
+            Modifier.widthIn(max = windowWidth() / 4).padding(end = MaterialTheme.spacing.small)
+        } else {
+            Modifier
+        },
+    )
+}
+
+@Composable
 private fun ConfigSecretTextField(
     label: String,
     value: String,
@@ -437,30 +457,26 @@ private fun ConfigSecretTextField(
     modifier: Modifier = Modifier,
     trailingIcon: (@Composable () -> Unit)? = null,
 ) {
-    val fieldState = rememberTextFieldState(initialText = value)
-    val latestValue by rememberUpdatedState(value)
+    // Only an explicit reset replaces the editor buffer. A draft echo can lag behind
+    // the IME by several edits, so writing it back here would drop characters.
+    val fieldState = remember(LocalProfileEditorResetGeneration.current) {
+        TextFieldState(initialText = value)
+    }
     val latestOnValueChange by rememberUpdatedState(onValueChange)
     LaunchedEffect(fieldState) {
-        snapshotFlow { fieldState.text.toString() }
-            .collect { text ->
-                if (text != latestValue) latestOnValueChange(text)
+        var published = value
+        snapshotFlow { fieldState.text.toString() }.collect { text ->
+            if (text != published) {
+                published = text
+                latestOnValueChange(text)
             }
-    }
-    LaunchedEffect(value) {
-        if (fieldState.text.toString() != value) {
-            fieldState.setTextAndPlaceCursorAtEnd(value)
         }
     }
+    val inlineLabel = LocalInlineProfileLabels.current
     OutlinedSecureTextField(
         state = fieldState,
-        label = {
-            Text(
-                text = label,
-                fontFamily = FontFamily.Monospace,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
-        },
+        label = if (inlineLabel) null else { { ConfigFieldLabel(label) } },
+        prefix = if (inlineLabel) { { ConfigFieldLabel(label, inlineLabel = true) } } else null,
         trailingIcon = trailingIcon,
         textObfuscationMode = if (masked) {
             TextObfuscationMode.Hidden
@@ -499,17 +515,12 @@ private fun ConfigTextField(
     visualTransformation: VisualTransformation = VisualTransformation.None,
     trailingIcon: (@Composable () -> Unit)? = null,
 ) {
+    val inlineLabel = LocalInlineProfileLabels.current && singleLine
     OutlinedTextField(
         value = value,
         onValueChange = onValueChange,
-        label = {
-            Text(
-                text = label,
-                fontFamily = FontFamily.Monospace,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
-        },
+        label = if (inlineLabel) null else { { ConfigFieldLabel(label) } },
+        prefix = if (inlineLabel) { { ConfigFieldLabel(label, inlineLabel = true) } } else null,
         trailingIcon = trailingIcon,
         singleLine = singleLine,
         isError = isError,

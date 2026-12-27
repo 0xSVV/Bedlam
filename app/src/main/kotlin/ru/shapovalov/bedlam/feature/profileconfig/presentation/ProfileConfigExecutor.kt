@@ -2,7 +2,9 @@ package ru.shapovalov.bedlam.feature.profileconfig.presentation
 
 import com.arkivanov.mvikotlin.extensions.coroutines.CoroutineExecutor
 import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import ru.shapovalov.bedlam.core.profile.domain.usecase.DeleteProfileUseCase
 import ru.shapovalov.bedlam.core.profile.domain.usecase.SaveProfileUseCase
 import ru.shapovalov.bedlam.core.util.suspendRunCatching
@@ -14,7 +16,6 @@ internal class ProfileConfigExecutor(
     private val client: HysteriaClient,
     private val tunnelUsesProfile: suspend (String) -> Boolean,
     private val reconnectProfile: suspend (String) -> Unit,
-    private val stopIfUsingProfile: suspend (String) -> Unit = {},
 ) : CoroutineExecutor<ProfileConfigStore.Intent, Action, ProfileConfigStore.State, Msg, Nothing>() {
 
     override fun executeAction(action: Action) {
@@ -92,14 +93,11 @@ internal class ProfileConfigExecutor(
         val original = s.original ?: return
         if (s.isDeleting) return
         dispatch(Msg.DeleteStarted)
-        scope.launch {
+        scope.launch(start = CoroutineStart.UNDISPATCHED) {
+            // Complete the confirmed write even if the screen closes. The running service
+            // observes the committed deletion independently of this store.
             suspendRunCatching {
-                val usingTunnel = suspendRunCatching { tunnelUsesProfile(original.id) }.getOrDefault(false)
-                deleteProfile(original.id)
-                if (usingTunnel) {
-                    suspendRunCatching { stopIfUsingProfile(original.id) }
-                        .onFailure { /* best-effort stop after delete */ }
-                }
+                withContext(NonCancellable) { deleteProfile(original.id) }
             }.onFailure { dispatch(Msg.DeleteFailed(it.message ?: "delete failed")) }
         }
     }

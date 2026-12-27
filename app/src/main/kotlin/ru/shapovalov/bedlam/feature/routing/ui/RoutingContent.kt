@@ -45,6 +45,8 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.relocation.BringIntoViewRequester
+import androidx.compose.foundation.relocation.bringIntoViewRequester
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
@@ -143,6 +145,7 @@ fun RoutingContent(component: RoutingComponent, modifier: Modifier = Modifier) {
     var showPresets by rememberSaveable { mutableStateOf(false) }
     var showDiscardDnsDialog by rememberSaveable { mutableStateOf(false) }
     val routesListState = rememberLazyListState()
+    val checkerState = rememberRouteCheckerState()
     val dnsScrollState = rememberScrollState()
     val advancedScrollState = rememberScrollState()
     val remoteDnsDraft = rememberRemoteDnsDraftState(
@@ -278,6 +281,7 @@ fun RoutingContent(component: RoutingComponent, modifier: Modifier = Modifier) {
                     isRefreshing = state.isRefreshing,
                     hasUnsavedChanges = hasUnsavedChanges,
                     listState = routesListState,
+                    checkerState = checkerState,
                     onSetBypassLan = component::onSetBypassLan,
                     onAddSource = { showAddSource = true },
                     onOpenPresets = { showPresets = true },
@@ -371,7 +375,7 @@ fun RoutingContent(component: RoutingComponent, modifier: Modifier = Modifier) {
 
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
-private fun RoutingTabBar(
+internal fun RoutingTabBar(
     selectedTab: RoutingTab,
     onSelectTab: (RoutingTab) -> Unit,
     modifier: Modifier = Modifier,
@@ -410,8 +414,9 @@ private fun RoutingTabBar(
                 val extra = if (hasDot) dotExtraPx else 0
                 measured.size.width + equalHorizontalPadPx + extra
             }
+            val availableWidthPx = constraints.maxWidth
             val tabLayout = resolveRoutingTabBarLayout(
-                availableWidthPx = constraints.maxWidth,
+                availableWidthPx = availableWidthPx,
                 gapPx = gapPx,
                 neededWidthsPx = neededWidthsPx,
             )
@@ -456,8 +461,15 @@ private fun RoutingTabBar(
                         is RoutingTabBarLayout.Weighted -> Modifier.weight(tabLayout.weights[index])
                         RoutingTabBarLayout.Scrollable -> Modifier
                     }
+                    val requester = remember(tab) { BringIntoViewRequester() }
+                    if (isScrollable && selected) {
+                        LaunchedEffect(availableWidthPx, neededWidthsPx) {
+                            requester.bringIntoView()
+                        }
+                    }
                     Surface(
                         modifier = itemModifier
+                            .bringIntoViewRequester(requester)
                             .heightIn(min = 48.dp)
                             .clip(CircleShape)
                             .selectable(
@@ -530,6 +542,7 @@ internal fun RoutesTabContent(
     onDeleteSource: (String) -> Unit,
     modifier: Modifier = Modifier,
     hasUnsavedChanges: Boolean = false,
+    checkerState: RouteCheckerState = rememberRouteCheckerState(),
     extraBottomPadding: Dp = 0.dp,
 ) {
     val spacing = MaterialTheme.spacing
@@ -554,6 +567,7 @@ internal fun RoutesTabContent(
 
         item(key = "route-checker", contentType = "route-checker") {
             RouteCheckerCard(
+                state = checkerState,
                 config = config,
                 appFilter = appFilter,
                 appliedAppPolicy = appliedAppPolicy,

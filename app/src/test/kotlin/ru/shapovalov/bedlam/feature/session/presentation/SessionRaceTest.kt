@@ -10,16 +10,20 @@ import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.extension.ExtendWith
 import ru.shapovalov.bedlam.core.appfilter.domain.usecase.ObserveAppFilterUseCase
 import ru.shapovalov.bedlam.core.profile.domain.usecase.ObserveActiveProfileUseCase
+import ru.shapovalov.bedlam.core.vpn.VpnRuntimeStateRepository
 import ru.shapovalov.bedlam.core.vpn.VpnSessionCoordinator
 import ru.shapovalov.bedlam.feature.session.domain.model.SessionInfo
 import ru.shapovalov.bedlam.feature.session.domain.repository.SessionInfoRepository
 import ru.shapovalov.bedlam.testing.FakeAppFilterRepository
 import ru.shapovalov.bedlam.testing.FakeHysteriaClient
 import ru.shapovalov.bedlam.testing.FakeProfileRepository
+import ru.shapovalov.bedlam.testing.FakeSessionInfoRepository
+import ru.shapovalov.bedlam.testing.InMemoryPreferencesDataStore
 import ru.shapovalov.bedlam.testing.MainDispatcherExtension
 import ru.shapovalov.bedlam.testing.disposeAfter
 import ru.shapovalov.bedlam.testing.sessionInfo
 import ru.shapovalov.bedlam.testing.testConnected
+import ru.shapovalov.bedlam.testing.testProfile
 import ru.shapovalov.hysteria.ConnectionState
 import java.io.IOException
 
@@ -29,14 +33,60 @@ class SessionRaceTest {
     private fun createStore(
         repo: SessionInfoRepository,
         client: FakeHysteriaClient,
+        runtime: VpnRuntimeStateRepository = VpnRuntimeStateRepository(InMemoryPreferencesDataStore()),
+        profiles: FakeProfileRepository = FakeProfileRepository(),
+        coordinator: VpnSessionCoordinator = VpnSessionCoordinator(),
     ): SessionStore = SessionStoreFactory(
         storeFactory = DefaultStoreFactory(),
         repository = repo,
         client = client,
-        observeActiveProfile = ObserveActiveProfileUseCase(FakeProfileRepository()),
+        observeActiveProfile = ObserveActiveProfileUseCase(profiles),
         observeAppFilter = ObserveAppFilterUseCase(FakeAppFilterRepository()),
-        vpnSessionCoordinator = VpnSessionCoordinator(),
-    ).create(clock = { 1_000L })
+        vpnSessionCoordinator = coordinator,
+        runtimeStateRepository = runtime,
+    ).create(clock = { 1_000L }).also { it.accept(SessionStore.Intent.SetForeground(true)) }
+
+    @Test
+    fun `pending switch displays the target once the previous tunnel has stopped`() = runTest {
+        val runtime = VpnRuntimeStateRepository(InMemoryPreferencesDataStore())
+        runtime.markStarting(1L, "a", "Home")
+        runtime.markStopping(1L, "USER", "switch")
+        runtime.markStopped("USER")
+        val coordinator = VpnSessionCoordinator()
+        coordinator.beginProfileSwitch("switch")
+        val profiles = FakeProfileRepository(listOf(testProfile("b", name = "Work")), activeId = "b")
+        val repo = FakeSessionInfoRepository()
+        createStore(repo, FakeHysteriaClient(), runtime, profiles, coordinator).disposeAfter { store ->
+            assertEquals(ConnectionState.Connecting, store.state.connectionState)
+            assertEquals("Work", store.state.activeProfileName)
+            assertEquals(0, repo.fetchCount)
+        }
+    }
+
+    @Test
+    fun `pending network startup shows the tunnel owner and never does a direct lookup`() = runTest {
+        val runtime = VpnRuntimeStateRepository(InMemoryPreferencesDataStore())
+        runtime.markStarting(1L, "a", "Home")
+        val client = FakeHysteriaClient()
+        val repo = FakeSessionInfoRepository()
+        val profiles = FakeProfileRepository(listOf(testProfile("b", name = "Work")), activeId = "b")
+
+        createStore(repo, client, runtime, profiles).disposeAfter { store ->
+            assertEquals(ConnectionState.Connecting, store.state.connectionState)
+            assertEquals("Home", store.state.activeProfileName)
+            store.accept(SessionStore.Intent.Refresh)
+            assertEquals(0, repo.fetchCount)
+
+            client.connectionState.value = testConnected()
+            assertEquals("Home", store.state.activeProfileName)
+            assertEquals(1, repo.fetchCount)
+
+            runtime.markStopping(1L, "USER", null)
+            client.connectionState.value = ConnectionState.Disconnected()
+            assertEquals("Work", store.state.activeProfileName)
+            assertEquals(2, repo.fetchCount)
+        }
+    }
 
     @Test
     fun `stale fetch completing after route change cannot overwrite newer info`() = runTest {

@@ -24,6 +24,8 @@ class ProfileRepositoryImpl(
 
     override suspend fun get(id: String): Profile? = profileDao.get(id)?.toDomain()
 
+    override suspend fun getActive(): Profile? = profileDao.getActive()?.toDomain()
+
     override suspend fun upsert(profile: Profile) {
         profileDao.upsert(profile.toEntity())
     }

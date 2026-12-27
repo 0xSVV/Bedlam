@@ -16,7 +16,7 @@ interface DashboardStore :
         data object ConfirmSwitch : Intent
         data object CancelSwitch : Intent
         data class RetrySwitch(val id: String) : Intent
-        data class OpenImport(val prefill: String) : Intent
+        data class OpenImport(val prefill: String, val overEditor: Boolean = false) : Intent
         data object CloseImport : Intent
         data class ImportProfile(
             val format: ProfileImportFormat,
@@ -33,6 +33,7 @@ interface DashboardStore :
         val profiles: List<Profile> = emptyList(),
         val profilesLoaded: Boolean = false,
         val activeProfileId: String? = null,
+        val tunnelProfileId: String? = null,
         val pendingSwitchProfileId: String? = null,
         val isSwitching: Boolean = false,
         val connectionState: ConnectionState = ConnectionState.Disconnected(),
@@ -48,7 +49,10 @@ interface DashboardStore :
         val latencies: Map<String, LatencyResult> = emptyMap(),
         val latencyMeasuredAt: Map<String, Long> = emptyMap(),
     ) {
-        val activeProfile: Profile? get() = profiles.firstOrNull { it.id == activeProfileId }
+        // Selection is persisted before a switch. Until the old tunnel stops,
+        // its runtime identity still owns the status, profile badge and latency.
+        val displayedProfileId: String? get() = tunnelProfileId ?: activeProfileId
+        val activeProfile: Profile? get() = profiles.firstOrNull { it.id == displayedProfileId }
         val pendingSwitchProfile: Profile?
             get() = profiles.firstOrNull { it.id == pendingSwitchProfileId }
         val displayedConnectionState: ConnectionState
@@ -59,7 +63,11 @@ interface DashboardStore :
             }
     }
 
-    data class ImportSheetSeed(val text: String, val format: ProfileImportFormat)
+    data class ImportSheetSeed(
+        val text: String,
+        val format: ProfileImportFormat,
+        val overEditor: Boolean = false,
+    )
 
     sealed interface ErrorReason {
         data object NoActiveProfile : ErrorReason

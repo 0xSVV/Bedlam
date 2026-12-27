@@ -17,11 +17,16 @@ data class RoutingConfig(
     val customDns: List<String> = emptyList(),
     val sources: List<ResolvedSource> = emptyList(),
 ) {
-    val hasUsableCustomRemoteDns: Boolean
+    internal val customDnsEndpoints: List<ParsedDnsServer>
         get() {
-            val effectiveTransport = DnsPresets.effectiveTransport(dnsMode, dnsTransport)
-            return customDns.any { DnsServer.normalizeOrNull(it, effectiveTransport) != null }
+            val transport = DnsPresets.effectiveTransport(dnsMode, dnsTransport)
+            return customDns.mapNotNull {
+                (DnsServer.parseEndpoint(it, transport) as? DnsServerEndpointParse.Valid)?.endpoint
+            }
         }
+
+    val hasUsableCustomRemoteDns: Boolean
+        get() = customDnsEndpoints.any { !it.isLanResolver }
 
     val isUsingRemoteDnsFallback: Boolean
         get() = dnsMode == DnsMode.Custom && !hasUsableCustomRemoteDns

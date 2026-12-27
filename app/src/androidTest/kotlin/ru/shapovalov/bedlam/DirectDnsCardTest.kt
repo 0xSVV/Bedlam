@@ -45,7 +45,12 @@ class DirectDnsCardTest {
         compose.onNodeWithText("DNS over HTTPS").performClick()
         compose.onNodeWithText("DNS servers").performTextInput("https://dns.fixture.test/dns-query")
         compose.onNodeWithText("Save").assertIsNotEnabled()
-        compose.onNodeWithText("Bootstrap IP addresses").performTextInput("dns.fixture.test=10.0.2.2")
+        compose.onNodeWithText("Bootstrap IP addresses").performTextInput("dns.fixture.test=2001:db8::0000")
+        compose.onNodeWithText("Save").assertIsEnabled()
+        compose.onNodeWithText("Bootstrap IP addresses").performTextInput("1")
+        compose.onNodeWithText("Invalid IP address for dns.fixture.test: 2001:db8::00001").assertExists()
+        compose.onNodeWithText("Save").assertIsNotEnabled()
+        compose.onNodeWithText("Bootstrap IP addresses").performTextReplacement("dns.fixture.test=10.0.2.2")
         compose.onNodeWithText("Save").assertIsEnabled().performClick()
         compose.runOnIdle {
             assertEquals(DnsMode.Custom, saved?.directDnsMode)
@@ -188,10 +193,29 @@ class DirectDnsCardTest {
         compose.onNodeWithText("Custom").performClick()
         compose.onNodeWithText("Save").assertIsNotEnabled()
         assertNull(saved)
-        compose.onNodeWithText("DNS servers").performTextInput("9.9.9.9")
+        compose.onNodeWithText("DNS servers").performTextInput("192.168.1.1")
+        compose.onNodeWithText("Tunnel DNS cannot reach local addresses", substring = true).assertExists()
+        compose.onNodeWithText("Save").assertIsNotEnabled()
+        compose.onNodeWithText("DNS servers").performTextReplacement("9.9.9.9")
         compose.onNodeWithText("Save").assertIsEnabled().performClick()
         compose.runOnIdle {
             assertEquals(Triple(DnsMode.Custom, DnsTransport.Tcp, listOf("9.9.9.9:53")), saved)
         }
+    }
+
+    @Test
+    fun savedLocalDohExplainsCloudflareFallbackAndHowToFixIt() {
+        compose.setContent {
+            MaterialTheme {
+                RemoteDnsCard(
+                    dnsMode = DnsMode.Custom,
+                    dnsTransport = DnsTransport.Https,
+                    customDns = listOf("https://192.168.1.1/dns-query"),
+                    onSave = { _, _, _ -> },
+                )
+            }
+        }
+        compose.onNodeWithText("Using Cloudflare.", substring = true).assertExists()
+        compose.onNodeWithText("Tunnel DNS cannot reach local addresses", substring = true).assertExists()
     }
 }

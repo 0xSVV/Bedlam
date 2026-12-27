@@ -13,8 +13,8 @@ Bedlam publishes signed per-ABI (arm64-v8a, armeabi-v7a, x86_64) and universal A
 - A real TUN device on a gVisor userspace stack that carries both TCP and UDP, with configurable Remote and Direct DNS providers.
 - Import from `hysteria2://` and `hy2://` links or a profile JSON, from the clipboard or straight from a link tapped in another app.
 - Per-app allow and block lists, rule-based split tunnelling (CIDR, ASN, and exact domain rules), and an offline route checker.
-- A Session screen showing your public IP, ASN, and approximate location on an offline vector map, plus an optional embedded Cloudflare speed test.
-- A live log viewer with level filters and redacted export that strips credentials and private endpoint details.
+- A Session screen with your public IP, ASN, approximate location on an offline vector map, and an optional Cloudflare speed test. Tap the eye to hide addresses, location and profile details on this screen. The mask stays on when you rotate or revisit Session in the same dashboard.
+- A live log viewer with level filters. Each export starts with the visible entries and public addresses hidden. Check the preview before sharing because site names, ports and local addresses can remain visible.
 - Reconnects on its own: QUIC keep-alive, a watchdog that probes a stalled tunnel and re-resolves the server address, and an immediate re-dial when the network switches between Wi-Fi and mobile.
 - A Quick Settings tile, always-on VPN support, and a foreground service that holds up under aggressive battery management.
 - In-app updates from GitHub releases. Bedlam offers a new version on launch with its release notes, shows download progress, and installs the APK that matches the device ABI.
@@ -31,9 +31,11 @@ QUIC Auto uses a 30-second maximum idle timeout and a 10-second keep-alive perio
 
 ## Routing
 
-Routing is rule based. CIDR ranges and autonomous systems (expanded to announced prefixes from RIPEstat) create IP routes. An enabled domain rule matches the exact name when choosing Direct DNS, then gives its validated A/AAAA addresses temporary protected TCP/UDP routes inside Bedlam. Other captured apps or names can use the same direct route if they connect to the same IP while it is active. When Bedlam also observes a Remote DNS answer for that IP, it temporarily prefers the tunnel. The Routing checker previews saved policy. Its result can differ from live traffic on shared addresses. Unmatched names use Remote DNS. Apps excluded from the VPN use Android's DNS. You can tunnel IPv6, block it, or leave it outside the VPN.
+Routing is rule based. CIDR ranges and autonomous systems (expanded to announced prefixes from RIPEstat) create IP routes. An enabled domain rule matches the exact name when choosing Direct DNS, then gives its validated A/AAAA addresses temporary protected TCP/UDP routes inside Bedlam. Other captured apps or names can use the same direct route if they connect to the same IP while it is active. When Bedlam also observes a Remote DNS answer for that IP, it temporarily prefers the tunnel. If the list of Remote DNS answers fills up, Bedlam temporarily tunnels traffic that would otherwise use direct domain routes until the untracked answers expire. The Routing checker previews saved policy. Its result can differ from live traffic on shared addresses. Unmatched names use Remote DNS. Apps excluded from the VPN use Android's DNS. You can tunnel IPv6, block it, or leave it outside the VPN.
 
 Remote DNS goes through the tunnel to AdGuard, Cloudflare (standard, Family, Security), Google, OpenDNS, Quad9, custom servers, or your network's resolvers. Built-in presets support UDP, TCP, DNS over TLS, and DNS over HTTPS; Custom mode additionally supports DNS over QUIC and DNS over HTTP/3. AdGuard's preset uses its ad, tracker and phishing filtering service; this is DNS filtering, not a full content blocker.
+
+For a local resolver, use Direct DNS. Custom Remote DNS requires a non-local resolver. Older configurations with no usable remote endpoint fall back to Cloudflare. Previously saved local UDP or TCP servers on port 53 may also appear in Android’s DNS list.
 
 Direct DNS goes outside the tunnel on the selected physical network. It resolves the Hysteria server before connecting and answers enabled direct-domain rules. Choose System, AdGuard, Cloudflare (standard, Family, Security), Google, OpenDNS, Quad9 or Custom with UDP, TCP, TLS or HTTPS as supported by that provider. Encrypted presets include bootstrap IP addresses so they work without resolving their own hostname first. Custom encrypted endpoints require explicit bootstrap IPs; certificate and hostname verification remain enabled, and failures do not silently fall back to plaintext or system DNS.
 

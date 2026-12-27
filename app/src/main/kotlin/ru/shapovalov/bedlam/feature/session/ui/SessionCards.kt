@@ -103,11 +103,24 @@ private fun SessionSurface(
     )
 }
 
+@Composable
+internal fun MaskedSessionCard() {
+    SessionSurface {
+        Text(
+            text = stringResource(R.string.session_details_hidden),
+            style = MaterialTheme.typography.bodyLarge,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.padding(MaterialTheme.spacing.large),
+        )
+    }
+}
+
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 internal fun ConnectionDetailsCard(
     connectionState: ConnectionState,
     activeProfileName: String?,
+    hideErrorDetails: Boolean,
     appFilterMode: AppFilterMode,
     appFilterSelectedCount: Int,
     appliedPolicy: AppliedAppPolicy?,
@@ -332,9 +345,8 @@ internal fun ConnectionDetailsCard(
                             verticalArrangement = Arrangement.spacedBy(spacing.xSmall),
                         ) {
                             Text(
-                                text = connectionState.message.ifBlank {
-                                    stringResource(R.string.vpn_phase_failed)
-                                },
+                                text = connectionState.message.takeUnless { hideErrorDetails || it.isBlank() }
+                                    ?: stringResource(R.string.vpn_phase_failed),
                                 style = MaterialTheme.typography.bodySmall,
                                 color = colorScheme.error,
                             )

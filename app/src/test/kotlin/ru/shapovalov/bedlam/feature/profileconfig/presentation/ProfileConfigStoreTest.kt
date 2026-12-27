@@ -1,6 +1,7 @@
 package ru.shapovalov.bedlam.feature.profileconfig.presentation
 
 import com.arkivanov.mvikotlin.main.store.DefaultStoreFactory
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.test.runTest
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
@@ -92,37 +93,21 @@ class ProfileConfigStoreTest {
     }
 
     @Test
-    fun `deleting the connected profile stops the active tunnel`() = runTest {
+    fun `a confirmed delete completes after the editor closes without clearing a newer selection`() = runTest {
         val profile = testProfile("p1", name = "Home")
-        val repository = FakeProfileRepository(listOf(profile))
-        val client = FakeHysteriaClient()
-        var stoppedProfileId: String? = null
-        val store = object : ProfileConfigStore,
-            com.arkivanov.mvikotlin.core.store.Store<ProfileConfigStore.Intent, ProfileConfigStore.State, Nothing>
-            by DefaultStoreFactory().create(
-                name = "ProfileConfigStore",
-                initialState = ProfileConfigStore.State(profileId = "p1"),
-                bootstrapper = ProfileConfigBootstrapper("p1", ObserveProfileUseCase(repository)),
-                executorFactory = {
-                    ProfileConfigExecutor(
-                        SaveProfileUseCase(repository),
-                        DeleteProfileUseCase(repository),
-                        client,
-                        tunnelUsesProfile = { it == "p1" },
-                        reconnectProfile = {},
-                        stopIfUsingProfile = { stoppedProfileId = it },
-                    )
-                },
-                reducer = ProfileConfigReducer,
-            ) {}
+        val other = testProfile("p2", name = "Work")
+        val repository = FakeProfileRepository(listOf(profile, other), activeId = "p1")
+        val gate = CompletableDeferred<Unit>()
+        repository.deleteGate = gate
+        val editor = store(repository, "p1")
+        editor.accept(ProfileConfigStore.Intent.RequestDelete)
+        editor.accept(ProfileConfigStore.Intent.ConfirmDelete)
+        editor.dispose()
+        repository.setActiveId("p2")
+        gate.complete(Unit)
 
-        store.disposeAfter { s ->
-            s.accept(ProfileConfigStore.Intent.RequestDelete)
-            s.accept(ProfileConfigStore.Intent.ConfirmDelete)
-
-            assertEquals("p1", stoppedProfileId)
-            assertTrue(s.state.notFound)
-        }
+        assertEquals(listOf(other), repository.profiles.value)
+        assertEquals("p2", repository.getActiveId())
     }
 
     @Test

@@ -101,6 +101,6 @@ fun idleReconnectProfile(
     runtimeState = flowOf(VpnRuntimeState()),
     consentRequired = { false },
     stopTunnel = {},
-    startTunnel = {},
+    startTunnel = { _, _ -> },
     loadProfile = profiles::get,
 )

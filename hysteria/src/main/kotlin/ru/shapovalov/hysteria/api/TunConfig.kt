@@ -59,7 +59,7 @@ data class DirectDnsConfig(
         }
         require(
             bootstrap.values.all { addresses ->
-                addresses.isNotEmpty() && addresses.all { numericIpFamily(it) != null }
+                addresses.isNotEmpty() && addresses.all(::isDnsIpLiteral)
             },
         ) {
             "Direct DNS bootstrap requires numeric IP addresses"
@@ -104,48 +104,61 @@ internal fun requireCidr(value: String, field: String, expect: IpFamily) {
     require(family == expect) { "$field address family mismatch: $value" }
 }
 
-internal fun numericIpFamily(host: String): IpFamily? = when {
-    isNumericIpv4(host) -> IpFamily.V4
-    isNumericIpv6(host) -> IpFamily.V6
+internal fun numericIpFamily(host: String): IpFamily? = when (parseNumericIpOrNull(host)?.size) {
+    4 -> IpFamily.V4
+    16 -> IpFamily.V6
     else -> null
 }
 
-internal fun isNumericIpv4(host: String): Boolean {
-    val parts = host.split('.')
-    return parts.size == 4 && parts.all { p ->
-        p.isNotEmpty() && p.length <= 3 && p.all(Char::isDigit) && p.toInt() in 0..255
-    }
+/** IPv4-mapped IPv6 addresses dial IPv4 but would acquire an IPv6 resolver route. */
+fun isDnsIpLiteral(host: String): Boolean {
+    val bytes = parseNumericIpOrNull(host) ?: return false
+    val isMapped = bytes.size == 16 &&
+        bytes[10] == 0xff.toByte() && bytes[11] == 0xff.toByte() &&
+        (0 until 10).all { bytes[it].toInt() == 0 }
+    return !isMapped
 }
 
-internal fun isNumericIpv6(host: String): Boolean {
-    if (host.isEmpty() || ':' !in host) return false
-    if (host.any { c -> !c.isDigit() && c.lowercaseChar() !in 'a'..'f' && c != ':' }) return false
-
-    val doubleColons = countDoubleColons(host)
-    if (doubleColons > 1) return false
-    if (host.startsWith(":") && !host.startsWith("::")) return false
-    if (host.endsWith(":") && !host.endsWith("::")) return false
-
-    val groups = host.split(':')
-    val nonEmpty = groups.count { it.isNotEmpty() }
-    if (doubleColons == 0) {
-        if (groups.size != 8 || nonEmpty != 8) return false
-    } else {
-        if (nonEmpty > 7) return false
-    }
-    return groups.all { it.isEmpty() || it.length <= 4 }
-}
-
-private fun countDoubleColons(s: String): Int {
-    var count = 0
-    var i = 0
-    while (i < s.length - 1) {
-        if (s[i] == ':' && s[i + 1] == ':') {
-            count++
-            i += 2
-        } else {
-            i++
+/**
+ * Parses the numeric IPv4 and IPv6 forms supported by Bedlam, without a DNS lookup.
+ * Like netip.ParseAddr, reject padded decimal octets and zero-width compression.
+ */
+fun parseNumericIpOrNull(host: String): ByteArray? {
+    if (':' !in host) {
+        if (host.length !in 7..15) return null
+        val parts = host.split('.')
+        if (parts.size != 4) return null
+        val bytes = ByteArray(4)
+        for ((i, part) in parts.withIndex()) {
+            if (part.length !in 1..3 || part.any { it !in '0'..'9' }) return null
+            if (part.length > 1 && part.startsWith('0')) return null
+            val octet = part.toInt()
+            if (octet > 255) return null
+            bytes[i] = octet.toByte()
         }
+        return bytes
     }
-    return count
+
+    if (host.length !in 2..39) return null
+    val compression = host.indexOf("::")
+    val left = if (compression == 0) emptyList() else host.substringBefore("::").split(':')
+    val right = if (compression < 0 || host.endsWith("::")) {
+        emptyList()
+    } else {
+        host.substringAfter("::").split(':')
+    }
+    val missing = 8 - left.size - right.size
+    if (compression < 0 && missing != 0) return null
+    if (compression >= 0 && (missing < 1 || compression != host.lastIndexOf("::"))) return null
+    val bytes = ByteArray(16)
+    for ((i, part) in (left + right).withIndex()) {
+        if (part.length !in 1..4 || part.any { it !in '0'..'9' && it !in 'a'..'f' && it !in 'A'..'F' }) {
+            return null
+        }
+        val value = part.toInt(16)
+        val index = if (i < left.size) i else i + missing
+        bytes[index * 2] = (value ushr 8).toByte()
+        bytes[index * 2 + 1] = value.toByte()
+    }
+    return bytes
 }

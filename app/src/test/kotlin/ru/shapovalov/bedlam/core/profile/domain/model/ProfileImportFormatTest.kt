@@ -84,6 +84,7 @@ class ProfileImportFormatTest {
         val batch = previewProfileImport(
             "hysteria2://topsecret1@a.example.com:443/#A\nhysteria2://topsecret2@b.example.com:443/#B",
             ProfileImportFormat.Link,
+            validateConfig = { Result.success(Unit) },
         ) as ProfileImportPreview.Batch
         assertEquals(2, batch.count)
         assertEquals(
@@ -116,7 +117,9 @@ class ProfileImportFormatTest {
             hysteria2://$secret@bad.example:0/#BadPort
         """.trimIndent()
 
-        val batch = previewProfileImport(input, ProfileImportFormat.Link, listOf(existing)) as ProfileImportPreview.Batch
+        val batch = previewProfileImport(input, ProfileImportFormat.Link, listOf(existing)) {
+            Result.success(Unit)
+        } as ProfileImportPreview.Batch
         assertEquals(3, batch.count)
         assertEquals(1, batch.validEntries.size)
         assertEquals("NewServer", batch.validEntries.single().name)
@@ -127,5 +130,36 @@ class ProfileImportFormatTest {
         assertEquals(false, batch.malformedEntries.single().reason.contains(secret))
         assertEquals(false, batch.validEntries.single().destination.contains(secret))
         assertEquals(false, batch.validEntries.single().name.contains(secret))
+    }
+
+    @Test
+    fun `review requires native validation before calling rows ready or duplicate`() {
+        val pin = "hy2://pw@pin.example:443/?pinSHA256=aa"
+        val obfs = "hy2://pw@obfs.example:443/?obfs=salamander"
+        val text = listOf(pin, pin, obfs, "hy2://pw@ok.example:443/").joinToString("\n")
+        val pending = previewProfileImport(text, ProfileImportFormat.Link) as ProfileImportPreview.Batch
+        assertEquals(4, pending.count)
+        assertEquals(emptyList<BatchImportEntry>(), pending.entries)
+        val reviewed = previewProfileImport(text, ProfileImportFormat.Link) { config ->
+            when (config.server.address) {
+                "pin.example:443" -> Result.failure(IllegalArgumentException("Invalid pin"))
+                "obfs.example:443" -> Result.failure(IllegalArgumentException("Missing password"))
+                else -> Result.success(Unit)
+            }
+        } as ProfileImportPreview.Batch
+        assertEquals(listOf(4), reviewed.validEntries.map { it.position })
+        assertEquals(
+            listOf("Invalid pin", "Invalid pin", "Missing password"),
+            reviewed.malformedEntries.map { it.reason },
+        )
+    }
+
+    @Test
+    fun `realm JSON preview contains neither the token nor the room`() {
+        val raw = """{"server":{"server":"realm://demo-token@127.0.0.1:19801/alpha","auth":"fixture"},"tls":{}}"""
+        assertEquals(
+            ProfileImportPreview.Single("realm://127.0.0.1:19801", null),
+            previewProfileImport(raw, ProfileImportFormat.Json),
+        )
     }
 }

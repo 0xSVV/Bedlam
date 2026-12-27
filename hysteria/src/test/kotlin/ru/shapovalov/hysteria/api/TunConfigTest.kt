@@ -60,6 +60,11 @@ class TunConfigTest {
         assertEquals(IpFamily.V4, numericIpFamily("192.168.0.1"))
         assertNull(numericIpFamily("256.0.0.0"))
         assertNull(numericIpFamily("1.2.3"))
+        assertNull(numericIpFamily("192.0.2.001"))
+        assertNull(numericIpFamily("192.0.2.+1"))
+        assertNull(numericIpFamily("192.0.2.１"))
+        assertNull(numericIpFamily("1:::1"))
+        assertNull(numericIpFamily("1:2:3:4:5:6:7::8"))
     }
 
     @Test
@@ -81,12 +86,12 @@ class TunConfigTest {
 
     @Test
     fun `ipv6 helper edge cases`() {
-        assertTrue(isNumericIpv6("::"))
-        assertTrue(isNumericIpv6("::1"))
-        assertTrue(isNumericIpv6("1::"))
-        assertFalse(isNumericIpv6(":1"))
-        assertFalse(isNumericIpv6("1:"))
-        assertFalse(isNumericIpv6("12345::1")) // group > 4 chars
+        assertEquals(IpFamily.V6, numericIpFamily("::"))
+        assertEquals(IpFamily.V6, numericIpFamily("::1"))
+        assertEquals(IpFamily.V6, numericIpFamily("1::"))
+        assertNull(numericIpFamily(":1"))
+        assertNull(numericIpFamily("1:"))
+        assertNull(numericIpFamily("12345::1")) // group > 4 chars
     }
 
     @Test
@@ -138,5 +143,18 @@ class TunConfigTest {
             listOf("udp", "tcp", "tls", "quic", "https", "http3"),
             DnsTransport.entries.map { it.wire },
         )
+    }
+
+    @Test
+    fun mappedIpRemainsParseableButCannotBeADnsBootstrapTarget() {
+        val mapped = "::ffff:c0a8:101"
+        assertEquals(IpFamily.V6, numericIpFamily(mapped))
+        assertThrows(IllegalArgumentException::class.java) {
+            DirectDnsConfig(
+                transport = DnsTransport.Tls,
+                servers = listOf("dns.example:853"),
+                bootstrap = mapOf("dns.example" to listOf(mapped)),
+            )
+        }
     }
 }

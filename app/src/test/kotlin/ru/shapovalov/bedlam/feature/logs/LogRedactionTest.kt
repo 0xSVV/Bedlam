@@ -227,4 +227,12 @@ class LogRedactionTest {
             "2001:4860:4860::8888",
         ).forEach { assertTrue(it in kept, "$it is not kept") }
     }
+
+    @Test
+    fun paddedLegacyAddressesAreStillRedacted() {
+        assertEquals(
+            "<ip-1> <ip-1> <ip-1>",
+            redact("203.0.113.007 203.0.113.7 ::ffff:203.0.113.007"),
+        )
+    }
 }

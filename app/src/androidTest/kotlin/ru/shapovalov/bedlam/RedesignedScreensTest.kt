@@ -79,6 +79,7 @@ class RedesignedScreensTest {
             longitude = 4.9041,
             geoIp = "203.0.113.77",
         )
+        var masked by mutableStateOf(false)
         var screenState by mutableStateOf(
             SessionStore.State(
                 info = sample,
@@ -93,6 +94,8 @@ class RedesignedScreensTest {
         compose.setContent {
             BedlamTheme {
                 SessionScreen(
+                    masked = masked,
+                    onMaskedChange = { masked = it },
                     state = screenState,
                     worldMapData = null,
                     onRefresh = {},
@@ -101,6 +104,14 @@ class RedesignedScreensTest {
                 )
             }
         }
+        compose.onNodeWithText("203.0.113.77").assertExists()
+
+        compose.onNodeWithContentDescription("Hide session details").performClick()
+        compose.onNodeWithText("203.0.113.77", useUnmergedTree = true).assertDoesNotExist()
+        compose.onNodeWithText("Example Net", substring = true, useUnmergedTree = true).assertDoesNotExist()
+        compose.onNodeWithContentDescription("Map showing", substring = true, useUnmergedTree = true)
+            .assertDoesNotExist()
+        compose.onNodeWithContentDescription("Show session details").performClick()
         compose.onNodeWithText("203.0.113.77").assertExists()
 
         // Open fullscreen map, verify single close path ("Close map") and background isolated.
@@ -343,14 +354,17 @@ class RedesignedScreensTest {
                 }
             }
         }
-        compose.onNodeWithText("Includes server password and credentials", substring = true)
+        val warning = compose.onNodeWithText("Includes server password and credentials", substring = true)
             .performScrollTo()
             .assertIsDisplayed()
+            .fetchSemanticsNode()
+        // The entire warning must fit, not just a clipped fragment of one line.
+        assertEquals(warning.size.height.toFloat(), warning.boundsInRoot.height, 1f)
         compose.onNodeWithText("• Bandwidth limits", substring = true)
             .performScrollTo()
             .assertIsDisplayed()
-        compose.onNodeWithText("Copy").assertIsDisplayed()
-        compose.onNodeWithText("Share").assertIsDisplayed()
+        compose.onNodeWithText("Copy").performScrollTo().assertIsDisplayed()
+        compose.onNodeWithText("Share").performScrollTo().assertIsDisplayed()
     }
 
     @Test
@@ -398,6 +412,8 @@ class RedesignedScreensTest {
         compose.setContent {
             BedlamTheme {
                 SessionScreen(
+                    masked = false,
+                    onMaskedChange = {},
                     state = SessionStore.State(
                         connectionState = ConnectionState.Reconnecting(2, "timeout"),
                     ),

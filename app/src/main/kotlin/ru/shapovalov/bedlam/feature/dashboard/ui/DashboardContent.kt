@@ -201,7 +201,8 @@ fun DashboardContent(component: DashboardComponent, modifier: Modifier = Modifie
                         ) {
                             profilesCardItems(
                                 profiles = state.profiles,
-                                activeProfileId = state.activeProfileId,
+                                activeProfileId = state.displayedProfileId,
+                                selectionEnabled = !state.isSwitching,
                                 pendingSwitchProfileId = state.pendingSwitchProfileId,
                                 latencies = state.latencies,
                                 latencyMeasuredAt = state.latencyMeasuredAt,
@@ -243,7 +244,8 @@ fun DashboardContent(component: DashboardComponent, modifier: Modifier = Modifie
                     }
                     profilesCardItems(
                         profiles = state.profiles,
-                        activeProfileId = state.activeProfileId,
+                        activeProfileId = state.displayedProfileId,
+                        selectionEnabled = !state.isSwitching,
                         pendingSwitchProfileId = state.pendingSwitchProfileId,
                         latencies = state.latencies,
                         latencyMeasuredAt = state.latencyMeasuredAt,
@@ -285,10 +287,15 @@ fun DashboardContent(component: DashboardComponent, modifier: Modifier = Modifie
             }
         }
     }
+}
 
+@Composable
+internal fun DashboardImportSheet(component: DashboardComponent) {
+    val state by component.state.collectAsStateWithLifecycle()
     state.importSheet?.let { seed ->
         ImportProfileSheet(
             seed = seed,
+            validateConfig = component.validateImportConfig,
             existingProfiles = state.profiles,
             isImporting = state.isImporting,
             error = state.importError,

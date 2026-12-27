@@ -3,8 +3,10 @@ package ru.shapovalov.bedlam.feature.profileconfig.ui
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.layout.Column
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
 import androidx.compose.ui.res.stringResource
 import ru.shapovalov.bedlam.R
+import ru.shapovalov.bedlam.core.util.isRealmAddress
 import ru.shapovalov.hysteria.config.BandwidthOptions
 import ru.shapovalov.hysteria.config.BehaviorOptions
 import ru.shapovalov.hysteria.config.CongestionOptions
@@ -48,10 +50,19 @@ internal fun ServerSection(
     editMode: Boolean,
     onServerChanged: (ServerCredentials) -> Unit,
 ) {
+    // Keep the same editor while typing a new scheme so the IME retains focus.
+    val secretAddress = remember(
+        editMode,
+        LocalProfileEditorResetGeneration.current,
+        server.address.takeUnless { editMode },
+    ) {
+        isRealmAddress(server.address.trim().lowercase())
+    }
     SectionCard(title = stringResource(R.string.profile_config_section_server)) {
         TextFieldRow(
             label = "address",
             value = server.address,
+            secret = secretAddress,
             editMode = editMode,
             onChange = { onServerChanged(server.copy(address = it)) },
         )

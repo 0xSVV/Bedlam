@@ -11,6 +11,7 @@ interface SessionStore : Store<SessionStore.Intent, SessionStore.State, Nothing>
 
     sealed interface Intent {
         data object Refresh : Intent
+        data class SetForeground(val visible: Boolean) : Intent
     }
 
     data class State(

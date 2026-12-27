@@ -237,3 +237,37 @@ func TestServeDNSStream_directAnswerLeaseExistsBeforeResponseWrite(t *testing.T)
 	_ = serverConn.Close()
 	<-done
 }
+
+func TestDomainRegistryOverflowPrefersTunnelUntilLastUntrackedAnswerExpires(t *testing.T) {
+	now := time.Unix(100, 0)
+	shared := netip.MustParseAddr("203.0.113.8")
+	first := netip.MustParseAddr("203.0.113.7")
+	for _, remoteFirst := range []bool{false, true} {
+		r := newDomainAddressRegistry(1)
+		r.observeRemote([]netip.Addr{first}, time.Minute, now)
+		admit := func() {
+			if !r.admit("direct", []netip.Addr{shared}, 4*time.Minute, now) {
+				t.Fatal("direct lease was not admitted")
+			}
+		}
+		if !remoteFirst {
+			admit()
+		}
+		r.observeRemote([]netip.Addr{shared}, 2*time.Minute, now)
+		if remoteFirst {
+			admit()
+		}
+		r.observeRemote([]netip.Addr{shared}, time.Second, now)
+		if len(r.remote) != 1 || r.hasAnyOwner(shared, now.Add(90*time.Second)) {
+			t.Fatalf("overflow lost tunnel preference (remote first: %t)", remoteFirst)
+		}
+		if !r.hasAnyOwner(shared, now.Add(2*time.Minute)) {
+			t.Fatal("direct lease did not recover after overflow expiry")
+		}
+		// Once there is room again, an ordinary observation protects only its own IP.
+		r.observeRemote([]netip.Addr{first}, time.Minute, now.Add(2*time.Minute))
+		if !r.hasAnyOwner(shared, now.Add(2*time.Minute)) {
+			t.Fatal("refreshing an existing address caused another overflow")
+		}
+	}
+}

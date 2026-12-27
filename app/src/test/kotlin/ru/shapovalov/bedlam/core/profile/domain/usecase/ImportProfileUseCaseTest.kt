@@ -14,6 +14,8 @@ import ru.shapovalov.bedlam.core.profile.domain.model.DuplicateProfileException
 import ru.shapovalov.bedlam.core.profile.domain.model.Profile
 import ru.shapovalov.bedlam.core.profile.domain.model.ProfileImportFailure
 import ru.shapovalov.bedlam.core.profile.domain.model.ProfileImportFormat
+import ru.shapovalov.bedlam.core.profile.domain.model.ProfileImportPreview
+import ru.shapovalov.bedlam.core.profile.domain.model.previewProfileImport
 import ru.shapovalov.bedlam.core.profile.domain.repository.ProfileRepository
 import ru.shapovalov.hysteria.ConnectionState
 import ru.shapovalov.hysteria.api.DiagnosticResult
@@ -161,6 +163,26 @@ class ImportProfileUseCaseTest {
         assertEquals(listOf("One", "Two"), batch.imported.map { it.name })
         assertEquals(emptyList<ProfileImportFailure>(), batch.failures)
         assertEquals(listOf("One", "Two"), repo.profiles.map { it.name })
+    }
+
+    @Test
+    fun `a decoded embedded Realm URL has the same safe name in preview and storage`() = runTest {
+        val repo = FakeRepo()
+        val text = "hy2://a@one.example:443/#Office%20realm%3A%2F%2Fdemo-token%40relay.example%2Froom\n$link"
+        val preview = previewProfileImport(text, ProfileImportFormat.Link) {
+            Result.success(Unit)
+        } as ProfileImportPreview.Batch
+        val batch = useCase(repo).importAll(text, ProfileImportFormat.Link)
+
+        val names = listOf("Office realm://relay.example", "Imported")
+        assertEquals(names, preview.validEntries.map { it.name })
+        assertEquals(names, batch.imported.map { it.name })
+        assertEquals(names, repo.profiles.map { it.name })
+
+        val edited = batch.imported.first().copy(name = "New realm+http://token@second.example/room")
+        val saved = SaveProfileUseCase(repo)(edited)
+        assertEquals("New realm+http://second.example", saved.name)
+        assertEquals(saved.name, repo.get(edited.id)?.name)
     }
 
     @Test

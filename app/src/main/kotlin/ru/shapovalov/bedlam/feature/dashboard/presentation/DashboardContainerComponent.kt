@@ -75,9 +75,15 @@ class DashboardContainerComponent(
         navigation.pop()
     }
 
+    internal val dashboard: DashboardComponent
+        get() = (childStack.value.items.first().instance as Child.Root).component
+
     fun onImportLink(link: String) {
-        navigation.popTo(0)
-        (childStack.value.items.first().instance as? Child.Root)?.component?.onOpenImport(link)
+        val editor = (childStack.value.active.instance as? Child.ProfileConfig)?.component
+        // The import sheet overlays the stack. Preserve the editing component and its draft.
+        val overEditor = editor?.state?.value?.editMode == true
+        if (!overEditor) navigation.popTo(0)
+        dashboard.onOpenImport(link, overEditor = overEditor)
     }
 
     sealed interface Child {

@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="routing_direct_dns_error_config">Check the Direct DNS provider, transport and server settings.</string>
+    <string name="routing_dns_custom_none_usable">No saved server can be used for Tunnel DNS. Using Cloudflare.</string>
+    <string name="routing_dns_error_lan">Tunnel DNS cannot reach local addresses. Remove them here and use Direct DNS for local resolvers.</string>
+    <plurals name="routing_source_count">
+        <item quantity="one">%1$d CIDR</item>
+        <item quantity="other">%1$d CIDRs</item>
+    </plurals>
+    <plurals name="routing_source_count_with_time">
+        <item quantity="one">%1$d CIDR · %2$s</item>
+        <item quantity="other">%1$d CIDRs · %2$s</item>
+    </plurals>
+    <plurals name="routing_preset_asn_count">
+        <item quantity="one">%1$d ASN</item>
+        <item quantity="other">%1$d ASNs</item>
+    </plurals>
+</resources>

@@ -39,6 +39,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusDirection
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.role
@@ -241,7 +242,7 @@ private fun PresetRow(
                 stringResource(R.string.routing_preset_partial, status.present, status.total)
 
         else -> MaterialTheme.colorScheme.primary to
-                stringResource(R.string.routing_preset_asn_count, status.total)
+                pluralStringResource(R.plurals.routing_preset_asn_count, status.total, status.total)
     }
     Row(
         modifier = Modifier

@@ -7,7 +7,6 @@ import android.content.pm.PackageManager
 import android.net.VpnService
 import android.os.Build
 import androidx.core.content.ContextCompat
-import kotlinx.serialization.json.Json
 import me.tatarka.inject.annotations.Inject
 import ru.shapovalov.bedlam.core.profile.domain.model.Profile
 import ru.shapovalov.bedlam.core.profile.domain.repository.ProfileRepository
@@ -16,7 +15,6 @@ import ru.shapovalov.bedlam.core.profile.domain.repository.ProfileRepository
 class VpnServiceLauncher(
     context: Context,
     private val profileRepository: ProfileRepository,
-    private val json: Json,
 ) {
     private val appContext = context.applicationContext
 
@@ -33,13 +31,14 @@ class VpnServiceLauncher(
         return am.getRunningServices(Int.MAX_VALUE).any { it.service.className == name }
     }
 
-    fun start(profile: Profile, userInitiated: Boolean) {
-        start(
-            configJson = json.encodeToString(profile.config),
-            profileName = profile.name,
-            profileId = profile.id,
-            userInitiated = userInitiated,
-        )
+    fun start(profile: Profile, userInitiated: Boolean, expectedStopId: String? = null) {
+        val intent = Intent(appContext, BedlamVpnService::class.java).apply {
+            putExtra(BedlamVpnService.EXTRA_PROFILE_NAME, profile.name)
+            putExtra(BedlamVpnService.EXTRA_PROFILE_ID, profile.id)
+            putExtra(BedlamVpnService.EXTRA_USER_INITIATED, userInitiated)
+            putExtra(BedlamVpnService.EXTRA_STOP_REQUEST_ID, expectedStopId)
+        }
+        ContextCompat.startForegroundService(appContext, intent)
     }
 
     suspend fun startActiveProfile(userInitiated: Boolean): StartActiveProfileResult {
@@ -48,10 +47,7 @@ class VpnServiceLauncher(
         return StartActiveProfileResult.Started
     }
 
-    suspend fun activeProfile(): Profile? {
-        val activeId = profileRepository.getActiveId() ?: return null
-        return profileRepository.get(activeId)
-    }
+    suspend fun activeProfile(): Profile? = profileRepository.getActive()
 
     fun stop(requestId: String? = null) {
         val intent = Intent(appContext, BedlamVpnService::class.java).apply {
@@ -67,21 +63,6 @@ class VpnServiceLauncher(
         } catch (_: IllegalStateException) {
             // Service is not running and app is backgrounded — nothing to stop.
         }
-    }
-
-    private fun start(
-        configJson: String,
-        profileName: String,
-        profileId: String?,
-        userInitiated: Boolean,
-    ) {
-        val intent = Intent(appContext, BedlamVpnService::class.java).apply {
-            putExtra(BedlamVpnService.EXTRA_CONFIG_JSON, configJson)
-            putExtra(BedlamVpnService.EXTRA_PROFILE_NAME, profileName)
-            putExtra(BedlamVpnService.EXTRA_PROFILE_ID, profileId)
-            putExtra(BedlamVpnService.EXTRA_USER_INITIATED, userInitiated)
-        }
-        ContextCompat.startForegroundService(appContext, intent)
     }
 
     companion object {
